@@ -31,5 +31,10 @@ class Video(
 
     var views: Long = 0,
     var likes: Long = 0,
+    var category: String? = null,
+
+    @Column(columnDefinition = "TEXT")
+    var tags: String? = null,
+
     var createdAt: Instant = Instant.now()
 )

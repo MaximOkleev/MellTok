@@ -22,6 +22,41 @@ class VideoService(
     private val videoViewRepository: VideoViewRepository,
     @Value("\${app.video-dir:/videos}") private val videoDir: String
 ) {
+    fun search(query: String, limit: Int, user: User?): List<VideoDto> {
+        val clean = query.trim()
+        if (clean.isBlank()) return feed(limit, user)
+
+        return videoRepository.searchVideos(clean, limit.coerceIn(1, 50))
+            .map { toDto(it, user) }
+    }
+
+    @Transactional
+    fun updateMeta(videoId: Long, request: com.tgfeed.dto.UpdateVideoMetaRequest, user: User): VideoDto {
+        val video = videoRepository.findById(videoId).orElseThrow {
+            IllegalArgumentException("Video not found")
+        }
+
+        video.caption = request.caption
+        video.category = request.category
+        video.tags = request.tags
+
+        return toDto(videoRepository.save(video), user)
+    }
+
+    @Transactional
+    fun deleteVideo(videoId: Long) {
+        val video = videoRepository.findById(videoId).orElseThrow {
+            IllegalArgumentException("Video not found")
+        }
+
+        videoRepository.delete(video)
+
+        val path = Path.of(videoDir, video.storedFileName)
+        if (Files.exists(path)) {
+            Files.delete(path)
+        }
+    }
+
     fun feed(limit: Int, user: User?): List<VideoDto> {
         return videoRepository.randomVideos(limit.coerceIn(1, 50))
             .map { toDto(it, user) }
@@ -123,7 +158,9 @@ class VideoService(
             likedByMe = likedByMe,
             viewedByMe = viewedByMe,
             durationSec = video.durationSec,
-            createdAt = video.createdAt
+            createdAt = video.createdAt,
+            category = video.category,
+            tags = video.tags,
         )
     }
 }

@@ -56,6 +56,16 @@ class VideoController(
         }
     }
 
+    @GetMapping("/search")
+    fun search(
+        @RequestParam q: String,
+        @RequestParam(defaultValue = "8") limit: Int,
+        @RequestHeader("Authorization", required = false) authorization: String?
+    ): List<VideoDto> {
+        val user = authService.optionalUser(authorization)
+        return videoService.search(q, limit, user)
+    }
+
     @GetMapping("/{id}/file")
     fun file(@PathVariable id: Long): ResponseEntity<FileSystemResource> {
         val file = videoService.file(id)

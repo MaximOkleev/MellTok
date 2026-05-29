@@ -12,7 +12,9 @@ data class VideoDto(
     val likedByMe: Boolean = false,
     val viewedByMe: Boolean = false,
     val durationSec: Int?,
-    val createdAt: Instant
+    val createdAt: Instant,
+    val category: String?,
+    val tags: String?
 )
 
 data class ImportVideoRequest(

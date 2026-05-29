@@ -10,6 +10,23 @@ app = Flask(__name__)
 def health():
     return jsonify({"status": "ok", "chatConfigured": bool(CHAT_ID)})
 
+@app.post("/import/scheduled")
+def scheduled_import_endpoint():
+    token = request.headers.get("X-Import-Token")
+    if token != IMPORT_TOKEN:
+        return jsonify({"status": "error", "error": "bad import token"}), 401
+
+    try:
+        result = asyncio.run(run_import(limit=20, mode="incremental"))
+        return jsonify(result)
+    except Exception as e:
+        traceback.print_exc()
+        return jsonify({
+            "status": "error",
+            "type": type(e).__name__,
+            "error": str(e)
+        }), 500
+
 @app.post("/import")
 def import_endpoint():
     token = request.headers.get("X-Import-Token")

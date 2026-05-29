@@ -92,6 +92,64 @@ class AuthService(
         }
     }
 
+    fun changePassword(authHeader: String?, oldPassword: String, newPassword: String): AuthResponse {
+        val user = requireUser(authHeader)
+
+        require(newPassword.length >= 4) { "New password must be at least 4 characters" }
+
+        if (user.passwordHash != hashPassword(oldPassword)) {
+            throw IllegalArgumentException("Old password is incorrect")
+        }
+
+        user.passwordHash = hashPassword(newPassword)
+        userRepository.save(user)
+
+        return makeAuthResponse(user)
+    }
+
+    fun listUsers(authHeader: String?): List<com.tgfeed.dto.AdminUserDto> {
+        requireAdmin(authHeader)
+
+        return userRepository.findAllByOrderByCreatedAtDesc().map {
+            com.tgfeed.dto.AdminUserDto(
+                id = it.id,
+                username = it.username,
+                role = it.role.name,
+                createdAt = it.createdAt.toString()
+            )
+        }
+    }
+
+    fun updateUserRole(authHeader: String?, userId: Long, role: String): com.tgfeed.dto.AdminUserDto {
+        requireAdmin(authHeader)
+
+        val user = userRepository.findById(userId).orElseThrow {
+            IllegalArgumentException("User not found")
+        }
+
+        user.role = UserRole.valueOf(role.uppercase())
+        userRepository.save(user)
+
+        return com.tgfeed.dto.AdminUserDto(
+            id = user.id,
+            username = user.username,
+            role = user.role.name,
+            createdAt = user.createdAt.toString()
+        )
+    }
+
+    fun deleteUser(authHeader: String?, userId: Long) {
+        val admin = requireAdmin(authHeader)
+
+        require(admin.id != userId) { "You cannot delete yourself" }
+
+        if (!userRepository.existsById(userId)) {
+            throw IllegalArgumentException("User not found")
+        }
+
+        userRepository.deleteById(userId)
+    }
+
     private fun makeAuthResponse(user: User): AuthResponse {
         val expiresAt = Instant.now().epochSecond + tokenTtlSeconds
         val token = createJwt(
