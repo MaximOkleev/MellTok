@@ -1,0 +1,27 @@
+server:
+  port: 8080
+
+spring:
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/tgfeed}
+    username: ${POSTGRES_USER:tgfeed}
+    password: ${POSTGRES_PASSWORD:tgfeed}
+  jpa:
+    hibernate:
+      ddl-auto: update
+    open-in-view: false
+    properties:
+      hibernate:
+        format_sql: false
+
+app:
+  base-url: ${APP_BASE_URL:http://localhost:8080}
+  video-dir: ${VIDEO_DIR:/data/videos}
+
+admin:
+  username: ${ADMIN_USERNAME:admin}
+  password: ${ADMIN_PASSWORD:admin123}
+
+importer:
+  url: ${IMPORTER_URL:http://telegram-importer:8090}
+  token: ${IMPORT_TOKEN:change-this-import-token}

@@ -1,0 +1,83 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: tgfeed-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-tgfeed}
+      POSTGRES_USER: ${POSTGRES_USER:-tgfeed}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-tgfeed}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-tgfeed} -d ${POSTGRES_DB:-tgfeed}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  backend:
+    build:
+      context: ./backend
+    image: tgfeed-backend
+    container_name: tgfeed-backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-tgfeed}
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-tgfeed}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-tgfeed}
+      JWT_SECRET: ${JWT_SECRET:-dev-secret-change-me}
+      IMPORT_TOKEN: ${IMPORT_TOKEN:-dev-import-token}
+      IMPORTER_URL: http://telegram-importer:8090
+      VIDEO_DIR: /videos
+      FRONTEND_ORIGIN: http://localhost:5173
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./storage/videos:/videos
+
+  telegram-importer:
+    build:
+      context: ./telegram-importer
+    image: tgfeed-telegram-importer
+    container_name: tgfeed-telegram-importer
+    restart: unless-stopped
+    depends_on:
+      - backend
+    environment:
+      API_ID: ${TG_API_ID:-}
+      API_HASH: ${TG_API_HASH:-}
+      CHAT_USERNAME_OR_ID: ${TG_CHAT_ID:-}
+      IMPORT_TOKEN: ${IMPORT_TOKEN:-dev-import-token}
+      BACKEND_URL: http://backend:8080
+      VIDEO_DIR: /videos
+      SESSION_DIR: /app/sessions
+      DATA_DIR: /app/data
+      IMPORT_LIMIT_PER_RUN: ${IMPORT_LIMIT_PER_RUN:-500}
+      IMPORT_STOP_AFTER_IMPORTED_HITS: ${IMPORT_STOP_AFTER_IMPORTED_HITS:-80}
+    ports:
+      - "8090:8090"
+    volumes:
+      - ./storage/videos:/videos
+      - ./telegram-importer/sessions:/app/sessions
+      - ./telegram-importer/data:/app/data
+
+  web:
+    build:
+      context: ./web
+      args:
+        VITE_API_URL: http://localhost:8080
+    image: tgfeed-web
+    container_name: tgfeed-web
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "5173:80"
+
+volumes:
+  postgres_data:

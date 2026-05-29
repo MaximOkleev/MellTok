@@ -1,0 +1,27 @@
+FROM python:3.12-slim
+
+WORKDIR /app
+
+ENV PYTHONUNBUFFERED=1
+ENV PIP_DEFAULT_TIMEOUT=120
+ENV PIP_RETRIES=10
+ENV PIP_DISABLE_PIP_VERSION_CHECK=1
+
+COPY requirements.txt .
+
+RUN python -m pip install --upgrade pip setuptools wheel \
+    --index-url https://pypi.org/simple \
+    --timeout 120 \
+    --retries 10
+
+RUN python -m pip install --no-cache-dir \
+    --index-url https://pypi.org/simple \
+    --timeout 120 \
+    --retries 10 \
+    -r requirements.txt
+
+COPY . .
+
+RUN mkdir -p /app/sessions /app/data /videos
+
+CMD ["python", "server.py"]
