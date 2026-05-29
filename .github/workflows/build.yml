@@ -1,0 +1,41 @@
+name: Build TGFeed
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build backend Docker image
+        run: docker build -t tgfeed-backend-test .
+
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build web Docker image
+        run: docker build -t tgfeed-web-test .
+
+  importer:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: telegram-importer
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build importer Docker image
+        run: docker build -t tgfeed-importer-test .
