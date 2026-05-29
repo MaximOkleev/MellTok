@@ -3,9 +3,13 @@ import { createRoot } from 'react-dom/client'
 import './style.css'
 import avatar from './assets/avatar.svg'
 
+type Role = 'ADMIN' | 'USER'
+
 type Auth = {
   token: string
   username: string
+  role: Role
+  expiresAt: number
 }
 
 type Video = {
@@ -15,29 +19,34 @@ type Video = {
   caption: string | null
   views: number
   likes: number
+  likedByMe?: boolean
+  viewedByMe?: boolean
   durationSec: number | null
   createdAt: string
 }
 
 const STORAGE_KEY = 'tgfeed_auth'
-const LIKED_KEY = 'tgfeed_liked_ids'
-const VIEWED_KEY = 'tgfeed_viewed_ids'
 
 function readAuth(): Auth | null {
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
-    return raw ? (JSON.parse(raw) as Auth) : null
+    if (!raw) return null
+
+    const auth = JSON.parse(raw) as Auth
+    if (auth.expiresAt && Date.now() / 1000 > auth.expiresAt) {
+      localStorage.removeItem(STORAGE_KEY)
+      return null
+    }
+
+    return auth
   } catch {
     return null
   }
 }
 
 function saveAuth(auth: Auth | null): void {
-  if (auth) {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(auth))
-  } else {
-    localStorage.removeItem(STORAGE_KEY)
-  }
+  if (auth) localStorage.setItem(STORAGE_KEY, JSON.stringify(auth))
+  else localStorage.removeItem(STORAGE_KEY)
 }
 
 async function readError(response: Response): Promise<string> {
@@ -52,36 +61,6 @@ async function readError(response: Response): Promise<string> {
   }
 }
 
-function readLikedIds(): Set<number> {
-  try {
-    return new Set(JSON.parse(localStorage.getItem(LIKED_KEY) || '[]'))
-  } catch {
-    return new Set()
-  }
-}
-
-function saveLikedIds(ids: Set<number>) {
-  localStorage.setItem(LIKED_KEY, JSON.stringify([...ids]))
-}
-
-function readViewedIds(): Set<number> {
-  try {
-    return new Set(JSON.parse(localStorage.getItem(VIEWED_KEY) || '[]'))
-  } catch {
-    return new Set()
-  }
-}
-
-function saveViewedIds(ids: Set<number>) {
-  localStorage.setItem(VIEWED_KEY, JSON.stringify([...ids]))
-}
-
-function smartTitle(video: Video): string {
-  const text = video.caption?.trim()
-  if (text && text.length > 3) return clip(text, 54)
-  return `Видео #${video.telegramMessageId ?? video.id}`
-}
-
 function api(path: string, init: RequestInit = {}, token?: string): Promise<Response> {
   const headers = new Headers(init.headers)
 
@@ -89,19 +68,9 @@ function api(path: string, init: RequestInit = {}, token?: string): Promise<Resp
     headers.set('Content-Type', 'application/json')
   }
 
-  if (token) {
-    headers.set('Authorization', `Bearer ${token}`)
-  }
+  if (token) headers.set('Authorization', `Bearer ${token}`)
 
   return fetch(path, { ...init, headers })
-}
-
-function formatDate(value: string): string {
-  try {
-    return new Date(value).toLocaleString('ru-RU')
-  } catch {
-    return value
-  }
 }
 
 function formatDuration(value: number | null): string {
@@ -120,6 +89,12 @@ function clip(text: string | null, size = 84): string {
   return text.length > size ? `${text.slice(0, size - 1)}…` : text
 }
 
+function smartTitle(video: Video): string {
+  const text = video.caption?.trim()
+  if (text && text.length > 3) return clip(text, 54)
+  return `Видео #${video.telegramMessageId ?? video.id}`
+}
+
 function mediaUrl(source: string): string {
   if (/^https?:\/\//i.test(source)) return source
   if (source.startsWith('/')) return source
@@ -128,6 +103,7 @@ function mediaUrl(source: string): string {
 
 function App() {
   const [auth, setAuth] = useState<Auth | null>(() => readAuth())
+  const [mode, setMode] = useState<'login' | 'register'>('login')
   const [username, setUsername] = useState('admin')
   const [password, setPassword] = useState('admin123')
   const [videos, setVideos] = useState<Video[]>([])
@@ -135,13 +111,11 @@ function App() {
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
-  const [likedIds, setLikedIds] = useState<Set<number>>(() => readLikedIds())
-  const [viewedIds, setViewedIds] = useState<Set<number>>(() => readViewedIds())
   const [localDurations, setLocalDurations] = useState<Record<number, number>>({})
 
   const selectedVideo = useMemo(
-    () => videos.find((video) => video.id === selectedId) ?? videos[0] ?? null,
-    [videos, selectedId]
+      () => videos.find((video) => video.id === selectedId) ?? videos[0] ?? null,
+      [videos, selectedId]
   )
 
   useEffect(() => {
@@ -149,31 +123,28 @@ function App() {
   }, [])
 
   useEffect(() => {
-    if (!selectedVideo) return
+    if (!selectedVideo || !auth?.token || selectedVideo.viewedByMe) return
 
     const id = selectedVideo.id
-    if (viewedIds.has(id)) return
-
-    const nextViewed = new Set(viewedIds)
-    nextViewed.add(id)
-    setViewedIds(nextViewed)
-    saveViewedIds(nextViewed)
 
     setVideos((current) =>
-      current.map((video) =>
-        video.id === id ? { ...video, views: video.views + 1 } : video
-      )
+        current.map((video) =>
+            video.id === id
+                ? { ...video, views: video.views + 1, viewedByMe: true }
+                : video
+        )
     )
 
-    void api(
-      `/api/videos/${id}/view`,
-      {
-        method: 'POST',
-        body: JSON.stringify({ userKey: auth?.username ?? 'web' })
-      },
-      auth?.token
-    ).catch(() => undefined)
-  }, [selectedVideo?.id, auth?.token, auth?.username, viewedIds])
+    void api(`/api/videos/${id}/view`, { method: 'POST' }, auth.token)
+        .then(async (response) => {
+          if (!response.ok) return
+          const updated = (await response.json()) as Video
+          setVideos((current) =>
+              current.map((video) => (video.id === id ? { ...video, ...updated } : video))
+          )
+        })
+        .catch(() => undefined)
+  }, [selectedVideo?.id, auth?.token])
 
   async function loadFeed(): Promise<void> {
     setBusy(true)
@@ -186,11 +157,14 @@ function App() {
 
       const data = (await response.json()) as Video[]
       const nextVideos = Array.isArray(data) ? data : []
+
       setVideos(nextVideos)
       setSelectedId(nextVideos[0]?.id ?? null)
 
       if (nextVideos.length === 0) {
-        setMessage('Лента пока пустая. Нажмите «Загрузить из Telegram».')
+        setMessage(auth?.role === 'ADMIN'
+            ? 'Лента пока пустая. Нажмите «Загрузить из Telegram».'
+            : 'Лента пока пустая.')
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Не удалось загрузить ленту')
@@ -199,17 +173,20 @@ function App() {
     }
   }
 
-  async function login(event: React.FormEvent<HTMLFormElement>): Promise<void> {
+  async function submitAuth(event: React.FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault()
     setBusy(true)
     setError('')
     setMessage('')
 
     try {
-      const response = await api('/api/auth/login', {
+      const url = mode === 'register' ? '/api/auth/register' : '/api/auth/login'
+
+      const response = await api(url, {
         method: 'POST',
         body: JSON.stringify({ username, password })
       })
+
       if (!response.ok) throw new Error(await readError(response))
 
       const nextAuth = (await response.json()) as Auth
@@ -217,9 +194,9 @@ function App() {
       saveAuth(nextAuth)
 
       await loadFeed()
-      setMessage('Вход выполнен. Кнопка импорта активна.')
+      setMessage(mode === 'register' ? 'Регистрация выполнена.' : 'Вход выполнен.')
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Ошибка входа')
+      setError(err instanceof Error ? err.message : 'Ошибка авторизации')
     } finally {
       setBusy(false)
     }
@@ -233,8 +210,8 @@ function App() {
   }
 
   async function importTelegram(): Promise<void> {
-    if (!auth?.token) {
-      setError('Сначала войдите как администратор.')
+    if (!auth?.token || auth.role !== 'ADMIN') {
+      setError('Импорт доступен только администратору.')
       return
     }
 
@@ -259,177 +236,218 @@ function App() {
   async function likeSelected(): Promise<void> {
     if (!selectedVideo) return
 
-    try {
-      const response = await api(`/api/videos/${selectedVideo.id}/like`, { method: 'POST' }, auth?.token)
-      if (!response.ok) throw new Error(await readError(response))
+    if (!auth?.token) {
+      setError('Чтобы ставить лайки, войдите или зарегистрируйтесь.')
+      return
+    }
 
+    const id = selectedVideo.id
+
+    if (!selectedVideo.likedByMe) {
       setVideos((current) =>
-        current.map((video) =>
-          video.id === selectedVideo.id ? { ...video, likes: video.likes + 1 } : video
-        )
+          current.map((video) =>
+              video.id === id
+                  ? { ...video, likes: video.likes + 1, likedByMe: true }
+                  : video
+          )
       )
+    }
+
+    try {
+      if (!selectedVideo.likedByMe) {
+        const response = await api(`/api/videos/${id}/like`, { method: 'POST' }, auth.token)
+        if (!response.ok) throw new Error(await readError(response))
+
+        const updated = (await response.json()) as Video
+        setVideos((current) =>
+            current.map((video) => (video.id === id ? { ...video, ...updated } : video))
+        )
+      }
+
+      const index = videos.findIndex((video) => video.id === id)
+      const next = videos[index + 1] ?? videos[0]
+      if (next) setSelectedId(next.id)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Не удалось поставить лайк')
     }
   }
 
   return (
-    <div className="page">
-      <div className="shell">
-        <section className="panel panel-left">
-          <div className="brand">
-            <img src={avatar} alt="TGFeed" />
-            <div className="brand-copy">
-              <h1>TGFeed</h1>
-              <p>{auth ? 'Админ-панель импорта и просмотра.' : 'Войдите, чтобы запустить импорт из Telegram.'}</p>
-            </div>
-          </div>
-
-          {!auth ? (
-            <form className="login-form" onSubmit={login}>
-              <label className="field">
-                <span>Логин</span>
-                <input
-                  value={username}
-                  onChange={(event: React.ChangeEvent<HTMLInputElement>) => setUsername(event.target.value)}
-                  placeholder="admin"
-                  autoComplete="username"
-                />
-              </label>
-
-              <label className="field">
-                <span>Пароль</span>
-                <input
-                  value={password}
-                  onChange={(event: React.ChangeEvent<HTMLInputElement>) => setPassword(event.target.value)}
-                  placeholder="admin123"
-                  type="password"
-                  autoComplete="current-password"
-                />
-              </label>
-
-              <button className="btn btn-primary" type="submit" disabled={busy}>
-                {busy ? 'Входим...' : 'Войти'}
-              </button>
-
-              <p className="small-note">
-                Регистрации в текущем backend нет: используйте <code>ADMIN_USERNAME</code> и <code>ADMIN_PASSWORD</code>.
-              </p>
-            </form>
-          ) : (
-            <div className="admin-box">
-              <div className="admin-chip">
-                <span>{auth.username}</span>
-                <small>ADMIN</small>
-              </div>
-
-              <div className="actions">
-                <button className="btn btn-primary" type="button" onClick={() => void importTelegram()} disabled={busy}>
-                  Загрузить из Telegram
-                </button>
-                <button className="btn btn-secondary" type="button" onClick={() => void loadFeed()} disabled={busy}>
-                  Обновить ленту
-                </button>
-                <button className="btn btn-ghost" type="button" onClick={logout}>
-                  Выйти
-                </button>
-              </div>
-
-              <div className="stats-grid">
-                <div>
-                  <span>Видео в ленте</span>
-                  <strong>{videos.length}</strong>
-                </div>
-                <div>
-                  <span>Состояние</span>
-                  <strong>{busy ? 'Занят' : 'Готов'}</strong>
-                </div>
+      <div className="page">
+        <div className="shell">
+          <section className="panel panel-left">
+            <div className="brand">
+              <img src={avatar} alt="TGFeed" />
+              <div className="brand-copy">
+                <h1>TGFeed</h1>
+                <p>
+                  {auth
+                      ? auth.role === 'ADMIN'
+                          ? 'Админ-панель импорта и просмотра.'
+                          : 'Публичный режим просмотра.'
+                      : 'Войдите или зарегистрируйтесь.'}
+                </p>
               </div>
             </div>
-          )}
 
-          {(message || error) && (
-            <div className={`notice ${error ? 'notice-error' : 'notice-ok'}`}>
-              {error || message}
-            </div>
-          )}
-        </section>
+            {!auth ? (
+                <form className="login-form" onSubmit={submitAuth}>
+                  <div className="auth-switch">
+                    <button type="button" onClick={() => setMode('login')}>
+                      Вход
+                    </button>
+                    <button type="button" onClick={() => setMode('register')}>
+                      Регистрация
+                    </button>
+                  </div>
 
-        <section className="panel panel-right">
-          <div className="preview-card">
-            {selectedVideo ? (
-                <video
-                    key={selectedVideo.id}
-                    src={mediaUrl(selectedVideo.url)}
-                    className="preview-video"
-                    controls
-                    playsInline
-                    preload="metadata"
-                    onLoadedMetadata={(event) => {
-                      const duration = Math.round(event.currentTarget.duration || 0)
+                  <label className="field">
+                    <span>Логин</span>
+                    <input
+                        value={username}
+                        onChange={(event: React.ChangeEvent<HTMLInputElement>) => setUsername(event.target.value)}
+                        placeholder="admin"
+                        autoComplete="username"
+                    />
+                  </label>
 
-                      if (duration > 0) {
-                        setLocalDurations((current) => ({
-                          ...current,
-                          [selectedVideo.id]: duration
-                        }))
+                  <label className="field">
+                    <span>Пароль</span>
+                    <input
+                        value={password}
+                        onChange={(event: React.ChangeEvent<HTMLInputElement>) => setPassword(event.target.value)}
+                        placeholder="admin123"
+                        type="password"
+                        autoComplete="current-password"
+                    />
+                  </label>
 
-                        setVideos((current) =>
-                            current.map((video) =>
-                                video.id === selectedVideo.id
-                                    ? { ...video, durationSec: video.durationSec ?? duration }
-                                    : video
-                            )
-                        )
-                      }
-                    }}
-                />
+                  <button className="btn btn-primary" type="submit" disabled={busy}>
+                    {busy ? 'Подождите...' : mode === 'register' ? 'Зарегистрироваться' : 'Войти'}
+                  </button>
+
+                  <button className="btn btn-secondary" type="button" onClick={() => void loadFeed()} disabled={busy}>
+                    Смотреть без входа
+                  </button>
+                </form>
             ) : (
-              <div className="empty-state">
-                <img src={avatar} alt="" />
-                <h2>Пока пусто</h2>
-                <p>После импорта здесь появится первое видео из случайной ленты.</p>
-              </div>
+                <div className="admin-box">
+                  <div className="admin-chip">
+                    <span>{auth.username}</span>
+                    <small>{auth.role}</small>
+                  </div>
+
+                  <div className="actions">
+                    {auth.role === 'ADMIN' && (
+                        <button className="btn btn-primary" type="button" onClick={() => void importTelegram()} disabled={busy}>
+                          Загрузить из Telegram
+                        </button>
+                    )}
+
+                    <button className="btn btn-secondary" type="button" onClick={() => void loadFeed()} disabled={busy}>
+                      Обновить ленту
+                    </button>
+
+                    <button className="btn btn-ghost" type="button" onClick={logout}>
+                      Выйти
+                    </button>
+                  </div>
+
+                  <div className="stats-grid">
+                    <div>
+                      <span>Видео в ленте</span>
+                      <strong>{videos.length}</strong>
+                    </div>
+                    <div>
+                      <span>Состояние</span>
+                      <strong>{busy ? 'Занят' : 'Готов'}</strong>
+                    </div>
+                  </div>
+                </div>
             )}
-          </div>
 
-          <div className="preview-meta">
-            <div className="preview-copy">
-              <strong>{selectedVideo ? smartTitle(selectedVideo) : 'Лента не загружена'}</strong>
-              <span>
-                {selectedVideo
-                  ? `Просмотры: ${selectedVideo.views} · Лайки: ${selectedVideo.likes} · Длительность: ${getDuration(selectedVideo, localDurations)}`
-                  : '—'}
-              </span>
+            {(message || error) && (
+                <div className={`notice ${error ? 'notice-error' : 'notice-ok'}`}>
+                  {error || message}
+                </div>
+            )}
+          </section>
+
+          <section className="panel panel-right">
+            <div className="preview-card">
+              {selectedVideo ? (
+                  <video
+                      key={selectedVideo.id}
+                      src={mediaUrl(selectedVideo.url)}
+                      className="preview-video"
+                      controls
+                      playsInline
+                      preload="metadata"
+                      onLoadedMetadata={(event) => {
+                        const duration = Math.round(event.currentTarget.duration || 0)
+
+                        if (duration > 0) {
+                          setLocalDurations((current) => ({
+                            ...current,
+                            [selectedVideo.id]: duration
+                          }))
+
+                          setVideos((current) =>
+                              current.map((video) =>
+                                  video.id === selectedVideo.id
+                                      ? { ...video, durationSec: video.durationSec ?? duration }
+                                      : video
+                              )
+                          )
+                        }
+                      }}
+                  />
+              ) : (
+                  <div className="empty-state">
+                    <img src={avatar} alt="" />
+                    <h2>Пока пусто</h2>
+                    <p>После импорта здесь появится первое видео из случайной ленты.</p>
+                  </div>
+              )}
             </div>
 
-            <div className="preview-actions">
-              <button className="btn btn-secondary" type="button" onClick={() => void likeSelected()} disabled={!selectedVideo}>
-                Лайк
-              </button>
-            </div>
-          </div>
-
-          <div className="video-list">
-            {videos.map((video) => (
-              <button
-                key={video.id}
-                type="button"
-                className={`video-pill ${selectedVideo?.id === video.id ? 'active' : ''}`}
-                onClick={() => setSelectedId(video.id)}
-              >
-                <strong>{smartTitle(video)}</strong>
+            <div className="preview-meta">
+              <div className="preview-copy">
+                <strong>{selectedVideo ? smartTitle(selectedVideo) : 'Лента не загружена'}</strong>
                 <span>
+                {selectedVideo
+                    ? `Просмотры: ${selectedVideo.views} · Лайки: ${selectedVideo.likes} · Длительность: ${getDuration(selectedVideo, localDurations)}`
+                    : '—'}
+              </span>
+              </div>
+
+              <div className="preview-actions">
+                <button className="btn btn-secondary" type="button" onClick={() => void likeSelected()} disabled={!selectedVideo}>
+                  {selectedVideo?.likedByMe ? 'Лайк уже стоит' : 'Лайк'}
+                </button>
+              </div>
+            </div>
+
+            <div className="video-list">
+              {videos.map((video) => (
+                  <button
+                      key={video.id}
+                      type="button"
+                      className={`video-pill ${selectedVideo?.id === video.id ? 'active' : ''}`}
+                      onClick={() => setSelectedId(video.id)}
+                  >
+                    <strong>{smartTitle(video)}</strong>
+                    <span>
                   Просмотры: {video.views} · Лайки: {video.likes} · Длительность: {getDuration(video, localDurations)}
                 </span>
-              </button>
-            ))}
+                  </button>
+              ))}
 
-            {videos.length === 0 && <div className="video-list-empty">Лента пуста. Это нормально до первого импорта.</div>}
-          </div>
-        </section>
+              {videos.length === 0 && <div className="video-list-empty">Лента пуста. Это нормально до первого импорта.</div>}
+            </div>
+          </section>
+        </div>
       </div>
-    </div>
   )
 }
 

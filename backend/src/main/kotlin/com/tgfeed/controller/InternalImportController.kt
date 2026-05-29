@@ -27,8 +27,8 @@ class InternalImportController(
         }
 
         return try {
-            val (saved, video) = videoService.importVideo(request)
-            ResponseEntity.ok(ImportVideoResponse(saved = saved, video = video))
+            val result = videoService.importVideo(request)
+            ResponseEntity.ok(ImportVideoResponse(saved = result.first, video = result.second))
         } catch (e: Exception) {
             e.printStackTrace()
             ResponseEntity.status(500).body(

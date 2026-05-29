@@ -22,21 +22,22 @@ class AdminController(
 ) {
     @PostMapping(value = ["/telegram/import", "/import/telegram"])
     fun runImport(
-        @RequestHeader(HttpHeaders.AUTHORIZATION, required = false) authorization: String?
+        @RequestHeader("Authorization", required = false) authorization: String?
     ): ResponseEntity<Any> {
         return try {
-            authService.requireToken(authorization)
+            authService.requireAdmin(authorization)
+
             val headers = HttpHeaders()
             headers.set("X-Import-Token", importToken)
+
             val response = restTemplate.exchange(
                 "${importerUrl.trimEnd('/')}/import",
                 HttpMethod.POST,
-                HttpEntity<String>(headers),
+                HttpEntity(null, headers),
                 String::class.java
             )
-            ResponseEntity.status(response.statusCode).body(response.body ?: "{}")
-        } catch (e: IllegalArgumentException) {
-            ResponseEntity.status(401).body(mapOf("error" to (e.message ?: "Unauthorized")))
+
+            ResponseEntity.status(response.statusCode).body(response.body ?: "Import finished")
         } catch (e: Exception) {
             ResponseEntity.status(500).body(mapOf("error" to (e.message ?: "Importer failed")))
         }

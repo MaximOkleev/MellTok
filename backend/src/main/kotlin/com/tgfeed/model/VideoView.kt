@@ -1,23 +1,25 @@
 package com.tgfeed.model
 
-import jakarta.persistence.Entity
-import jakarta.persistence.GeneratedValue
-import jakarta.persistence.GenerationType
-import jakarta.persistence.Id
-import jakarta.persistence.Index
-import jakarta.persistence.Table
+import jakarta.persistence.*
 import java.time.Instant
 
 @Entity
 @Table(
     name = "video_views",
-    indexes = [Index(name = "idx_video_views_user_video", columnList = "userKey, videoId")]
+    uniqueConstraints = [UniqueConstraint(columnNames = ["user_id", "video_id"])],
+    indexes = [Index(name = "idx_video_views_user_video", columnList = "user_id,video_id")]
 )
 class VideoView(
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
-    var id: Long? = null,
-    var userKey: String = "anonymous",
-    var videoId: Long = 0,
-    var watchedAt: Instant = Instant.now()
+    var id: Long = 0,
+
+    @Column(name = "user_id", nullable = false)
+    var userId: Long,
+
+    @Column(name = "video_id", nullable = false)
+    var videoId: Long,
+
+    @Column(nullable = false)
+    var createdAt: Instant = Instant.now()
 )

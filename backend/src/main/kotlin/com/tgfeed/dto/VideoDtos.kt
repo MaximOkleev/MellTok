@@ -9,6 +9,8 @@ data class VideoDto(
     val caption: String?,
     val views: Long,
     val likes: Long,
+    val likedByMe: Boolean = false,
+    val viewedByMe: Boolean = false,
     val durationSec: Int?,
     val createdAt: Instant
 )

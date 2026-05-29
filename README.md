@@ -1,30 +1,36 @@
 # TGFeed
 
-TGFeed — это локальное веб-приложение для просмотра видео из Telegram-чата в формате короткой случайной ленты. Видео импортируются из выбранного Telegram-чата, сохраняются локально и отображаются в удобном интерфейсе через браузер.
+TGFeed — веб-приложение для импорта и просмотра видео из Telegram-чата в формате короткой ленты.
 
-Проект состоит из трёх основных частей:
+Проект работает локально через Docker Compose и состоит из четырёх частей:
 
 * `backend` — Kotlin + Spring Boot API;
-* `web` — React + Vite frontend;
+* `web` — React + TypeScript frontend;
 * `telegram-importer` — Python-сервис для импорта видео из Telegram;
-* `postgres` — база данных PostgreSQL;
-* `docker-compose.yml` — запуск всех сервисов одной командой.
+* `postgres` — база данных PostgreSQL.
 
 ## Возможности
 
-* Авторизация администратора.
-* Импорт видео из одного Telegram-чата.
-* Кнопка «Загрузить из Telegram» в интерфейсе.
-* Случайная лента видео.
-* Просмотр видео в браузере.
-* Счётчик просмотров.
-* Лайки.
-* Запоминание лайков в браузере.
-* Отображение длительности видео.
-* Хранение видео локально.
-* Запуск через Docker Compose.
+* Регистрация пользователей.
+* Авторизация через JWT.
+* JWT с ограниченным сроком действия.
+* Роли пользователей:
 
-## Стек технологий
+   * `ADMIN`;
+   * `USER`.
+* Хранение пользователей в PostgreSQL.
+* Публичный просмотр ленты без входа.
+* Импорт видео из Telegram только для администратора.
+* Личные лайки пользователей.
+* Личная история просмотров.
+* Счётчик просмотров.
+* Счётчик лайков.
+* Отображение длительности видео.
+* Локальное хранение скачанных видео.
+* Запуск всего проекта через Docker Compose.
+* Проверка сборки через GitHub Actions.
+
+## Стек
 
 ### Backend
 
@@ -34,6 +40,7 @@ TGFeed — это локальное веб-приложение для прос
 * Spring Data JPA
 * PostgreSQL
 * Gradle
+* JWT на HMAC-SHA256
 
 ### Frontend
 
@@ -53,19 +60,36 @@ TGFeed — это локальное веб-приложение для прос
 
 * Docker
 * Docker Compose
-* GitHub Actions для проверки сборки
+* GitHub Actions
 
 ## Структура проекта
 
 ```text
 TgFeed/
 │
-├── backend/                 # Spring Boot backend
-├── web/                     # React frontend
-├── telegram-importer/       # Python Telegram importer
+├── backend/
+│   └── src/main/kotlin/com/tgfeed/
+│       ├── controller/
+│       ├── dto/
+│       ├── model/
+│       ├── repository/
+│       └── service/
+│
+├── web/
+│   └── src/
+│       ├── main.tsx
+│       ├── style.css
+│       └── assets/
+│
+├── telegram-importer/
+│   ├── server.py
+│   ├── importer.py
+│   ├── common.py
+│   ├── login.py
+│   └── list_chats.py
 │
 ├── storage/
-│   └── videos/              # локально скачанные видео
+│   └── videos/
 │
 ├── docker-compose.yml
 ├── .env.example
@@ -73,32 +97,90 @@ TgFeed/
 └── README.md
 ```
 
-## Что не хранится в GitHub
+## Что не нужно загружать в GitHub
 
-В репозиторий нельзя загружать:
+В репозиторий нельзя добавлять секреты, Telegram-сессию, видео, локальные базы и временные файлы.
 
-```text
+Пример `.gitignore`:
+
+```gitignore
 .env
+
 *.session
 *.session-journal
 *.session-wal
 *.session-shm
+
 storage/videos/*
+!storage/videos/.gitkeep
+
 telegram-importer/data/*
+!telegram-importer/data/.gitkeep
+
 telegram-importer/sessions/*
-node_modules
-build
-dist
-.gradle
+!telegram-importer/sessions/.gitkeep
+
+**/build/
+**/.gradle/
+**/node_modules/
+**/dist/
+
+.idea/
+.vscode/
 ```
 
-Причина: там могут быть секреты, Telegram-сессии, локальная база импортера, скачанные видео и тяжёлые временные файлы.
+## Переменные окружения
 
-## Подготовка Telegram API
+Создайте `.env` на основе `.env.example`:
 
-Для импорта видео нужен Telegram API ID и API HASH.
+```powershell
+copy .env.example .env
+```
 
-1. Перейдите на сайт Telegram API:
+Откройте файл:
+
+```powershell
+notepad .env
+```
+
+Пример:
+
+```env
+# Telegram API
+API_ID=12345678
+API_HASH=your_telegram_api_hash
+
+TG_API_ID=12345678
+TG_API_HASH=your_telegram_api_hash
+TG_CHAT_ID=-1001234567890
+
+# Admin account
+ADMIN_USERNAME=admin
+ADMIN_PASSWORD=admin123
+
+# Internal security
+IMPORT_TOKEN=change-this-import-token
+JWT_SECRET=change-this-long-random-secret
+
+# Database
+POSTGRES_DB=tgfeed
+POSTGRES_USER=tgfeed
+POSTGRES_PASSWORD=tgfeed
+
+# Service URLs inside Docker
+IMPORTER_URL=http://telegram-importer:8090
+BACKEND_URL=http://backend:8080
+
+# Import settings
+IMPORT_LIMIT_PER_RUN=20
+IMPORT_STOP_AFTER_IMPORTED_HITS=5
+```
+
+Важно: реальные значения `.env` не должны попадать в GitHub.
+
+## Получение Telegram API ID и API HASH
+
+1. Откройте:
 
    ```text
    https://my.telegram.org
@@ -106,7 +188,7 @@ dist
 
 2. Войдите по номеру телефона.
 
-3. Откройте:
+3. Перейдите в:
 
    ```text
    API Development Tools
@@ -121,60 +203,16 @@ dist
    api_hash
    ```
 
-Также нужен ID Telegram-чата, из которого будут импортироваться видео.
+## Первый запуск
 
-## Настройка проекта
-
-Скопируйте `.env.example` в `.env`:
+В корне проекта:
 
 ```powershell
-copy .env.example .env
-```
-
-Откройте `.env`:
-
-```powershell
-notepad .env
-```
-
-Пример `.env`:
-
-```env
-API_ID=12345678
-API_HASH=your_telegram_api_hash
-
-TG_API_ID=12345678
-TG_API_HASH=your_telegram_api_hash
-TG_CHAT_ID=-1001234567890
-
-ADMIN_USERNAME=admin
-ADMIN_PASSWORD=admin123
-
-IMPORT_TOKEN=change-this-import-token
-JWT_SECRET=change-this-long-random-secret
-
-POSTGRES_DB=tgfeed
-POSTGRES_USER=tgfeed
-POSTGRES_PASSWORD=tgfeed
-
-IMPORTER_URL=http://telegram-importer:8090
-BACKEND_URL=http://backend:8080
-
-IMPORT_LIMIT_PER_RUN=20
-IMPORT_STOP_AFTER_IMPORTED_HITS=5
-```
-
-Важно: реальные `API_ID`, `API_HASH`, `TG_CHAT_ID`, `JWT_SECRET`, `IMPORT_TOKEN` не нужно публиковать в GitHub.
-
-## Запуск проекта
-
-В корне проекта выполните:
-
-```powershell
+cd D:\TgFeed
 docker compose up -d --build
 ```
 
-После запуска будут доступны сервисы:
+После запуска сервисы доступны здесь:
 
 ```text
 Frontend:          http://localhost:5173
@@ -183,29 +221,36 @@ Telegram Importer: http://localhost:8090
 PostgreSQL:        localhost:5432
 ```
 
-## Первый вход в Telegram Importer
+## Авторизация Telegram Importer
 
-Перед импортом нужно один раз авторизоваться в Telegram:
+Перед импортом нужно один раз войти в Telegram:
 
 ```powershell
 docker compose run --rm telegram-importer python login.py
 ```
 
-Введите номер телефона в формате:
+Введите номер телефона и код из Telegram.
 
-```text
-+79991234567
-```
-
-Потом введите код из Telegram.
-
-Проверить доступные чаты:
+Проверить список чатов:
 
 ```powershell
 docker compose run --rm telegram-importer python list_chats.py
 ```
 
-## Вход в веб-приложение
+Проверить, что importer работает:
+
+```powershell
+Invoke-RestMethod http://localhost:8090/health
+```
+
+Ожидаемый ответ:
+
+```text
+status: ok
+chatConfigured: True
+```
+
+## Веб-приложение
 
 Откройте:
 
@@ -213,7 +258,12 @@ docker compose run --rm telegram-importer python list_chats.py
 http://localhost:5173
 ```
 
-Логин и пароль берутся из `.env`:
+Доступны два режима:
+
+* просмотр без входа;
+* вход/регистрация пользователя.
+
+Администратор создаётся автоматически из `.env`:
 
 ```env
 ADMIN_USERNAME=admin
@@ -227,12 +277,132 @@ ADMIN_PASSWORD=admin123
 Пароль: admin123
 ```
 
+Обычные пользователи могут регистрироваться через форму регистрации.
+
+## Роли
+
+### USER
+
+Обычный пользователь может:
+
+* смотреть публичную ленту;
+* входить в аккаунт;
+* ставить лайки;
+* иметь личную историю просмотров;
+* видеть свои состояния `likedByMe` и `viewedByMe`.
+
+### ADMIN
+
+Администратор может всё, что пользователь, а также:
+
+* запускать импорт видео из Telegram;
+* обновлять ленту после импорта.
+
+Кнопка `Загрузить из Telegram` показывается только пользователю с ролью `ADMIN`.
+
+## JWT
+
+После входа или регистрации backend возвращает JWT:
+
+```json
+{
+  "token": "...",
+  "username": "admin",
+  "role": "ADMIN",
+  "expiresAt": 1760000000
+}
+```
+
+Frontend хранит токен в `localStorage`.
+
+Если срок действия токена истёк, frontend удаляет сессию и просит войти заново.
+
+## Основные API
+
+### Регистрация
+
+```http
+POST /api/auth/register
+```
+
+Тело запроса:
+
+```json
+{
+  "username": "user1",
+  "password": "1234"
+}
+```
+
+Ответ:
+
+```json
+{
+  "token": "...",
+  "username": "user1",
+  "role": "USER",
+  "expiresAt": 1760000000
+}
+```
+
+### Вход
+
+```http
+POST /api/auth/login
+```
+
+Тело запроса:
+
+```json
+{
+  "username": "admin",
+  "password": "admin123"
+}
+```
+
+### Получить ленту
+
+```http
+GET /api/videos/feed?limit=8
+```
+
+Можно без авторизации. Если передать JWT, backend дополнительно вернёт `likedByMe` и `viewedByMe`.
+
+### Получить файл видео
+
+```http
+GET /api/videos/{id}/file
+```
+
+### Поставить лайк
+
+```http
+POST /api/videos/{id}/like
+Authorization: Bearer <token>
+```
+
+### Засчитать просмотр
+
+```http
+POST /api/videos/{id}/view
+Authorization: Bearer <token>
+```
+
+### Запустить импорт из Telegram
+
+```http
+POST /api/admin/import/telegram
+Authorization: Bearer <admin-token>
+```
+
+Только для `ADMIN`.
+
 ## Импорт видео
 
 ### Через интерфейс
 
-1. Войдите в веб-приложение.
-2. Нажмите кнопку:
+1. Войдите как `ADMIN`.
+2. Нажмите:
 
    ```text
    Загрузить из Telegram
@@ -263,94 +433,97 @@ Invoke-RestMethod -Method POST http://localhost:8090/import `
   -Body '{"limit":100,"mode":"full"}'
 ```
 
-Важно: `limit` — это количество последних сообщений Telegram-чата, а не количество видео. Если указать `limit: 100`, importer просмотрит 100 сообщений и скачает только те, где есть видео.
+Важно: `limit` — это количество сообщений Telegram-чата, которые importer просмотрит, а не количество видео. Если указать `limit: 100`, importer просмотрит 100 сообщений и скачает только те, где есть видео.
 
-## Проверка логов
+## Локальные данные
 
-Логи backend:
+Видео хранятся здесь:
+
+```text
+storage/videos/
+```
+
+Кэш импортера хранится здесь:
+
+```text
+telegram-importer/data/
+```
+
+Telegram-сессия хранится здесь:
+
+```text
+telegram-importer/sessions/
+```
+
+Эти данные не нужно коммитить в GitHub.
+
+## Логи
+
+Backend:
 
 ```powershell
 docker compose logs -f backend
 ```
 
-Логи frontend/nginx:
+Frontend/Nginx:
 
 ```powershell
 docker compose logs -f web
 ```
 
-Логи importer:
+Telegram Importer:
 
 ```powershell
 docker compose logs -f telegram-importer
 ```
 
-Логи PostgreSQL:
+PostgreSQL:
 
 ```powershell
 docker compose logs -f postgres
 ```
 
-## Проверка, что importer работает
+## Полная пересборка
+
+```powershell
+cd D:\TgFeed
+
+docker compose down --remove-orphans
+
+docker compose build --no-cache --progress=plain
+
+docker compose up -d
+
+docker compose ps
+```
+
+Проверка:
 
 ```powershell
 Invoke-RestMethod http://localhost:8090/health
+Invoke-RestMethod http://localhost:8080/api/videos/feed?limit=3
 ```
 
-Ожидаемый ответ:
+После обновления frontend откройте сайт и нажмите:
 
 ```text
-status: ok
-chatConfigured: True
+Ctrl + Shift + R
 ```
 
-## Если появилась ошибка database is locked
+## Если backend падает после изменения моделей
 
-Ошибка:
-
-```text
-sqlite3.OperationalError: database is locked
-```
-
-Обычно означает, что запущено несколько импортов одновременно или старая Telegram-сессия ещё заблокирована.
-
-Решение:
+Если были добавлены новые таблицы (`users`, `video_likes`, обновлённые `video_views`) и старая база мешает запуску, для разработки можно снести volume базы:
 
 ```powershell
-docker compose restart telegram-importer
+docker compose down -v
+docker compose up -d --build
 ```
 
-Если не помогло:
+Внимание: `down -v` удаляет PostgreSQL-данные: пользователей, лайки, просмотры и записи видео в базе.
 
-```powershell
-docker compose stop telegram-importer
-Remove-Item .\telegram-importer\sessions\*.session-journal -Force -ErrorAction SilentlyContinue
-Remove-Item .\telegram-importer\sessions\*.session-wal -Force -ErrorAction SilentlyContinue
-Remove-Item .\telegram-importer\sessions\*.session-shm -Force -ErrorAction SilentlyContinue
-docker compose up -d telegram-importer
-```
+Видео-файлы в `storage/videos` останутся, если это обычная папка проекта.
 
-Не удаляйте сам `.session`, иначе придётся заново логиниться в Telegram.
-
-## Если видео не появляются в ленте
-
-Проверьте, что backend видит скачанные файлы:
-
-```powershell
-docker compose exec telegram-importer sh -c "ls -la /videos | head"
-docker compose exec backend sh -c "ls -la /videos | head"
-```
-
-Если importer видит файлы, а backend нет, значит в `docker-compose.yml` неправильно настроен общий volume.
-
-У backend и telegram-importer должен быть одинаковый volume:
-
-```yaml
-volumes:
-  - ./storage/videos:/videos
-```
-
-## Очистка всех видео и импорт заново
+## Очистка базы и повторный импорт
 
 Зайти в PostgreSQL:
 
@@ -358,10 +531,22 @@ volumes:
 docker compose exec postgres psql -U tgfeed -d tgfeed
 ```
 
-Очистить таблицы:
+Посмотреть таблицы:
 
 ```sql
-TRUNCATE TABLE video_views, videos RESTART IDENTITY CASCADE;
+\dt
+```
+
+Очистить видео, просмотры и лайки:
+
+```sql
+TRUNCATE TABLE video_views, video_likes, videos RESTART IDENTITY CASCADE;
+```
+
+Если хотите удалить пользователей тоже:
+
+```sql
+TRUNCATE TABLE video_views, video_likes, videos, users RESTART IDENTITY CASCADE;
 ```
 
 Выйти:
@@ -392,9 +577,82 @@ Invoke-RestMethod -Method POST http://localhost:8090/import `
   -Body '{"limit":50,"mode":"full"}'
 ```
 
+## Ошибка `database is locked`
+
+Ошибка:
+
+```text
+sqlite3.OperationalError: database is locked
+```
+
+Причина: несколько импортов одновременно используют одну Telegram SQLite-сессию.
+
+Решение:
+
+```powershell
+docker compose restart telegram-importer
+```
+
+Если не помогло:
+
+```powershell
+docker compose stop telegram-importer
+Remove-Item .\telegram-importer\sessions\*.session-journal -Force -ErrorAction SilentlyContinue
+Remove-Item .\telegram-importer\sessions\*.session-wal -Force -ErrorAction SilentlyContinue
+Remove-Item .\telegram-importer\sessions\*.session-shm -Force -ErrorAction SilentlyContinue
+docker compose up -d telegram-importer
+```
+
+Не удаляйте основной `.session`, иначе нужно будет заново входить в Telegram.
+
+## Если видео не появляются
+
+Проверьте, что importer и backend видят одну и ту же папку `/videos`:
+
+```powershell
+docker compose exec telegram-importer sh -c "ls -la /videos | head"
+docker compose exec backend sh -c "ls -la /videos | head"
+```
+
+У обоих сервисов в `docker-compose.yml` должен быть общий volume:
+
+```yaml
+volumes:
+  - ./storage/videos:/videos
+```
+
+## Если в группе видео больше, чем скачалось
+
+`limit` в importer — это количество сообщений, а не количество видео.
+
+Например:
+
+```json
+{
+  "limit": 282
+}
+```
+
+означает: проверить 282 последних сообщения. Если среди них 129 видео, будет скачано 129 видео.
+
+Чтобы пройти глубже по истории:
+
+```powershell
+Invoke-RestMethod -Method POST http://localhost:8090/import `
+  -Headers @{"X-Import-Token"="change-this-import-token"} `
+  -ContentType "application/json" `
+  -Body '{"limit":1000,"mode":"full"}'
+```
+
 ## GitHub Actions
 
-Проект можно проверять через GitHub Actions. Пример workflow:
+Создайте файл:
+
+```text
+.github/workflows/build.yml
+```
+
+Содержимое:
 
 ```yaml
 name: Build TGFeed
@@ -437,100 +695,62 @@ jobs:
         run: docker build -t tgfeed-importer-test .
 ```
 
-Файл должен лежать здесь:
+GitHub Actions проверяет сборку, но не должен запускать реальный импорт Telegram. Не добавляйте туда `.env`, Telegram API keys или `.session`.
 
-```text
-.github/workflows/build.yml
-```
+## GitHub
 
-GitHub Actions не должен хранить Telegram API keys, `.env`, `.session` и видео.
-
-## Частые команды
-
-Запуск:
+Первый коммит:
 
 ```powershell
-docker compose up -d --build
+cd D:\TgFeed
+
+git init
+git add .
+git commit -m "Initial TGFeed version"
 ```
 
-Остановка:
+Добавить удалённый репозиторий:
 
 ```powershell
-docker compose down
+git remote add origin https://github.com/YOUR_USERNAME/TgFeed.git
+git branch -M main
+git push -u origin main
 ```
 
-Полная пересборка frontend:
+Если ошиблись с origin:
 
 ```powershell
-docker compose rm -sf web
-docker rmi tgfeed-web
-docker compose build web --no-cache
-docker compose up -d web
+git remote remove origin
+git remote add origin https://github.com/YOUR_USERNAME/TgFeed.git
 ```
 
-Полная пересборка backend:
+Проверить:
 
 ```powershell
-docker compose rm -sf backend
-docker rmi tgfeed-backend
-docker compose build backend --no-cache
-docker compose up -d backend
+git remote -v
 ```
 
-Полная пересборка importer:
+## Ограничения
 
-```powershell
-docker compose rm -sf telegram-importer
-docker rmi tgfeed-telegram-importer
-docker compose build telegram-importer --no-cache
-docker compose up -d telegram-importer
-```
+* Проект рассчитан на один Telegram-чат.
+* Видео хранятся локально.
+* Telegram-сессия локальная.
+* Большие видео могут занимать много места.
+* GitHub не предназначен для хранения скачанных видео.
+* Импорт не нужно запускать несколько раз одновременно.
+* Для полноценного продакшена нужен VPS, домен, HTTPS и нормальная защита секретов.
 
-Проверить контейнеры:
+## Возможные улучшения
 
-```powershell
-docker compose ps
-```
-
-## Проблемы и ограничения
-
-* Приложение рассчитано на один Telegram-чат.
-* Telegram-сессия локальная и не должна попадать в GitHub.
-* Видео хранятся локально в `storage/videos`.
-* GitHub не подходит для хранения самих видео.
-* Кнопку импорта не нужно нажимать много раз подряд.
-* Большие импорты лучше запускать постепенно: сначала 20–50 сообщений, потом 100–500.
-* Длительность может отсутствовать, если Telegram не отдал metadata. В таком случае frontend пытается считать длительность через браузер после загрузки видео.
-
-## Авторизация
-
-Сейчас авторизация минимальная: один администратор из `.env`.
-
-```env
-ADMIN_USERNAME=admin
-ADMIN_PASSWORD=admin123
-```
-
-В будущем можно добавить:
-
-* нормальную регистрацию;
-* роли пользователей;
-* JWT с истечением срока;
-* хранение пользователей в PostgreSQL;
-* личные лайки и историю просмотров;
-* публичный режим просмотра без админ-доступа.
-
-## Идеи для развития
-
-* Бесконечная вертикальная лента как TikTok.
-* Swipe вверх/вниз.
-* Поиск по видео.
-* Категории и теги.
-* Автоматические названия видео через AI.
-* Генерация превью.
-* Удаление видео через интерфейс.
-* Импорт по расписанию.
 * Поддержка нескольких Telegram-чатов.
+* Удаление видео через интерфейс.
+* Админ-панель управления пользователями.
+* Смена пароля.
+* Обновление JWT через refresh token.
+* Автоматический импорт по расписанию.
+* Генерация превью.
+* Генерация названий через AI.
+* Поиск по видео.
+* Теги и категории.
 * Деплой на VPS.
-* Публичный доступ по домену.
-* HTTPS через Nginx/Caddy.
+* HTTPS через Caddy или Nginx.

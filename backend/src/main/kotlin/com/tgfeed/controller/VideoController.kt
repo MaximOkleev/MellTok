@@ -1,8 +1,7 @@
 package com.tgfeed.controller
 
-import com.tgfeed.dto.SimpleResponse
-import com.tgfeed.dto.ViewRequest
 import com.tgfeed.dto.VideoDto
+import com.tgfeed.service.AuthService
 import com.tgfeed.service.VideoService
 import org.springframework.core.io.FileSystemResource
 import org.springframework.http.HttpHeaders
@@ -11,7 +10,7 @@ import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
-import org.springframework.web.bind.annotation.RequestBody
+import org.springframework.web.bind.annotation.RequestHeader
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
@@ -19,39 +18,51 @@ import org.springframework.web.bind.annotation.RestController
 @RestController
 @RequestMapping("/api/videos")
 class VideoController(
-    private val videoService: VideoService
+    private val videoService: VideoService,
+    private val authService: AuthService
 ) {
     @GetMapping("/feed")
-    fun feed(@RequestParam(defaultValue = "20") limit: Int): List<VideoDto> = videoService.feed(limit)
+    fun feed(
+        @RequestParam(defaultValue = "8") limit: Int,
+        @RequestHeader("Authorization", required = false) authorization: String?
+    ): List<VideoDto> {
+        val user = authService.optionalUser(authorization)
+        return videoService.feed(limit, user)
+    }
 
-    @GetMapping("/{id}/stream")
-    fun stream(@PathVariable id: Long): ResponseEntity<FileSystemResource> {
-        val video = videoService.getVideo(id)
-        val path = videoService.getVideoPath(video)
-
-        if (!videoService.existsOnDisk(video)) {
-            return ResponseEntity.notFound().build()
+    @PostMapping("/{id}/like")
+    fun like(
+        @PathVariable id: Long,
+        @RequestHeader("Authorization", required = false) authorization: String?
+    ): ResponseEntity<Any> {
+        return try {
+            val user = authService.requireUser(authorization)
+            ResponseEntity.ok(videoService.like(id, user))
+        } catch (e: Exception) {
+            ResponseEntity.status(401).body(mapOf("error" to (e.message ?: "Like failed")))
         }
-
-        val resource = FileSystemResource(path)
-        return ResponseEntity.ok()
-            .header(HttpHeaders.ACCEPT_RANGES, "bytes")
-            .contentType(MediaType.parseMediaType("video/mp4"))
-            .body(resource)
     }
 
     @PostMapping("/{id}/view")
     fun view(
         @PathVariable id: Long,
-        @RequestBody(required = false) request: ViewRequest?
-    ): SimpleResponse {
-        videoService.markViewed(id, request?.userKey)
-        return SimpleResponse(ok = true, message = "view saved")
+        @RequestHeader("Authorization", required = false) authorization: String?
+    ): ResponseEntity<Any> {
+        return try {
+            val user = authService.requireUser(authorization)
+            ResponseEntity.ok(videoService.view(id, user))
+        } catch (e: Exception) {
+            ResponseEntity.status(401).body(mapOf("error" to (e.message ?: "View failed")))
+        }
     }
 
-    @PostMapping("/{id}/like")
-    fun like(@PathVariable id: Long): SimpleResponse {
-        videoService.like(id)
-        return SimpleResponse(ok = true, message = "like saved")
+    @GetMapping("/{id}/file")
+    fun file(@PathVariable id: Long): ResponseEntity<FileSystemResource> {
+        val file = videoService.file(id)
+
+        return ResponseEntity.ok()
+            .header(HttpHeaders.CONTENT_DISPOSITION, "inline")
+            .contentType(MediaType.APPLICATION_OCTET_STREAM)
+            .body(FileSystemResource(file))
     }
 }
