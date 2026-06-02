@@ -16,6 +16,8 @@ SESSION_DIR = Path(os.getenv("SESSION_DIR", "sessions"))
 DATA_DIR = Path(os.getenv("DATA_DIR", "data"))
 IMPORT_LIMIT_PER_RUN = int(os.getenv("IMPORT_LIMIT_PER_RUN", "500"))
 IMPORT_STOP_AFTER_IMPORTED_HITS = int(os.getenv("IMPORT_STOP_AFTER_IMPORTED_HITS", "80"))
+OLLAMA_URL = os.getenv("OLLAMA_URL", "http://host.docker.internal:11434").rstrip("/")
+OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "moondream")
 
 VIDEO_DIR.mkdir(parents=True, exist_ok=True)
 SESSION_DIR.mkdir(parents=True, exist_ok=True)

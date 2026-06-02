@@ -57,8 +57,87 @@ class VideoService(
         }
     }
 
+    @Transactional
+    fun deleteVideos(videoIds: List<Long>): Int {
+        val uniqueIds = videoIds.distinct()
+        var deleted = 0
+
+        uniqueIds.forEach { id ->
+            val video = videoRepository.findById(id).orElse(null) ?: return@forEach
+
+            val videoPath = Path.of(videoDir, video.storedFileName)
+            if (Files.exists(videoPath)) {
+                Files.delete(videoPath)
+            }
+
+            val previewName = video.previewFileName
+            if (previewName != null) {
+                val previewPath = Path.of(videoDir, previewName)
+                if (Files.exists(previewPath)) {
+                    Files.delete(previewPath)
+                }
+            }
+
+            videoRepository.delete(video)
+            deleted++
+        }
+
+        return deleted
+    }
+
+    @Transactional
+    fun bulkUpdateMeta(videoIds: List<Long>, category: String?, tagToAdd: String?): Int {
+        val uniqueIds = videoIds.distinct()
+        var updated = 0
+
+        uniqueIds.forEach { id ->
+            val video = videoRepository.findById(id).orElse(null) ?: return@forEach
+
+            if (!category.isNullOrBlank()) {
+                video.category = category.trim()
+            }
+
+            if (!tagToAdd.isNullOrBlank()) {
+                val currentTags = video.tags
+                    ?.split(",")
+                    ?.map { it.trim() }
+                    ?.filter { it.isNotBlank() }
+                    ?.toMutableList()
+                    ?: mutableListOf()
+
+                val cleanTag = tagToAdd.trim()
+
+                if (currentTags.none { it.equals(cleanTag, ignoreCase = true) }) {
+                    currentTags.add(cleanTag)
+                }
+
+                video.tags = currentTags.joinToString(", ")
+            }
+
+            videoRepository.save(video)
+            updated++
+        }
+
+        return updated
+    }
+
     fun feed(limit: Int, user: User?): List<VideoDto> {
         return videoRepository.randomVideos(limit.coerceIn(1, 50))
+            .map { toDto(it, user) }
+    }
+
+    fun latest(limit: Int, user: User?): List<VideoDto> {
+        return videoRepository.latestVideos(limit.coerceIn(1, 200))
+            .map { toDto(it, user) }
+    }
+
+    fun byCategory(category: String, limit: Int, user: User?): List<VideoDto> {
+        return videoRepository.videosByCategory(category.trim(), limit.coerceIn(1, 200))
+            .map { toDto(it, user) }
+    }
+
+    fun byTag(tag: String, limit: Int, user: User?): List<VideoDto> {
+        return videoRepository.videosByTag(tag.trim(), limit.coerceIn(1, 200))
             .map { toDto(it, user) }
     }
 
@@ -81,10 +160,13 @@ class VideoService(
             Video(
                 telegramMessageId = request.telegramMessageId,
                 storedFileName = request.storedFileName,
+                previewFileName = request.previewFileName,
                 originalFileName = request.originalFileName,
                 sourceChatId = request.sourceChatId,
                 sizeBytes = request.sizeBytes,
                 durationSec = request.durationSec,
+                category = request.category,
+                tags = request.tags,
                 caption = request.caption
             )
         )
@@ -151,6 +233,7 @@ class VideoService(
         return VideoDto(
             id = videoRealId,
             url = "/api/videos/$videoRealId/file",
+            previewUrl = video.previewFileName?.let { "/api/videos/$videoRealId/preview" },
             telegramMessageId = video.telegramMessageId,
             caption = video.caption,
             views = video.views,
@@ -158,9 +241,25 @@ class VideoService(
             likedByMe = likedByMe,
             viewedByMe = viewedByMe,
             durationSec = video.durationSec,
-            createdAt = video.createdAt,
             category = video.category,
             tags = video.tags,
+            createdAt = video.createdAt
         )
+    }
+
+    fun preview(videoId: Long): Path {
+        val video = videoRepository.findById(videoId).orElseThrow {
+            IllegalArgumentException("Video not found")
+        }
+
+        val previewName = video.previewFileName
+            ?: throw IllegalArgumentException("Preview not found")
+
+        val path = Path.of(videoDir, previewName)
+        if (!Files.exists(path)) {
+            throw IllegalArgumentException("Preview file not found: $path")
+        }
+
+        return path
     }
 }

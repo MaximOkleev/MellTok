@@ -59,6 +59,8 @@ services:
       DATA_DIR: /app/data
       IMPORT_LIMIT_PER_RUN: ${IMPORT_LIMIT_PER_RUN:-500}
       IMPORT_STOP_AFTER_IMPORTED_HITS: ${IMPORT_STOP_AFTER_IMPORTED_HITS:-80}
+      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-moondream}
     ports:
       - "8090:8090"
     volumes:

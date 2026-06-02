@@ -21,6 +21,7 @@ class Video(
     @Column(nullable = false)
     var storedFileName: String = "",
 
+    var previewFileName: String? = null,
     var originalFileName: String? = null,
     var sourceChatId: String? = null,
     var sizeBytes: Long? = null,

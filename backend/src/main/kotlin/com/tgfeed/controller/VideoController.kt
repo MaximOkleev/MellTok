@@ -21,6 +21,16 @@ class VideoController(
     private val videoService: VideoService,
     private val authService: AuthService
 ) {
+    @GetMapping("/{id}/preview")
+    fun preview(@PathVariable id: Long): ResponseEntity<FileSystemResource> {
+        val file = videoService.preview(id)
+
+        return ResponseEntity.ok()
+            .header(HttpHeaders.CONTENT_DISPOSITION, "inline")
+            .contentType(MediaType.IMAGE_JPEG)
+            .body(FileSystemResource(file))
+    }
+    
     @GetMapping("/feed")
     fun feed(
         @RequestParam(defaultValue = "8") limit: Int,
@@ -64,6 +74,35 @@ class VideoController(
     ): List<VideoDto> {
         val user = authService.optionalUser(authorization)
         return videoService.search(q, limit, user)
+    }
+
+    @GetMapping("/latest")
+    fun latest(
+        @RequestParam(defaultValue = "50") limit: Int,
+        @RequestHeader("Authorization", required = false) authorization: String?
+    ): List<VideoDto> {
+        val user = authService.optionalUser(authorization)
+        return videoService.latest(limit, user)
+    }
+
+    @GetMapping("/category")
+    fun byCategory(
+        @RequestParam category: String,
+        @RequestParam(defaultValue = "50") limit: Int,
+        @RequestHeader("Authorization", required = false) authorization: String?
+    ): List<VideoDto> {
+        val user = authService.optionalUser(authorization)
+        return videoService.byCategory(category, limit, user)
+    }
+
+    @GetMapping("/tag")
+    fun byTag(
+        @RequestParam tag: String,
+        @RequestParam(defaultValue = "50") limit: Int,
+        @RequestHeader("Authorization", required = false) authorization: String?
+    ): List<VideoDto> {
+        val user = authService.optionalUser(authorization)
+        return videoService.byTag(tag, limit, user)
     }
 
     @GetMapping("/{id}/file")

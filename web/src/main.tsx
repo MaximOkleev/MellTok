@@ -12,9 +12,17 @@ type Auth = {
   expiresAt?: number
 }
 
+type AdminStats = {
+  videos: number
+  users: number
+  views: number
+  likes: number
+}
+
 type Video = {
   id: number
   url: string
+  previewUrl: string | null
   telegramMessageId: number | null
   caption: string | null
   views: number
@@ -126,18 +134,40 @@ function App() {
   const [search, setSearch] = useState('')
   const [showUsers, setShowUsers] = useState(false)
   const [adminUsers, setAdminUsers] = useState<AdminUser[]>([])
+  const [userSearch, setUserSearch] = useState('')
   const [editCaption, setEditCaption] = useState('')
   const [editCategory, setEditCategory] = useState('')
   const [editTags, setEditTags] = useState('')
+  const [stats, setStats] = useState<AdminStats | null>(null)
+  const [selectedVideos, setSelectedVideos] = useState<number[]>([])
+  const [bulkCategory, setBulkCategory] = useState('')
+  const [bulkTag, setBulkTag] = useState('')
 
   const selectedVideo = useMemo(
     () => videos.find((video) => video.id === selectedId) ?? videos[0] ?? null,
     [videos, selectedId]
   )
 
+  const filteredUsers = useMemo(
+      () =>
+          adminUsers.filter((user) =>
+              user.username.toLowerCase().includes(userSearch.trim().toLowerCase())
+          ),
+      [adminUsers, userSearch]
+  )
+
   useEffect(() => {
     void loadFeed()
   }, [])
+
+  useEffect(() => {
+    if (auth?.role === 'ADMIN') {
+      void loadStats(auth.token)
+    } else {
+      setStats(null)
+    }
+  }, [auth?.token, auth?.role])
+
 
   useEffect(() => {
     if (!selectedVideo) return
@@ -219,6 +249,10 @@ function App() {
       setAuth(nextAuth)
       saveAuth(nextAuth)
 
+      if (nextAuth.role === 'ADMIN') {
+        await loadStats(nextAuth.token)
+      }
+
       await loadFeed()
       setMessage(mode === 'register' ? 'Регистрация выполнена.' : 'Вход выполнен.')
     } catch (err) {
@@ -231,6 +265,7 @@ function App() {
   function logout(): void {
     saveAuth(null)
     setAuth(null)
+    setStats(null)
     setMessage('Сессия очищена.')
     setError('')
   }
@@ -282,6 +317,7 @@ function App() {
 
       const responseText = await response.text()
       await loadFeed()
+      await loadStats(auth.token)
       setMessage(responseText ? `Импорт выполнен: ${responseText}` : 'Импорт завершён.')
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Импорт не удался')
@@ -347,6 +383,20 @@ function App() {
     }
   }
 
+  async function loadStats(token?: string): Promise<void> {
+    const currentToken = token ?? auth?.token
+    if (!currentToken) return
+
+    try {
+      const response = await api('/api/admin/stats', {}, currentToken)
+      if (!response.ok) throw new Error(await readError(response))
+
+      setStats((await response.json()) as AdminStats)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Не удалось загрузить статистику')
+    }
+  }
+
   async function updateUserRole(userId: number, role: Role): Promise<void> {
     if (!auth?.token || auth.role !== 'ADMIN') return
 
@@ -381,6 +431,7 @@ function App() {
       if (!response.ok) throw new Error(await readError(response))
 
       setAdminUsers((current) => current.filter((user) => user.id !== userId))
+      await loadStats(auth.token)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Не удалось удалить пользователя')
     }
@@ -409,9 +460,95 @@ function App() {
       setVideos((current) =>
         current.map((video) => (video.id === updated.id ? { ...video, ...updated } : video))
       )
+      await loadStats(auth.token)
       setMessage('Видео обновлено.')
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Не удалось обновить видео')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function toggleVideoSelection(videoId: number): void {
+    setSelectedVideos((current) =>
+      current.includes(videoId)
+        ? current.filter((id) => id !== videoId)
+        : [...current, videoId]
+    )
+  }
+
+  function clearSelectedVideos(): void {
+    setSelectedVideos([])
+  }
+
+  async function bulkDeleteVideos(): Promise<void> {
+    if (!auth?.token || auth.role !== 'ADMIN' || selectedVideos.length === 0) return
+
+    const ok = window.confirm(`Удалить выбранные видео: ${selectedVideos.length}?`)
+    if (!ok) return
+
+    setBusy(true)
+    setError('')
+    setMessage('')
+
+    try {
+      const response = await api('/api/admin/videos/bulk-delete', {
+        method: 'POST',
+        body: JSON.stringify({ ids: selectedVideos })
+      }, auth.token)
+
+      if (!response.ok) throw new Error(await readError(response))
+
+      const deletedIds = new Set(selectedVideos)
+      const nextVideos = videos.filter((video) => !deletedIds.has(video.id))
+
+      setVideos(nextVideos)
+      setSelectedVideos([])
+      setSelectedId((current) => {
+        if (current && !deletedIds.has(current)) return current
+        return nextVideos[0]?.id ?? null
+      })
+
+      await loadStats(auth.token)
+      setMessage('Выбранные видео удалены.')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Не удалось удалить выбранные видео')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function bulkUpdateVideos(): Promise<void> {
+    if (!auth?.token || auth.role !== 'ADMIN' || selectedVideos.length === 0) return
+
+    if (!bulkCategory.trim() && !bulkTag.trim()) {
+      setError('Введите категорию или тег для массового изменения.')
+      return
+    }
+
+    setBusy(true)
+    setError('')
+    setMessage('')
+
+    try {
+      const response = await api('/api/admin/videos/bulk-meta', {
+        method: 'PATCH',
+        body: JSON.stringify({
+          ids: selectedVideos,
+          category: bulkCategory.trim() || null,
+          tagToAdd: bulkTag.trim() || null
+        })
+      }, auth.token)
+
+      if (!response.ok) throw new Error(await readError(response))
+
+      setBulkTag('')
+      setSelectedVideos([])
+      await loadFeed()
+      await loadStats(auth.token)
+      setMessage('Выбранные видео обновлены.')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Не удалось обновить выбранные видео')
     } finally {
       setBusy(false)
     }
@@ -436,7 +573,9 @@ function App() {
 
       const nextVideos = videos.filter((video) => video.id !== selectedVideo.id)
       setVideos(nextVideos)
+      setSelectedVideos((current) => current.filter((id) => id !== selectedVideo.id))
       setSelectedId(nextVideos[0]?.id ?? null)
+      await loadStats(auth.token)
       setMessage('Видео удалено.')
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Не удалось удалить видео')
@@ -466,10 +605,10 @@ function App() {
           {!auth ? (
             <form className="login-form" onSubmit={submitAuth}>
               <div className="auth-switch">
-                <button type="button" onClick={() => setMode('login')}>
+                <button className={mode === 'login' ? 'active' : ''} type="button" onClick={() => setMode('login')}>
                   Вход
                 </button>
-                <button type="button" onClick={() => setMode('register')}>
+                <button className={mode === 'register' ? 'active' : ''} type="button" onClick={() => setMode('register')}>
                   Регистрация
                 </button>
               </div>
@@ -532,16 +671,29 @@ function App() {
                 </button>
               </div>
 
-              <div className="stats-grid">
-                <div>
-                  <span>Видео в ленте</span>
-                  <strong>{videos.length}</strong>
-                </div>
-                <div>
-                  <span>Состояние</span>
-                  <strong>{busy ? 'Занят' : 'Готов'}</strong>
-                </div>
-              </div>
+              {auth?.role === 'ADMIN' && stats && (
+                  <div className="stats-grid">
+                    <div className="stats-card">
+                      <span>Видео</span>
+                      <strong>{stats.videos}</strong>
+                    </div>
+
+                    <div className="stats-card">
+                      <span>Пользователи</span>
+                      <strong>{stats.users}</strong>
+                    </div>
+
+                    <div className="stats-card">
+                      <span>Просмотры</span>
+                      <strong>{stats.views}</strong>
+                    </div>
+
+                    <div className="stats-card">
+                      <span>Лайки</span>
+                      <strong>{stats.likes}</strong>
+                    </div>
+                  </div>
+              )}
 
               <div className="mini-form">
                 <strong>Смена пароля</strong>
@@ -681,65 +833,166 @@ function App() {
               </div>
             )}
 
-            {auth?.role === 'ADMIN' && showUsers && (
-              <div className="users-panel">
-                <div className="users-head">
-                  <strong>Пользователи</strong>
-
-                  <button className="btn btn-ghost" type="button" onClick={() => setShowUsers(false)}>
-                    Закрыть
-                  </button>
+            {auth?.role === 'ADMIN' && (
+              <div className="bulk-panel">
+                <div className="bulk-head">
+                  <strong>Массовые действия</strong>
+                  <span>Выбрано: {selectedVideos.length}</span>
                 </div>
 
-                {adminUsers.map((user) => (
-                  <div className="user-row" key={user.id}>
-                    <div>
-                      <strong>{user.username}</strong>
-                      <span>{user.role}</span>
-                    </div>
+                <div className="bulk-fields">
+                  <input
+                    value={bulkCategory}
+                    onChange={(event: React.ChangeEvent<HTMLInputElement>) => setBulkCategory(event.target.value)}
+                    placeholder="Категория"
+                  />
 
-                    <select
-                      value={user.role}
-                      onChange={(event: React.ChangeEvent<HTMLSelectElement>) =>
-                        void updateUserRole(user.id, event.target.value as Role)
-                      }
-                    >
-                      <option value="USER">USER</option>
-                      <option value="ADMIN">ADMIN</option>
-                    </select>
+                  <input
+                    value={bulkTag}
+                    onChange={(event: React.ChangeEvent<HTMLInputElement>) => setBulkTag(event.target.value)}
+                    placeholder="Добавить тег"
+                  />
+                </div>
 
-                    <button className="btn btn-danger" type="button" onClick={() => void deleteUser(user.id)}>
-                      ✕
-                    </button>
-                  </div>
-                ))}
+                <div className="bulk-actions">
+                  <button
+                    className="btn btn-secondary"
+                    type="button"
+                    onClick={() => void bulkUpdateVideos()}
+                    disabled={busy || selectedVideos.length === 0}
+                  >
+                    Применить
+                  </button>
+
+                  <button
+                    className="btn btn-ghost"
+                    type="button"
+                    onClick={clearSelectedVideos}
+                    disabled={busy || selectedVideos.length === 0}
+                  >
+                    Сбросить
+                  </button>
+
+                  <button
+                    className="btn btn-danger"
+                    type="button"
+                    onClick={() => void bulkDeleteVideos()}
+                    disabled={busy || selectedVideos.length === 0}
+                  >
+                    Удалить
+                  </button>
+                </div>
               </div>
             )}
 
             <div className="video-list">
               {videos.map((video) => (
-                <button
-                  key={video.id}
-                  type="button"
-                  className={`video-pill ${selectedVideo?.id === video.id ? 'active' : ''}`}
-                  onClick={() => setSelectedId(video.id)}
-                >
-                  <strong>{smartTitle(video)}</strong>
-                  <span>
-                    Просмотры: {video.views} · Лайки: {video.likes} · Длительность: {getDuration(video, localDurations)}
-                  </span>
-                </button>
+                <div className={`video-row ${selectedVideos.includes(video.id) ? 'selected' : ''}`} key={video.id}>
+                  {auth?.role === 'ADMIN' && (
+                    <label className="video-check" onClick={(event) => event.stopPropagation()}>
+                      <input
+                        type="checkbox"
+                        checked={selectedVideos.includes(video.id)}
+                        onChange={() => toggleVideoSelection(video.id)}
+                      />
+                      <span />
+                    </label>
+                  )}
+
+                  <button
+                    type="button"
+                    className={`video-pill ${selectedVideo?.id === video.id ? 'active' : ''}`}
+                    onClick={() => setSelectedId(video.id)}
+                  >
+                    {video.previewUrl && (
+                      <img
+                        className="video-thumb"
+                        src={mediaUrl(video.previewUrl)}
+                        alt=""
+                      />
+                    )}
+
+                    <div className="video-pill-text">
+                      <strong>{smartTitle(video)}</strong>
+                      <span>
+                        Просмотры: {video.views} · Лайки: {video.likes} · Длительность: {getDuration(video, localDurations)}
+                      </span>
+                    </div>
+                  </button>
+                </div>
               ))}
 
               {videos.length === 0 && (
-                <div className="video-list-empty">
-                  Лента пуста. Это нормально до первого импорта.
-                </div>
+                  <div className="video-list-empty">
+                    Лента пуста. Это нормально до первого импорта.
+                  </div>
               )}
             </div>
           </div>
         </section>
       </div>
+      {auth?.role === 'ADMIN' && showUsers && (
+          <div className="modal-backdrop" onClick={() => setShowUsers(false)}>
+            <div className="users-modal" onClick={(event) => event.stopPropagation()}>
+              <div className="users-modal-head">
+                <div>
+                  <h2>Пользователи</h2>
+                  <p>Управление ролями и удаление аккаунтов</p>
+                </div>
+
+                <button className="btn btn-danger" type="button" onClick={() => setShowUsers(false)}>
+                  Закрыть
+                </button>
+              </div>
+
+              <input
+                  className="users-search"
+                  value={userSearch}
+                  onChange={(event: React.ChangeEvent<HTMLInputElement>) => setUserSearch(event.target.value)}
+                  placeholder="Поиск по username"
+              />
+
+              <div className="users-modal-list">
+                {filteredUsers.map((user) => (
+                    <div className="user-modal-row" key={user.id}>
+                      <div className="user-modal-info">
+                        <strong>{user.username}</strong>
+                        <span>{user.role}</span>
+                      </div>
+
+                      <div className="role-switch">
+                        <button
+                            type="button"
+                            className={user.role === 'USER' ? 'active' : ''}
+                            onClick={() => void updateUserRole(user.id, 'USER')}
+                        >
+                          USER
+                        </button>
+
+                        <button
+                            type="button"
+                            className={user.role === 'ADMIN' ? 'active' : ''}
+                            onClick={() => void updateUserRole(user.id, 'ADMIN')}
+                        >
+                          ADMIN
+                        </button>
+                      </div>
+
+                      <button className="btn btn-danger" type="button" onClick={() => void deleteUser(user.id)}>
+                        Удалить
+                      </button>
+                    </div>
+                ))}
+
+                {filteredUsers.length === 0 && (
+                    <div className="users-empty">
+                      Пользователи не найдены.
+                    </div>
+                )}
+              </div>
+            </div>
+          </div>
+      )}
     </div>
   )
 }

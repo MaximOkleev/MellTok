@@ -7,6 +7,10 @@ ENV PIP_DEFAULT_TIMEOUT=120
 ENV PIP_RETRIES=10
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1
 
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY requirements.txt .
 
 RUN python -m pip install --upgrade pip setuptools wheel \

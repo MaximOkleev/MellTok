@@ -5,6 +5,7 @@ import java.time.Instant
 data class VideoDto(
     val id: Long,
     val url: String,
+    val previewUrl: String?,
     val telegramMessageId: Long?,
     val caption: String?,
     val views: Long,
@@ -12,9 +13,9 @@ data class VideoDto(
     val likedByMe: Boolean = false,
     val viewedByMe: Boolean = false,
     val durationSec: Int?,
-    val createdAt: Instant,
     val category: String?,
-    val tags: String?
+    val tags: String?,
+    val createdAt: Instant
 )
 
 data class ImportVideoRequest(
@@ -24,7 +25,10 @@ data class ImportVideoRequest(
     val sourceChatId: String? = null,
     val sizeBytes: Long? = null,
     val durationSec: Int? = null,
-    val caption: String? = null
+    val caption: String? = null,
+    val previewFileName: String? = null,
+    val category: String? = null,
+    val tags: String? = null
 )
 
 data class ImportVideoResponse(
@@ -39,4 +43,14 @@ data class ViewRequest(
 data class SimpleResponse(
     val ok: Boolean,
     val message: String
+)
+
+data class BulkVideoIdsRequest(
+    val ids: List<Long>
+)
+
+data class BulkVideoMetaRequest(
+    val ids: List<Long>,
+    val category: String? = null,
+    val tagToAdd: String? = null
 )

@@ -24,4 +24,35 @@ interface VideoRepository : JpaRepository<Video, Long> {
         nativeQuery = true
     )
     fun searchVideos(@Param("q") q: String, @Param("limit") limit: Int): List<Video>
+
+    @Query(value = "select * from videos order by created_at desc limit :limit", nativeQuery = true)
+    fun latestVideos(@Param("limit") limit: Int): List<Video>
+
+    @Query(
+        value = """
+        select * from videos
+        where lower(coalesce(category, '')) = lower(:category)
+        order by created_at desc
+        limit :limit
+    """,
+        nativeQuery = true
+    )
+    fun videosByCategory(
+        @Param("category") category: String,
+        @Param("limit") limit: Int
+    ): List<Video>
+
+    @Query(
+        value = """
+        select * from videos
+        where lower(coalesce(tags, '')) like lower(concat('%', :tag, '%'))
+        order by created_at desc
+        limit :limit
+    """,
+        nativeQuery = true
+    )
+    fun videosByTag(
+        @Param("tag") tag: String,
+        @Param("limit") limit: Int
+    ): List<Video>
 }

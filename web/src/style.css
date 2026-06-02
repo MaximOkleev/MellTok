@@ -407,3 +407,328 @@ input {
   background: rgba(255,255,255,.12);
   color: white;
 }
+
+.video-pill {
+  display: grid;
+  grid-template-columns: 72px 1fr;
+  column-gap: 10px;
+  align-items: center;
+}
+
+.video-thumb {
+  width: 72px;
+  height: 48px;
+  border-radius: 10px;
+  object-fit: cover;
+  background: #000;
+}
+
+.video-pill-text {
+  min-width: 0;
+}
+
+.video-pill-text strong,
+.video-pill-text span {
+  display: block;
+}
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(0, 0, 0, 0.65);
+  backdrop-filter: blur(8px);
+}
+
+.users-modal {
+  width: min(720px, 100%);
+  max-height: 82vh;
+  overflow: hidden;
+  border-radius: 28px;
+  padding: 22px;
+  background: #151827;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.45);
+}
+
+.users-modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.users-modal-head h2 {
+  margin: 0;
+  font-size: 26px;
+}
+
+.users-modal-head p {
+  margin: 4px 0 0;
+  color: rgba(255, 255, 255, 0.6);
+}
+
+.users-search {
+  width: 100%;
+  height: 48px;
+  margin-bottom: 16px;
+  padding: 0 16px;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.08);
+  color: white;
+  font-size: 16px;
+}
+
+.users-modal-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 56vh;
+  overflow-y: auto;
+  padding-right: 6px;
+}
+
+.user-modal-row {
+  display: grid;
+  grid-template-columns: 1fr 130px 110px;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.user-modal-info strong {
+  display: block;
+  font-size: 18px;
+}
+
+.user-modal-info span {
+  display: block;
+  margin-top: 3px;
+  color: rgba(255, 255, 255, 0.55);
+}
+
+.user-modal-row select {
+  height: 42px;
+  border: 0;
+  border-radius: 14px;
+  padding: 0 12px;
+  background: rgba(255, 255, 255, 0.12);
+  color: white;
+  font-weight: 700;
+}
+
+.users-empty {
+  padding: 24px;
+  text-align: center;
+  color: rgba(255, 255, 255, 0.55);
+}
+
+.user-modal-row select {
+  appearance: none;
+  -webkit-appearance: none;
+  height: 42px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 14px;
+  padding: 0 36px 0 12px;
+  background:
+          linear-gradient(135deg, rgba(255,255,255,.12), rgba(255,255,255,.06)),
+          #2a2d3d;
+  color: white;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.user-modal-row select option {
+  background: #1d2030;
+  color: white;
+}
+
+.role-switch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 5px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.role-switch button {
+  height: 36px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.55);
+  font-weight: 900;
+  cursor: pointer;
+  transition: 0.18s ease;
+}
+
+.role-switch button:hover {
+  color: white;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.role-switch button.active {
+  color: white;
+  background: linear-gradient(135deg, #2563eb, #7c3aed);
+  box-shadow: 0 8px 22px rgba(124, 58, 237, 0.35);
+}
+
+/* Исправленный блок статистики */
+.stats-card {
+  padding: 12px;
+  border-radius: 14px;
+  background: rgba(255,255,255,.07);
+}
+
+.stats-card span {
+  display: block;
+  font-size: 11px;
+  color: rgba(255,255,255,.55);
+}
+
+.stats-card strong {
+  display: block;
+  margin-top: 4px;
+  font-size: 20px;
+}
+
+/* Активная вкладка вход/регистрация */
+.auth-switch button.active {
+  background: linear-gradient(135deg, #2563eb, #7c3aed);
+  font-weight: 800;
+  box-shadow: 0 8px 18px rgba(124, 58, 237, 0.22);
+}
+
+/* Нормальная ширина строк пользователей под кастомный переключатель */
+.user-modal-row {
+  grid-template-columns: minmax(0, 1fr) 170px 110px;
+}
+
+/* Убираем старый select-стиль, если где-то остался */
+.user-modal-row select {
+  display: none;
+}
+
+@media (max-width: 720px) {
+  .user-modal-row {
+    grid-template-columns: 1fr;
+  }
+
+  .role-switch {
+    width: 100%;
+  }
+}
+
+
+/* Массовые действия */
+.bulk-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.bulk-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.bulk-head strong {
+  font-size: 14px;
+}
+
+.bulk-head span {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.58);
+}
+
+.bulk-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.bulk-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 8px;
+}
+
+.video-row {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 8px;
+  align-items: stretch;
+}
+
+.video-row.selected .video-pill {
+  border-color: rgba(124, 58, 237, 0.95);
+  background: rgba(124, 58, 237, 0.22);
+}
+
+.video-check {
+  width: 34px;
+  min-height: 70px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  cursor: pointer;
+}
+
+.video-check input {
+  display: none;
+}
+
+.video-check span {
+  width: 18px;
+  height: 18px;
+  border-radius: 6px;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  background: rgba(255, 255, 255, 0.06);
+  transition: 0.16s ease;
+}
+
+.video-check input:checked + span {
+  border-color: transparent;
+  background: linear-gradient(135deg, #2563eb, #7c3aed);
+  box-shadow: 0 0 0 4px rgba(124, 58, 237, 0.18);
+}
+
+.video-check input:checked + span::after {
+  content: "✓";
+  display: block;
+  color: white;
+  font-size: 13px;
+  font-weight: 900;
+  line-height: 15px;
+  text-align: center;
+}
+
+.video-row .video-pill {
+  width: 100%;
+}
+
+@media (max-width: 720px) {
+  .bulk-fields,
+  .bulk-actions {
+    grid-template-columns: 1fr;
+  }
+}
