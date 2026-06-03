@@ -896,3 +896,101 @@ input {
     height: 120px;
   }
 }
+
+.content-center-modal {
+  width: min(950px, 100%);
+}
+
+.content-tabs {
+  display: flex;
+  gap: 10px;
+  margin: 18px 0;
+}
+
+.content-tabs button {
+  height: 42px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 14px;
+  background: rgba(255,255,255,.08);
+  color: rgba(255,255,255,.65);
+  font-weight: 800;
+  cursor: pointer;
+  transition: .18s ease;
+}
+
+.content-tabs button:hover {
+  background: rgba(255,255,255,.12);
+  color: white;
+}
+
+.content-tabs button.active {
+  color: white;
+  background: linear-gradient(135deg,#2563eb,#7c3aed);
+  box-shadow: 0 8px 24px rgba(124,58,237,.35);
+}
+
+.content-tab-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.content-section-title {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.content-section-title strong {
+  font-size: 18px;
+}
+
+.content-section-title span {
+  color: rgba(255,255,255,.55);
+  font-size: 13px;
+}
+
+/* =========================
+   TELEGRAM TAB
+   ========================= */
+
+.telegram-center-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+
+  padding: 18px;
+  border-radius: 20px;
+
+  background:
+          linear-gradient(
+                  135deg,
+                  rgba(37,99,235,.18),
+                  rgba(124,58,237,.12)
+          );
+
+  border: 1px solid rgba(255,255,255,.1);
+}
+
+.telegram-center-card strong {
+  font-size: 22px;
+}
+
+.telegram-center-card span {
+  color: rgba(255,255,255,.65);
+  line-height: 1.5;
+}
+
+.telegram-center-card .btn {
+  width: fit-content;
+  min-width: 220px;
+}
+
+.content-hint {
+  padding: 14px;
+  border-radius: 16px;
+  background: rgba(255,255,255,.05);
+  color: rgba(255,255,255,.55);
+  line-height: 1.5;
+}
