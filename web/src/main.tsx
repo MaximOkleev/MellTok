@@ -142,6 +142,10 @@ function App() {
   const [selectedVideos, setSelectedVideos] = useState<number[]>([])
   const [bulkCategory, setBulkCategory] = useState('')
   const [bulkTag, setBulkTag] = useState('')
+  const [showBulk, setShowBulk] = useState(false)
+  const [contentTab, setContentTab] = useState<'filters' | 'editor' | 'telegram'>('filters')
+  const [bulkFilterCategory, setBulkFilterCategory] = useState('')
+  const [bulkFilterTag, setBulkFilterTag] = useState('')
 
   const selectedVideo = useMemo(
     () => videos.find((video) => video.id === selectedId) ?? videos[0] ?? null,
@@ -469,6 +473,74 @@ function App() {
     }
   }
 
+  async function loadVideosByCategory(): Promise<void> {
+    const category = bulkFilterCategory.trim()
+    if (!category) {
+      setError('Введите категорию для поиска.')
+      return
+    }
+
+    setBusy(true)
+    setError('')
+    setMessage('')
+
+    try {
+      const response = await api(
+        `/api/videos/category?category=${encodeURIComponent(category)}&limit=50`,
+        {},
+        auth?.token
+      )
+
+      if (!response.ok) throw new Error(await readError(response))
+
+      const data = (await response.json()) as Video[]
+      const nextVideos = Array.isArray(data) ? data : []
+
+      setVideos(nextVideos)
+      setSelectedId(nextVideos[0]?.id ?? null)
+      setSelectedVideos([])
+      setMessage(`Найдено по категории: ${nextVideos.length}`)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Не удалось загрузить категорию')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function loadVideosByTag(): Promise<void> {
+    const tag = bulkFilterTag.trim()
+    if (!tag) {
+      setError('Введите тег для поиска.')
+      return
+    }
+
+    setBusy(true)
+    setError('')
+    setMessage('')
+
+    try {
+      const response = await api(
+        `/api/videos/tag?tag=${encodeURIComponent(tag)}&limit=50`,
+        {},
+        auth?.token
+      )
+
+      if (!response.ok) throw new Error(await readError(response))
+
+      const data = (await response.json()) as Video[]
+      const nextVideos = Array.isArray(data) ? data : []
+
+      setVideos(nextVideos)
+      setSelectedId(nextVideos[0]?.id ?? null)
+      setSelectedVideos([])
+      setMessage(`Найдено по тегу: ${nextVideos.length}`)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Не удалось загрузить тег')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   function toggleVideoSelection(videoId: number): void {
     setSelectedVideos((current) =>
       current.includes(videoId)
@@ -479,6 +551,20 @@ function App() {
 
   function clearSelectedVideos(): void {
     setSelectedVideos([])
+  }
+
+  function selectVisibleVideos(): void {
+    setSelectedVideos(videos.map((video) => video.id))
+  }
+
+  function selectCurrentVideo(): void {
+    if (!selectedVideo) return
+
+    setSelectedVideos((current) =>
+      current.includes(selectedVideo.id)
+        ? current
+        : [...current, selectedVideo.id]
+    )
   }
 
   async function bulkDeleteVideos(): Promise<void> {
@@ -510,6 +596,7 @@ function App() {
       })
 
       await loadStats(auth.token)
+      setShowBulk(false)
       setMessage('Выбранные видео удалены.')
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Не удалось удалить выбранные видео')
@@ -546,6 +633,7 @@ function App() {
       setSelectedVideos([])
       await loadFeed()
       await loadStats(auth.token)
+      setShowBulk(false)
       setMessage('Выбранные видео обновлены.')
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Не удалось обновить выбранные видео')
@@ -652,8 +740,8 @@ function App() {
               <div className="actions">
                 {auth.role === 'ADMIN' && (
                   <>
-                    <button className="btn btn-primary" type="button" onClick={() => void importTelegram()} disabled={busy}>
-                      Загрузить из Telegram
+                    <button className="btn btn-primary" type="button" onClick={() => setShowBulk(true)} disabled={busy}>
+                      Контент-центр
                     </button>
 
                     <button className="btn btn-secondary" type="button" onClick={() => void loadUsers()} disabled={busy}>
@@ -661,10 +749,6 @@ function App() {
                     </button>
                   </>
                 )}
-
-                <button className="btn btn-secondary" type="button" onClick={() => void loadFeed()} disabled={busy}>
-                  Обновить ленту
-                </button>
 
                 <button className="btn btn-ghost" type="button" onClick={logout}>
                   Выйти
@@ -833,93 +917,29 @@ function App() {
               </div>
             )}
 
-            {auth?.role === 'ADMIN' && (
-              <div className="bulk-panel">
-                <div className="bulk-head">
-                  <strong>Массовые действия</strong>
-                  <span>Выбрано: {selectedVideos.length}</span>
-                </div>
-
-                <div className="bulk-fields">
-                  <input
-                    value={bulkCategory}
-                    onChange={(event: React.ChangeEvent<HTMLInputElement>) => setBulkCategory(event.target.value)}
-                    placeholder="Категория"
-                  />
-
-                  <input
-                    value={bulkTag}
-                    onChange={(event: React.ChangeEvent<HTMLInputElement>) => setBulkTag(event.target.value)}
-                    placeholder="Добавить тег"
-                  />
-                </div>
-
-                <div className="bulk-actions">
-                  <button
-                    className="btn btn-secondary"
-                    type="button"
-                    onClick={() => void bulkUpdateVideos()}
-                    disabled={busy || selectedVideos.length === 0}
-                  >
-                    Применить
-                  </button>
-
-                  <button
-                    className="btn btn-ghost"
-                    type="button"
-                    onClick={clearSelectedVideos}
-                    disabled={busy || selectedVideos.length === 0}
-                  >
-                    Сбросить
-                  </button>
-
-                  <button
-                    className="btn btn-danger"
-                    type="button"
-                    onClick={() => void bulkDeleteVideos()}
-                    disabled={busy || selectedVideos.length === 0}
-                  >
-                    Удалить
-                  </button>
-                </div>
-              </div>
-            )}
-
             <div className="video-list">
               {videos.map((video) => (
-                <div className={`video-row ${selectedVideos.includes(video.id) ? 'selected' : ''}`} key={video.id}>
-                  {auth?.role === 'ADMIN' && (
-                    <label className="video-check" onClick={(event) => event.stopPropagation()}>
-                      <input
-                        type="checkbox"
-                        checked={selectedVideos.includes(video.id)}
-                        onChange={() => toggleVideoSelection(video.id)}
-                      />
-                      <span />
-                    </label>
+                <button
+                  key={video.id}
+                  type="button"
+                  className={`video-pill ${selectedVideo?.id === video.id ? 'active' : ''}`}
+                  onClick={() => setSelectedId(video.id)}
+                >
+                  {video.previewUrl && (
+                    <img
+                      className="video-thumb"
+                      src={mediaUrl(video.previewUrl)}
+                      alt=""
+                    />
                   )}
 
-                  <button
-                    type="button"
-                    className={`video-pill ${selectedVideo?.id === video.id ? 'active' : ''}`}
-                    onClick={() => setSelectedId(video.id)}
-                  >
-                    {video.previewUrl && (
-                      <img
-                        className="video-thumb"
-                        src={mediaUrl(video.previewUrl)}
-                        alt=""
-                      />
-                    )}
-
-                    <div className="video-pill-text">
-                      <strong>{smartTitle(video)}</strong>
-                      <span>
-                        Просмотры: {video.views} · Лайки: {video.likes} · Длительность: {getDuration(video, localDurations)}
-                      </span>
-                    </div>
-                  </button>
-                </div>
+                  <div className="video-pill-text">
+                    <strong>{smartTitle(video)}</strong>
+                    <span>
+                      Просмотры: {video.views} · Лайки: {video.likes} · Длительность: {getDuration(video, localDurations)}
+                    </span>
+                  </div>
+                </button>
               ))}
 
               {videos.length === 0 && (
@@ -993,6 +1013,216 @@ function App() {
             </div>
           </div>
       )}
+      {auth?.role === 'ADMIN' && showBulk && (
+        <div className="modal-backdrop" onClick={() => setShowBulk(false)}>
+          <div className="bulk-modal content-center-modal" onClick={(event) => event.stopPropagation()}>
+            <div className="users-modal-head">
+              <div>
+                <h2>Контент-центр</h2>
+                <p>Управление видео, фильтрами, импортом и пакетным редактированием</p>
+              </div>
+
+              <button className="btn btn-danger" type="button" onClick={() => setShowBulk(false)}>
+                Закрыть
+              </button>
+            </div>
+
+            <div className="content-tabs">
+              <button
+                type="button"
+                className={contentTab === 'filters' ? 'active' : ''}
+                onClick={() => setContentTab('filters')}
+              >
+                Фильтры
+              </button>
+
+              <button
+                type="button"
+                className={contentTab === 'editor' ? 'active' : ''}
+                onClick={() => setContentTab('editor')}
+              >
+                Редактор
+              </button>
+
+              <button
+                type="button"
+                className={contentTab === 'telegram' ? 'active' : ''}
+                onClick={() => setContentTab('telegram')}
+              >
+                Telegram
+              </button>
+            </div>
+
+            {contentTab === 'filters' && (
+              <div className="content-tab-panel">
+                <div className="content-section-title">
+                  <strong>Фильтрация ленты</strong>
+                  <span>Сейчас в ленте: {videos.length}</span>
+                </div>
+
+                <div className="bulk-filter-grid">
+                  <input
+                    value={bulkFilterCategory}
+                    onChange={(event: React.ChangeEvent<HTMLInputElement>) => setBulkFilterCategory(event.target.value)}
+                    placeholder="Найти по категории"
+                  />
+
+                  <button className="btn btn-secondary" type="button" onClick={() => void loadVideosByCategory()} disabled={busy}>
+                    Категория
+                  </button>
+
+                  <input
+                    value={bulkFilterTag}
+                    onChange={(event: React.ChangeEvent<HTMLInputElement>) => setBulkFilterTag(event.target.value)}
+                    placeholder="Найти по тегу"
+                  />
+
+                  <button className="btn btn-secondary" type="button" onClick={() => void loadVideosByTag()} disabled={busy}>
+                    Тег
+                  </button>
+                </div>
+
+                <button
+                  className="btn btn-secondary"
+                  type="button"
+                  onClick={() => {
+                    setBulkFilterCategory('')
+                    setBulkFilterTag('')
+                    void loadFeed()
+                  }}
+                  disabled={busy}
+                >
+                  Сбросить фильтры и обновить ленту
+                </button>
+              </div>
+            )}
+
+            {contentTab === 'editor' && (
+              <div className="content-tab-panel">
+                <div className="bulk-panel bulk-modal-panel">
+                  <div className="bulk-head">
+                    <div>
+                      <strong>Выбор видео</strong>
+                      <span>Выбрано: {selectedVideos.length}</span>
+                    </div>
+
+                    <div className="bulk-mini-actions">
+                      <button className="bulk-link" type="button" onClick={selectCurrentVideo} disabled={!selectedVideo}>
+                        Текущее
+                      </button>
+
+                      <button className="bulk-link" type="button" onClick={selectVisibleVideos} disabled={videos.length === 0}>
+                        Все в ленте
+                      </button>
+
+                      <button className="bulk-link" type="button" onClick={clearSelectedVideos} disabled={selectedVideos.length === 0}>
+                        Сброс
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="bulk-fields">
+                    <input
+                      value={bulkCategory}
+                      onChange={(event: React.ChangeEvent<HTMLInputElement>) => setBulkCategory(event.target.value)}
+                      placeholder="Новая категория"
+                    />
+
+                    <input
+                      value={bulkTag}
+                      onChange={(event: React.ChangeEvent<HTMLInputElement>) => setBulkTag(event.target.value)}
+                      placeholder="Добавить тег"
+                    />
+                  </div>
+
+                  <div className="bulk-actions">
+                    <button
+                      className="btn btn-secondary"
+                      type="button"
+                      onClick={() => void bulkUpdateVideos()}
+                      disabled={busy || selectedVideos.length === 0 || (!bulkCategory.trim() && !bulkTag.trim())}
+                    >
+                      Применить
+                    </button>
+
+                    <button
+                      className="btn btn-danger"
+                      type="button"
+                      onClick={() => void bulkDeleteVideos()}
+                      disabled={busy || selectedVideos.length === 0}
+                    >
+                      Удалить выбранные
+                    </button>
+                  </div>
+                </div>
+
+                <div className="bulk-video-list">
+                  {videos.map((video) => (
+                    <label className={`bulk-video-row ${selectedVideos.includes(video.id) ? 'selected' : ''}`} key={video.id}>
+                      <input
+                        type="checkbox"
+                        checked={selectedVideos.includes(video.id)}
+                        onChange={() => toggleVideoSelection(video.id)}
+                      />
+
+                      {video.previewUrl && (
+                        <img src={mediaUrl(video.previewUrl)} alt="" />
+                      )}
+
+                      <div>
+                        <strong>{smartTitle(video)}</strong>
+                        <span>
+                          {video.category || 'Без категории'} · {video.tags || 'без тегов'}
+                        </span>
+                      </div>
+                    </label>
+                  ))}
+
+                  {videos.length === 0 && (
+                    <div className="users-empty">
+                      В ленте нет видео.
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {contentTab === 'telegram' && (
+              <div className="content-tab-panel">
+                <div className="telegram-center-card">
+                  <strong>Импорт из Telegram</strong>
+                  <span>
+                    Запускает backend-импорт видео из настроенного Telegram-чата. Если Telegram-сессия сломана, импорт вернёт ошибку.
+                  </span>
+
+                  <button
+                    className="btn btn-primary"
+                    type="button"
+                    onClick={() => void importTelegram()}
+                    disabled={busy}
+                  >
+                    Загрузить из Telegram
+                  </button>
+
+                  <button
+                    className="btn btn-secondary"
+                    type="button"
+                    onClick={() => void loadFeed()}
+                    disabled={busy}
+                  >
+                    Обновить ленту
+                  </button>
+                </div>
+
+                <div className="content-hint">
+                  Позже сюда можно добавить импорт последних 50 / 500 видео, статус последнего импорта и полную синхронизацию.
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
     </div>
   )
 }
