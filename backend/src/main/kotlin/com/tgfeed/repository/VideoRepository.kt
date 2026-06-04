@@ -37,10 +37,7 @@ interface VideoRepository : JpaRepository<Video, Long> {
     """,
         nativeQuery = true
     )
-    fun videosByCategory(
-        @Param("category") category: String,
-        @Param("limit") limit: Int
-    ): List<Video>
+    fun videosByCategory(@Param("category") category: String, @Param("limit") limit: Int): List<Video>
 
     @Query(
         value = """
@@ -51,8 +48,21 @@ interface VideoRepository : JpaRepository<Video, Long> {
     """,
         nativeQuery = true
     )
-    fun videosByTag(
-        @Param("tag") tag: String,
-        @Param("limit") limit: Int
-    ): List<Video>
+    fun videosByTag(@Param("tag") tag: String, @Param("limit") limit: Int): List<Video>
+
+    @Query(value = "select * from videos where id in (:ids) order by created_at desc limit :limit", nativeQuery = true)
+    fun videosByIds(@Param("ids") ids: List<Long>, @Param("limit") limit: Int): List<Video>
+
+    @Query(
+        value = """
+        select v.* from videos v
+        left join video_likes l on l.video_id = v.id
+        left join video_favorites f on f.video_id = v.id
+        group by v.id
+        order by (count(l.id) * 2 + count(f.id) * 3 + v.views) desc, v.created_at desc
+        limit :limit
+    """,
+        nativeQuery = true
+    )
+    fun popularVideos(@Param("limit") limit: Int): List<Video>
 }

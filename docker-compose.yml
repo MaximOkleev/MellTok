@@ -35,6 +35,8 @@ services:
       IMPORTER_URL: http://telegram-importer:8090
       VIDEO_DIR: /videos
       FRONTEND_ORIGIN: http://localhost:5173
+      AUTO_IMPORT_ENABLED: ${AUTO_IMPORT_ENABLED:-false}
+      AUTO_IMPORT_DELAY_MS: ${AUTO_IMPORT_DELAY_MS:-600000}
     ports:
       - "8080:8080"
     volumes:

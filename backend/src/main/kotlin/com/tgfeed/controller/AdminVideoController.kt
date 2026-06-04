@@ -1,11 +1,12 @@
 package com.tgfeed.controller
 
+import com.tgfeed.dto.AiAnalyzeVideosRequest
+import com.tgfeed.dto.BulkVideoIdsRequest
+import com.tgfeed.dto.BulkVideoMetaRequest
 import com.tgfeed.dto.UpdateVideoMetaRequest
 import com.tgfeed.service.AuthService
 import com.tgfeed.service.VideoService
 import org.springframework.http.ResponseEntity
-import com.tgfeed.dto.BulkVideoIdsRequest
-import com.tgfeed.dto.BulkVideoMetaRequest
 import org.springframework.web.bind.annotation.*
 
 @RestController
@@ -71,6 +72,19 @@ class AdminVideoController(
             ResponseEntity.ok(mapOf("status" to "updated", "updated" to updated))
         } catch (e: Exception) {
             ResponseEntity.status(400).body(mapOf("error" to (e.message ?: "Bulk update failed")))
+        }
+    }
+
+    @PostMapping("/ai-analyze")
+    fun aiAnalyze(
+        @RequestHeader("Authorization", required = false) authorization: String?,
+        @RequestBody request: AiAnalyzeVideosRequest
+    ): ResponseEntity<Any> {
+        return try {
+            val admin = authService.requireAdmin(authorization)
+            ResponseEntity.ok(videoService.analyzeVideos(request.ids, admin))
+        } catch (e: Exception) {
+            ResponseEntity.status(400).body(mapOf("error" to (e.message ?: "AI analyze failed")))
         }
     }
 }

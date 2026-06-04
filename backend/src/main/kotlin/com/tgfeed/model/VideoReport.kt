@@ -1,0 +1,39 @@
+package com.tgfeed.model
+
+import jakarta.persistence.*
+import java.time.Instant
+
+enum class VideoReportStatus {
+    OPEN,
+    CLOSED
+}
+
+@Entity
+@Table(
+    name = "video_reports",
+    indexes = [
+        Index(name = "idx_video_reports_video", columnList = "video_id"),
+        Index(name = "idx_video_reports_status", columnList = "status")
+    ]
+)
+class VideoReport(
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    var id: Long = 0,
+
+    @Column(name = "user_id", nullable = false)
+    var userId: Long,
+
+    @Column(name = "video_id", nullable = false)
+    var videoId: Long,
+
+    @Column(nullable = false)
+    var reason: String,
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false)
+    var status: VideoReportStatus = VideoReportStatus.OPEN,
+
+    @Column(nullable = false)
+    var createdAt: Instant = Instant.now()
+)

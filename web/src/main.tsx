@@ -17,6 +17,8 @@ type AdminStats = {
   users: number
   views: number
   likes: number
+  favorites?: number
+  reports?: number
 }
 
 type Video = {
@@ -31,6 +33,7 @@ type Video = {
   createdAt: string
   likedByMe?: boolean
   viewedByMe?: boolean
+  favoriteByMe?: boolean
   category?: string | null
   tags?: string | null
 }
@@ -40,6 +43,19 @@ type AdminUser = {
   username: string
   role: Role
   createdAt: string
+}
+
+type VideoReport = {
+  id: number
+  videoId: number
+  userId: number
+  reason: string
+  status: string
+  createdAt: string
+  videoCaption?: string | null
+  videoPreviewUrl?: string | null
+  videoCategory?: string | null
+  videoTags?: string | null
 }
 
 const STORAGE_KEY = 'tgfeed_auth'
@@ -135,6 +151,10 @@ function App() {
   const [showUsers, setShowUsers] = useState(false)
   const [adminUsers, setAdminUsers] = useState<AdminUser[]>([])
   const [userSearch, setUserSearch] = useState('')
+  const [showReportDialog, setShowReportDialog] = useState(false)
+  const [showReports, setShowReports] = useState(false)
+  const [adminReports, setAdminReports] = useState<VideoReport[]>([])
+  const [reportCustomReason, setReportCustomReason] = useState('')
   const [editCaption, setEditCaption] = useState('')
   const [editCategory, setEditCategory] = useState('')
   const [editTags, setEditTags] = useState('')
@@ -143,9 +163,34 @@ function App() {
   const [bulkCategory, setBulkCategory] = useState('')
   const [bulkTag, setBulkTag] = useState('')
   const [showBulk, setShowBulk] = useState(false)
-  const [contentTab, setContentTab] = useState<'filters' | 'editor' | 'telegram'>('filters')
+  const [reportReason, setReportReason] = useState('Не тот тег')
+  const [contentTab, setContentTab] = useState<'filters' | 'editor' | 'telegram' | 'ai' | 'stats'>('filters')
   const [bulkFilterCategory, setBulkFilterCategory] = useState('')
   const [bulkFilterTag, setBulkFilterTag] = useState('')
+
+  const quickCategories = ['Мемы', 'Места', 'Люди', 'Быт', 'Еда', 'Другое']
+
+  const quickTags = [
+    'мемы',
+    'платформа',
+    'общага',
+    'мурино',
+    'баня',
+    'молочное',
+    'мытищи',
+    'мем-нарезка',
+    'плохое качество'
+  ]
+
+  const reportReasons = [
+    'Спам',
+    'Плохое качество',
+    'Дубликат',
+    'Не тот тег',
+    'Не та категория',
+    'Неподходящее видео',
+    'Проблема со звуком'
+  ]
 
   const selectedVideo = useMemo(
     () => videos.find((video) => video.id === selectedId) ?? videos[0] ?? null,
@@ -367,6 +412,223 @@ function App() {
     }
   }
 
+  async function favoriteSelected(): Promise<void> {
+    if (!selectedVideo) return
+
+    if (!auth?.token) {
+      setError('Чтобы добавлять в избранное, войдите или зарегистрируйтесь.')
+      return
+    }
+
+    const id = selectedVideo.id
+    const nextFavorite = !selectedVideo.favoriteByMe
+
+    setVideos((current) =>
+      current.map((video) =>
+        video.id === id ? { ...video, favoriteByMe: nextFavorite } : video
+      )
+    )
+
+    try {
+      const response = await api(`/api/videos/${id}/favorite`, { method: 'POST' }, auth.token)
+      if (!response.ok) throw new Error(await readError(response))
+
+      const updated = (await response.json()) as Video
+      setVideos((current) =>
+        current.map((video) => (video.id === id ? { ...video, ...updated } : video))
+      )
+      await loadStats(auth.token)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Не удалось изменить избранное')
+    }
+  }
+
+  async function reportSelected(reasonFromDialog?: string): Promise<void> {
+    if (!selectedVideo) return
+
+    if (!auth?.token) {
+      setError('Чтобы отправить жалобу, войдите или зарегистрируйтесь.')
+      return
+    }
+
+    const reason = (reasonFromDialog ?? reportReason).trim() || 'Другое'
+
+    try {
+      const response = await api(`/api/videos/${selectedVideo.id}/report`, {
+        method: 'POST',
+        body: JSON.stringify({ reason })
+      }, auth.token)
+
+      if (!response.ok) throw new Error(await readError(response))
+
+      setShowReportDialog(false)
+      setReportCustomReason('')
+      setReportReason('Не тот тег')
+      setMessage('Жалоба отправлена.')
+      await loadStats(auth.token)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Не удалось отправить жалобу')
+    }
+  }
+
+  async function loadFavorites(): Promise<void> {
+    if (!auth?.token) {
+      setError('Избранное доступно только после входа.')
+      return
+    }
+
+    setBusy(true)
+    setError('')
+    setMessage('')
+
+    try {
+      const response = await api('/api/videos/favorites?limit=50', {}, auth.token)
+      if (!response.ok) throw new Error(await readError(response))
+
+      const data = (await response.json()) as Video[]
+      const nextVideos = Array.isArray(data) ? data : []
+
+      setVideos(nextVideos)
+      setSelectedId(nextVideos[0]?.id ?? null)
+      setSelectedVideos([])
+      setMessage(`Избранное: ${nextVideos.length}`)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Не удалось загрузить избранное')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function loadRecommended(): Promise<void> {
+    if (!auth?.token) {
+      setError('Рекомендации доступны только после входа.')
+      return
+    }
+
+    setBusy(true)
+    setError('')
+    setMessage('')
+
+    try {
+      const response = await api('/api/videos/recommended?limit=20', {}, auth.token)
+      if (!response.ok) throw new Error(await readError(response))
+
+      const data = (await response.json()) as Video[]
+      const nextVideos = Array.isArray(data) ? data : []
+
+      setVideos(nextVideos)
+      setSelectedId(nextVideos[0]?.id ?? null)
+      setSelectedVideos([])
+      setMessage(`Рекомендации: ${nextVideos.length}`)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Не удалось загрузить рекомендации')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function loadReports(): Promise<void> {
+    if (!auth?.token || auth.role !== 'ADMIN') return
+
+    setBusy(true)
+    setError('')
+
+    try {
+      const response = await api('/api/admin/reports', {}, auth.token)
+      if (!response.ok) throw new Error(await readError(response))
+
+      const reports = (await response.json()) as VideoReport[]
+      setAdminReports(Array.isArray(reports) ? reports : [])
+      setShowReports(true)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Не удалось загрузить жалобы')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function closeReport(reportId: number): Promise<void> {
+    if (!auth?.token || auth.role !== 'ADMIN') return
+
+    try {
+      const response = await api(`/api/admin/reports/${reportId}/close`, {
+        method: 'POST'
+      }, auth.token)
+
+      if (!response.ok) throw new Error(await readError(response))
+
+      setAdminReports((current) => current.filter((report) => report.id !== reportId))
+      await loadStats(auth.token)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Не удалось закрыть жалобу')
+    }
+  }
+
+  async function openReportedVideo(videoId: number): Promise<void> {
+    setShowReports(false)
+
+    const alreadyLoaded = videos.find((video) => video.id === videoId)
+    if (alreadyLoaded) {
+      setSelectedId(videoId)
+      return
+    }
+
+    setBusy(true)
+    setError('')
+    setMessage('')
+
+    try {
+      const response = await api(`/api/videos/latest?limit=200`, {}, auth?.token)
+      if (!response.ok) throw new Error(await readError(response))
+
+      const data = (await response.json()) as Video[]
+      const nextVideos = Array.isArray(data) ? data : []
+
+      setVideos(nextVideos)
+      setSelectedId(videoId)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Не удалось открыть видео из жалобы')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function deleteReportedVideo(report: VideoReport): Promise<void> {
+    if (!auth?.token || auth.role !== 'ADMIN') return
+
+    const ok = window.confirm(`Удалить видео #${report.videoId} и закрыть жалобу?`)
+    if (!ok) return
+
+    setBusy(true)
+    setError('')
+    setMessage('')
+
+    try {
+      const deleteResponse = await api(`/api/admin/videos/${report.videoId}`, {
+        method: 'DELETE'
+      }, auth.token)
+
+      if (!deleteResponse.ok) throw new Error(await readError(deleteResponse))
+
+      const closeResponse = await api(`/api/admin/reports/${report.id}/close`, {
+        method: 'POST'
+      }, auth.token)
+
+      if (!closeResponse.ok) throw new Error(await readError(closeResponse))
+
+      setAdminReports((current) => current.filter((item) => item.id !== report.id))
+      setVideos((current) => current.filter((video) => video.id !== report.videoId))
+      setSelectedId((current) => current === report.videoId ? null : current)
+
+      await loadStats(auth.token)
+      setMessage('Видео удалено, жалоба закрыта.')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Не удалось удалить видео из жалобы')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   async function loadUsers(): Promise<void> {
     if (!auth?.token || auth.role !== 'ADMIN') return
 
@@ -468,6 +730,90 @@ function App() {
       setMessage('Видео обновлено.')
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Не удалось обновить видео')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function loadLatestVideos(): Promise<void> {
+    setBusy(true)
+    setError('')
+    setMessage('')
+
+    try {
+      const response = await api('/api/videos/latest?limit=50', {}, auth?.token)
+      if (!response.ok) throw new Error(await readError(response))
+
+      const data = (await response.json()) as Video[]
+      const nextVideos = Array.isArray(data) ? data : []
+
+      setVideos(nextVideos)
+      setSelectedId(nextVideos[0]?.id ?? null)
+      setSelectedVideos([])
+      setSearch('')
+      setBulkFilterCategory('')
+      setBulkFilterTag('')
+      setMessage(`Загружены последние видео: ${nextVideos.length}`)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Не удалось загрузить последние видео')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function loadQuickCategory(category: string): Promise<void> {
+    setBulkFilterCategory(category)
+    setBusy(true)
+    setError('')
+    setMessage('')
+
+    try {
+      const response = await api(
+        `/api/videos/category?category=${encodeURIComponent(category)}&limit=50`,
+        {},
+        auth?.token
+      )
+
+      if (!response.ok) throw new Error(await readError(response))
+
+      const data = (await response.json()) as Video[]
+      const nextVideos = Array.isArray(data) ? data : []
+
+      setVideos(nextVideos)
+      setSelectedId(nextVideos[0]?.id ?? null)
+      setSelectedVideos([])
+      setMessage(`Категория «${category}»: ${nextVideos.length}`)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Не удалось загрузить категорию')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function loadQuickTag(tag: string): Promise<void> {
+    setBulkFilterTag(tag)
+    setBusy(true)
+    setError('')
+    setMessage('')
+
+    try {
+      const response = await api(
+        `/api/videos/tag?tag=${encodeURIComponent(tag)}&limit=50`,
+        {},
+        auth?.token
+      )
+
+      if (!response.ok) throw new Error(await readError(response))
+
+      const data = (await response.json()) as Video[]
+      const nextVideos = Array.isArray(data) ? data : []
+
+      setVideos(nextVideos)
+      setSelectedId(nextVideos[0]?.id ?? null)
+      setSelectedVideos([])
+      setMessage(`Тег «${tag}»: ${nextVideos.length}`)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Не удалось загрузить тег')
     } finally {
       setBusy(false)
     }
@@ -750,34 +1096,18 @@ function App() {
                   </>
                 )}
 
+                <button className="btn btn-secondary" type="button" onClick={() => void loadRecommended()} disabled={busy}>
+                  Для тебя
+                </button>
+
+                <button className="btn btn-secondary" type="button" onClick={() => void loadFavorites()} disabled={busy}>
+                  Избранное
+                </button>
+
                 <button className="btn btn-ghost" type="button" onClick={logout}>
                   Выйти
                 </button>
               </div>
-
-              {auth?.role === 'ADMIN' && stats && (
-                  <div className="stats-grid">
-                    <div className="stats-card">
-                      <span>Видео</span>
-                      <strong>{stats.videos}</strong>
-                    </div>
-
-                    <div className="stats-card">
-                      <span>Пользователи</span>
-                      <strong>{stats.users}</strong>
-                    </div>
-
-                    <div className="stats-card">
-                      <span>Просмотры</span>
-                      <strong>{stats.views}</strong>
-                    </div>
-
-                    <div className="stats-card">
-                      <span>Лайки</span>
-                      <strong>{stats.likes}</strong>
-                    </div>
-                  </div>
-              )}
 
               <div className="mini-form">
                 <strong>Смена пароля</strong>
@@ -876,10 +1206,17 @@ function App() {
                 </span>
               )}
             </div>
-
-            <div className="preview-actions">
+<div className="preview-actions">
               <button className="btn btn-secondary" type="button" onClick={() => void likeSelected()} disabled={!selectedVideo}>
                 {selectedVideo?.likedByMe ? 'Лайк уже стоит' : 'Лайк'}
+              </button>
+
+              <button className="btn btn-secondary" type="button" onClick={() => void favoriteSelected()} disabled={!selectedVideo}>
+                {selectedVideo?.favoriteByMe ? 'В избранном' : 'В избранное'}
+              </button>
+
+              <button className="btn btn-ghost" type="button" onClick={() => setShowReportDialog(true)} disabled={!selectedVideo}>
+                Пожаловаться
               </button>
 
               {auth?.role === 'ADMIN' && (
@@ -1013,6 +1350,135 @@ function App() {
             </div>
           </div>
       )}
+      {showReportDialog && selectedVideo && (
+        <div className="modal-backdrop" onClick={() => setShowReportDialog(false)}>
+          <div className="report-modal" onClick={(event) => event.stopPropagation()}>
+            <div className="users-modal-head">
+              <div>
+                <h2>Пожаловаться</h2>
+                <p>{smartTitle(selectedVideo)}</p>
+              </div>
+
+              <button className="btn btn-danger" type="button" onClick={() => setShowReportDialog(false)}>
+                Закрыть
+              </button>
+            </div>
+
+            <div className="report-reasons">
+              {reportReasons.map((reason) => (
+                <button
+                  key={reason}
+                  type="button"
+                  className={reportReason === reason ? 'active' : ''}
+                  onClick={() => setReportReason(reason)}
+                >
+                  {reason}
+                </button>
+              ))}
+            </div>
+
+            <input
+              value={reportCustomReason}
+              onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
+                setReportCustomReason(event.target.value)
+                setReportReason('Другое')
+              }}
+              placeholder="Другое: напишите причину"
+            />
+
+            <button
+              className="btn btn-primary"
+              type="button"
+              onClick={() => void reportSelected(reportCustomReason.trim() || reportReason)}
+            >
+              Отправить жалобу
+            </button>
+          </div>
+        </div>
+      )}
+
+      {auth?.role === 'ADMIN' && showReports && (
+        <div className="modal-backdrop" onClick={() => setShowReports(false)}>
+          <div className="reports-modal" onClick={(event) => event.stopPropagation()}>
+            <div className="users-modal-head">
+              <div>
+                <h2>Жалобы</h2>
+                <p>Видео, на которые пользователи отправили жалобы</p>
+              </div>
+
+              <button className="btn btn-danger" type="button" onClick={() => setShowReports(false)}>
+                Закрыть
+              </button>
+            </div>
+
+            <div className="reports-list">
+              {adminReports.map((report) => (
+                <div className="report-card" key={report.id}>
+                  <button
+                    className="report-preview"
+                    type="button"
+                    onClick={() => void openReportedVideo(report.videoId)}
+                  >
+                    {report.videoPreviewUrl ? (
+                      <img src={mediaUrl(report.videoPreviewUrl)} alt="" />
+                    ) : (
+                      <div className="report-preview-empty">Нет превью</div>
+                    )}
+                  </button>
+
+                  <div className="report-body">
+                    <div className="report-title-row">
+                      <div>
+                        <strong>{report.videoCaption || `Видео #${report.videoId}`}</strong>
+                        <span>
+                          Видео #{report.videoId} · Пользователь #{report.userId}
+                        </span>
+                      </div>
+
+                      <small>{report.status}</small>
+                    </div>
+
+                    <div className="report-reason-box">
+                      <span>Причина жалобы</span>
+                      <p>{report.reason}</p>
+                    </div>
+
+                    <div className="report-meta-line">
+                      <span>Категория: {report.videoCategory || '—'}</span>
+                      <span>Теги: {report.videoTags || '—'}</span>
+                    </div>
+
+                    <div className="report-date">
+                      {report.createdAt}
+                    </div>
+                  </div>
+
+                  <div className="report-actions">
+                    <button className="btn btn-secondary" type="button" onClick={() => void openReportedVideo(report.videoId)}>
+                      Открыть
+                    </button>
+
+                    <button className="btn btn-secondary" type="button" onClick={() => void closeReport(report.id)}>
+                      Закрыть
+                    </button>
+
+                    <button className="btn btn-danger" type="button" onClick={() => void deleteReportedVideo(report)}>
+                      Удалить видео
+                    </button>
+                  </div>
+                </div>
+              ))}
+
+              {adminReports.length === 0 && (
+                <div className="users-empty">
+                  Открытых жалоб нет.
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {auth?.role === 'ADMIN' && showBulk && (
         <div className="modal-backdrop" onClick={() => setShowBulk(false)}>
           <div className="bulk-modal content-center-modal" onClick={(event) => event.stopPropagation()}>
@@ -1051,6 +1517,22 @@ function App() {
               >
                 Telegram
               </button>
+
+              <button
+                type="button"
+                className={contentTab === 'ai' ? 'active' : ''}
+                onClick={() => setContentTab('ai')}
+              >
+                AI
+              </button>
+
+              <button
+                type="button"
+                className={contentTab === 'stats' ? 'active' : ''}
+                onClick={() => setContentTab('stats')}
+              >
+                Статистика
+              </button>
             </div>
 
             {contentTab === 'filters' && (
@@ -1058,6 +1540,48 @@ function App() {
                 <div className="content-section-title">
                   <strong>Фильтрация ленты</strong>
                   <span>Сейчас в ленте: {videos.length}</span>
+                </div>
+
+                <div className="content-block">
+                  <div className="content-block-head">
+                    <strong>Категории</strong>
+                    <span>Крупные группы видео</span>
+                  </div>
+
+                  <div className="quick-categories">
+                    {quickCategories.map((category) => (
+                      <button
+                        key={category}
+                        type="button"
+                        className={bulkFilterCategory === category ? 'active' : ''}
+                        onClick={() => void loadQuickCategory(category)}
+                        disabled={busy}
+                      >
+                        {category}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="content-block">
+                  <div className="content-block-head">
+                    <strong>Быстрые теги</strong>
+                    <span>Твои основные метки</span>
+                  </div>
+
+                  <div className="quick-tags">
+                    {quickTags.map((tag) => (
+                      <button
+                        key={tag}
+                        type="button"
+                        className={bulkFilterTag === tag ? 'active' : ''}
+                        onClick={() => void loadQuickTag(tag)}
+                        disabled={busy}
+                      >
+                        {tag}
+                      </button>
+                    ))}
+                  </div>
                 </div>
 
                 <div className="bulk-filter-grid">
@@ -1082,18 +1606,30 @@ function App() {
                   </button>
                 </div>
 
-                <button
-                  className="btn btn-secondary"
-                  type="button"
-                  onClick={() => {
-                    setBulkFilterCategory('')
-                    setBulkFilterTag('')
-                    void loadFeed()
-                  }}
-                  disabled={busy}
-                >
-                  Сбросить фильтры и обновить ленту
-                </button>
+                <div className="content-actions-row">
+                  <button
+                    className="btn btn-secondary"
+                    type="button"
+                    onClick={() => void loadLatestVideos()}
+                    disabled={busy}
+                  >
+                    Последние 50 видео
+                  </button>
+
+                  <button
+                    className="btn btn-ghost"
+                    type="button"
+                    onClick={() => {
+                      setBulkFilterCategory('')
+                      setBulkFilterTag('')
+                      setSearch('')
+                      void loadFeed()
+                    }}
+                    disabled={busy}
+                  >
+                    Сбросить фильтры
+                  </button>
+                </div>
               </div>
             )}
 
@@ -1219,6 +1755,99 @@ function App() {
                 </div>
               </div>
             )}
+
+            {contentTab === 'ai' && (
+              <div className="content-tab-panel">
+                <div className="ai-center-card">
+                  <div>
+                    <strong>AI-анализ видео</strong>
+                    <span>
+                      Здесь будет анализ выбранных видео: название, категория и теги по превью. Backend endpoint подключим следующим шагом.
+                    </span>
+                  </div>
+
+                  <div className="ai-actions-grid">
+                    <button className="btn btn-secondary" type="button" disabled>
+                      Анализ выбранных
+                    </button>
+
+                    <button className="btn btn-secondary" type="button" disabled>
+                      Анализ всей ленты
+                    </button>
+                  </div>
+                </div>
+
+                <div className="content-hint">
+                  Текущая логика AI уже есть в telegram-importer, но её надо вынести в отдельный endpoint, чтобы анализировать уже загруженные видео без входа в Telegram.
+                </div>
+              </div>
+            )}
+
+            {contentTab === 'stats' && (
+              <div className="content-tab-panel">
+                <div className="content-section-title">
+                  <strong>Статистика проекта</strong>
+                  <span>Обновляется из backend</span>
+                </div>
+
+                <div className="content-stats-grid">
+                  <div>
+                    <span>Всего видео</span>
+                    <strong>{stats?.videos ?? '—'}</strong>
+                  </div>
+
+                  <div>
+                    <span>Пользователи</span>
+                    <strong>{stats?.users ?? '—'}</strong>
+                  </div>
+
+                  <div>
+                    <span>Просмотры</span>
+                    <strong>{stats?.views ?? '—'}</strong>
+                  </div>
+
+                  <div>
+                    <span>Лайки</span>
+                    <strong>{stats?.likes ?? '—'}</strong>
+                  </div>
+
+                  <div>
+                    <span>Избранное</span>
+                    <strong>{stats?.favorites ?? '—'}</strong>
+                  </div>
+
+                  <button
+                    className="content-stat-button"
+                    type="button"
+                    onClick={() => void loadReports()}
+                    disabled={busy}
+                  >
+                    <span>Жалобы</span>
+                    <strong>{stats?.reports ?? '—'}</strong>
+                  </button>
+
+                  <div>
+                    <span>Видео в ленте</span>
+                    <strong>{videos.length}</strong>
+                  </div>
+
+                  <div>
+                    <span>Выбрано</span>
+                    <strong>{selectedVideos.length}</strong>
+                  </div>
+                </div>
+
+                <button
+                  className="btn btn-secondary"
+                  type="button"
+                  onClick={() => auth?.token && void loadStats(auth.token)}
+                  disabled={busy}
+                >
+                  Обновить статистику
+                </button>
+              </div>
+            )}
+
           </div>
         </div>
       )}

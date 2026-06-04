@@ -34,9 +34,6 @@ def require_api_credentials():
 
 
 def chat_ref():
-    """Telethon accepts private chat IDs as int, not as string usernames.
-    Public usernames stay as strings like @channel_name.
-    """
     value = CHAT_ID.strip()
     if not value:
         raise RuntimeError("CHAT_USERNAME_OR_ID/TG_CHAT_ID is empty. Run list_chats.py and fill .env.")
