@@ -10,9 +10,14 @@ data class VideoDto(
     val caption: String?,
     val views: Long,
     val likes: Long,
+    val favoritesCount: Long = 0,
+    val reportsCount: Long = 0,
+    val rating: Long = 0,
     val likedByMe: Boolean = false,
     val viewedByMe: Boolean = false,
     val favoriteByMe: Boolean = false,
+    val progressSec: Int? = null,
+    val progressPercent: Int? = null,
     val durationSec: Int?,
     val category: String?,
     val tags: String?,
@@ -39,6 +44,11 @@ data class ImportVideoResponse(
 
 data class ViewRequest(
     val userKey: String? = null
+)
+
+data class VideoProgressRequest(
+    val positionSec: Int,
+    val durationSec: Int? = null
 )
 
 data class ReportVideoRequest(

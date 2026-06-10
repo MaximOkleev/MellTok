@@ -23,6 +23,9 @@ type TopVideoStat = {
   previewUrl: string | null
   views: number
   likes: number
+  favorites?: number
+  reports?: number
+  rating?: number
   category: string | null
   tags: string | null
 }
@@ -42,6 +45,9 @@ type AdminStats = {
   topTags?: StatItem[]
   topByViews?: TopVideoStat[]
   topByLikes?: TopVideoStat[]
+  topByRating?: TopVideoStat[]
+  topByFavorites?: TopVideoStat[]
+  controversialVideos?: TopVideoStat[]
 }
 
 type Video = {
@@ -168,6 +174,14 @@ function formatStatDuration(value: number | null | undefined): string {
 function formatAverage(value: number | null | undefined, digits = 1): string {
   if (value == null || Number.isNaN(value)) return '—'
   return value.toFixed(digits)
+}
+
+function topVideoMeta(video: TopVideoStat, mode: 'views' | 'likes' | 'rating' | 'favorites' | 'reports'): string {
+  if (mode === 'views') return `${video.views} просмотров · ${video.likes} лайков`
+  if (mode === 'likes') return `${video.likes} лайков · ${video.views} просмотров`
+  if (mode === 'favorites') return `${video.favorites ?? 0} в избранном · рейтинг ${video.rating ?? 0}`
+  if (mode === 'reports') return `${video.reports ?? 0} жалоб · рейтинг ${video.rating ?? 0}`
+  return `рейтинг ${video.rating ?? 0} · ${video.views} просмотров`
 }
 
 function getDuration(video: Video, localDurations: Record<number, number>): string {
@@ -540,6 +554,33 @@ function App() {
       await loadStats(auth.token)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Не удалось изменить избранное')
+    }
+  }
+
+  async function notInterestedSelected(): Promise<void> {
+    if (!selectedVideo) return
+
+    if (!auth?.token) {
+      setError('Чтобы скрывать неинтересное, войдите или зарегистрируйтесь.')
+      return
+    }
+
+    const id = selectedVideo.id
+
+    try {
+      const response = await api(`/api/videos/${id}/not-interested`, {
+        method: 'POST'
+      }, auth.token)
+
+      if (!response.ok) throw new Error(await readError(response))
+
+      const nextVideos = videos.filter((video) => video.id !== id)
+      setVideos(nextVideos)
+      setSelectedVideos((current) => current.filter((videoId) => videoId !== id))
+      setSelectedId(nextVideos[0]?.id ?? null)
+      setMessage('Ок, похожее будет показываться реже.')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Не удалось скрыть видео')
     }
   }
 
@@ -1417,6 +1458,10 @@ function App() {
                 {selectedVideo?.favoriteByMe ? 'В избранном' : 'В избранное'}
               </button>
 
+              <button className="btn btn-ghost btn-not-interested" type="button" onClick={() => void notInterestedSelected()} disabled={!selectedVideo}>
+                Не интересно
+              </button>
+
               <button className="btn btn-ghost" type="button" onClick={() => setShowReportDialog(true)} disabled={!selectedVideo}>
                 Пожаловаться
               </button>
@@ -2224,6 +2269,111 @@ function App() {
                     {(stats?.topByLikes ?? []).length === 0 && (
                       <p>Пока нет данных.</p>
                     )}
+                  </div>
+                </div>
+
+                <div className="top-videos-grid top-videos-grid-wide">
+                  <div className="top-video-box">
+                    <strong>Топ видео по рейтингу</strong>
+
+                    {(stats?.topByRating ?? []).map((video) => (
+                      <button
+                        key={video.id}
+                        type="button"
+                        className="top-video-row"
+                        onClick={() => {
+                          setShowBulk(false)
+                          setSelectedId(video.id)
+                        }}
+                      >
+                        {video.previewUrl ? (
+                          <img src={mediaUrl(video.previewUrl)} alt="" />
+                        ) : (
+                          <div className="top-video-empty">—</div>
+                        )}
+
+                        <div>
+                          <span>{clip(video.caption || `Видео #${video.id}`, 48)}</span>
+                          <small>{topVideoMeta(video, 'rating')}</small>
+                        </div>
+                      </button>
+                    ))}
+
+                    {(stats?.topByRating ?? []).length === 0 && (
+                      <p>Пока нет данных.</p>
+                    )}
+                  </div>
+
+                  <div className="top-video-box">
+                    <strong>Топ по избранному</strong>
+
+                    {(stats?.topByFavorites ?? []).map((video) => (
+                      <button
+                        key={video.id}
+                        type="button"
+                        className="top-video-row"
+                        onClick={() => {
+                          setShowBulk(false)
+                          setSelectedId(video.id)
+                        }}
+                      >
+                        {video.previewUrl ? (
+                          <img src={mediaUrl(video.previewUrl)} alt="" />
+                        ) : (
+                          <div className="top-video-empty">—</div>
+                        )}
+
+                        <div>
+                          <span>{clip(video.caption || `Видео #${video.id}`, 48)}</span>
+                          <small>{topVideoMeta(video, 'favorites')}</small>
+                        </div>
+                      </button>
+                    ))}
+
+                    {(stats?.topByFavorites ?? []).length === 0 && (
+                      <p>Пока нет данных.</p>
+                    )}
+                  </div>
+                </div>
+
+                <div className="top-videos-grid top-videos-grid-wide">
+                  <div className="top-video-box top-video-box-danger">
+                    <strong>Спорные видео</strong>
+
+                    {(stats?.controversialVideos ?? []).map((video) => (
+                      <button
+                        key={video.id}
+                        type="button"
+                        className="top-video-row"
+                        onClick={() => {
+                          setShowBulk(false)
+                          setSelectedId(video.id)
+                        }}
+                      >
+                        {video.previewUrl ? (
+                          <img src={mediaUrl(video.previewUrl)} alt="" />
+                        ) : (
+                          <div className="top-video-empty">—</div>
+                        )}
+
+                        <div>
+                          <span>{clip(video.caption || `Видео #${video.id}`, 48)}</span>
+                          <small>{topVideoMeta(video, 'reports')}</small>
+                        </div>
+                      </button>
+                    ))}
+
+                    {(stats?.controversialVideos ?? []).length === 0 && (
+                      <p>Пока нет жалоб.</p>
+                    )}
+                  </div>
+
+                  <div className="rating-info-box">
+                    <strong>Как считается рейтинг</strong>
+                    <span>Просмотр: +1</span>
+                    <span>Лайк: +3</span>
+                    <span>Избранное: +5</span>
+                    <span>Жалоба: -10</span>
                   </div>
                 </div>
 

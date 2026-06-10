@@ -25,6 +25,8 @@ class AdminStatsService(
     private val videoReportRepository: VideoReportRepository
 ) {
     fun stats(): AdminStatsDto {
+        val allVideos = videoRepository.findAll()
+
         return AdminStatsDto(
             videos = videoRepository.count(),
             users = userRepository.count(),
@@ -49,12 +51,32 @@ class AdminStatsService(
                 )
             },
             topByViews = videoRepository.topByViews(5).map { toTopVideoDto(it) },
-            topByLikes = videoRepository.topByLikes(5).map { toTopVideoDto(it) }
+            topByLikes = videoRepository.topByLikes(5).map { toTopVideoDto(it) },
+            topByRating = allVideos
+                .map { toTopVideoDto(it) }
+                .sortedByDescending { it.rating }
+                .take(10),
+            topByFavorites = allVideos
+                .map { toTopVideoDto(it) }
+                .sortedByDescending { it.favorites }
+                .take(10),
+            controversialVideos = allVideos
+                .map { toTopVideoDto(it) }
+                .filter { it.reports > 0 }
+                .sortedWith(
+                    compareByDescending<AdminTopVideoDto> { it.reports }
+                        .thenBy { it.rating }
+                )
+                .take(10)
         )
     }
 
     private fun toTopVideoDto(video: Video): AdminTopVideoDto {
         val id = video.id ?: 0L
+        val favorites = videoFavoriteRepository.countByVideoId(id)
+        val reports = videoReportRepository.countByVideoIdAndStatus(id, VideoReportStatus.OPEN)
+
+        val rating = video.views + video.likes * 3 + favorites * 5 - reports * 10
 
         return AdminTopVideoDto(
             id = id,
@@ -62,6 +84,9 @@ class AdminStatsService(
             previewUrl = video.previewFileName?.let { "/api/videos/$id/preview" },
             views = video.views,
             likes = video.likes,
+            favorites = favorites,
+            reports = reports,
+            rating = rating,
             category = video.category,
             tags = video.tags
         )

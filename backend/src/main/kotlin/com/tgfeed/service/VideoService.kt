@@ -3,16 +3,15 @@ package com.tgfeed.service
 import com.tgfeed.dto.ImportVideoRequest
 import com.tgfeed.dto.UpdateVideoMetaRequest
 import com.tgfeed.dto.VideoDto
+import com.tgfeed.dto.VideoProgressRequest
 import com.tgfeed.model.User
 import com.tgfeed.model.Video
-import com.tgfeed.model.VideoFavorite
 import com.tgfeed.model.VideoLike
-import com.tgfeed.model.VideoReport
+import com.tgfeed.model.VideoProgress
 import com.tgfeed.model.VideoView
-import com.tgfeed.repository.VideoFavoriteRepository
 import com.tgfeed.repository.VideoLikeRepository
 import com.tgfeed.repository.VideoRepository
-import com.tgfeed.repository.VideoReportRepository
+import com.tgfeed.repository.VideoProgressRepository
 import com.tgfeed.repository.VideoViewRepository
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.http.HttpEntity
@@ -29,8 +28,7 @@ class VideoService(
     private val videoRepository: VideoRepository,
     private val videoLikeRepository: VideoLikeRepository,
     private val videoViewRepository: VideoViewRepository,
-    private val videoFavoriteRepository: VideoFavoriteRepository,
-    private val videoReportRepository: VideoReportRepository,
+    private val videoProgressRepository: VideoProgressRepository,
     private val restTemplate: RestTemplate,
     @Value("\${app.video-dir:/videos}") private val videoDir: String,
     @Value("\${IMPORTER_URL:http://telegram-importer:8090}") private val importerUrl: String,
@@ -196,112 +194,9 @@ class VideoService(
             .map { toDto(it, user) }
     }
 
-    fun popular(limit: Int, user: User?): List<VideoDto> {
-        return videoRepository.popularVideos(limit.coerceIn(1, 50))
-            .map { toDto(it, user) }
-    }
-
     fun byTag(tag: String, limit: Int, user: User?): List<VideoDto> {
         return videoRepository.videosByTag(tag.trim(), limit.coerceIn(1, 200))
             .map { toDto(it, user) }
-    }
-
-    fun favorites(limit: Int, user: User): List<VideoDto> {
-        val ids = videoFavoriteRepository.findAllByUserIdOrderByCreatedAtDesc(user.id)
-            .map { it.videoId }
-            .take(limit.coerceIn(1, 200))
-
-        if (ids.isEmpty()) return emptyList()
-
-        return videoRepository.videosByIds(ids, limit.coerceIn(1, 200))
-            .map { toDto(it, user) }
-    }
-
-    fun recommended(limit: Int, user: User): List<VideoDto> {
-        val likedIds = videoLikeRepository.likedVideoIds(user.id)
-        val viewedIds = videoViewRepository.viewedVideoIds(user.id)
-        val favoriteIds = videoFavoriteRepository.findAllByUserIdOrderByCreatedAtDesc(user.id).map { it.videoId }
-
-        val seedIds = (likedIds + favoriteIds).distinct()
-
-        if (seedIds.isEmpty()) {
-            return videoRepository.popularVideos(limit.coerceIn(1, 50))
-                .map { toDto(it, user) }
-        }
-
-        val seedVideos = videoRepository.videosByIds(seedIds, 100)
-
-        val tags = seedVideos
-            .flatMap { (it.tags ?: "").split(",") }
-            .map { it.trim() }
-            .filter { it.isNotBlank() }
-            .distinct()
-            .take(5)
-
-        val categories = seedVideos
-            .mapNotNull { it.category?.trim()?.lowercase() }
-            .filter { it.isNotBlank() }
-            .distinct()
-            .take(4)
-
-        val result = mutableListOf<Video>()
-
-        if (categories.isNotEmpty()) {
-            result.addAll(videoRepository.popularVideosByCategories(categories, limit.coerceIn(1, 50)))
-        }
-
-        tags.forEach { tag ->
-            result.addAll(videoRepository.videosByTag(tag, limit.coerceIn(1, 50)))
-        }
-
-        if (result.size < limit) {
-            result.addAll(videoRepository.popularVideos(limit.coerceIn(1, 50)))
-        }
-
-        val blocked = viewedIds.toSet()
-
-        return result
-            .distinctBy { it.id }
-            .filter { (it.id ?: -1L) !in blocked }
-            .take(limit.coerceIn(1, 50))
-            .map { toDto(it, user) }
-    }
-
-    @Transactional
-    fun favorite(videoId: Long, user: User): VideoDto {
-        val video = videoRepository.findById(videoId).orElseThrow {
-            IllegalArgumentException("Video not found")
-        }
-
-        val videoRealId = video.id ?: throw IllegalArgumentException("Video id is null")
-
-        if (videoFavoriteRepository.existsByUserIdAndVideoId(user.id, videoRealId)) {
-            videoFavoriteRepository.deleteByUserIdAndVideoId(user.id, videoRealId)
-        } else {
-            videoFavoriteRepository.save(VideoFavorite(userId = user.id, videoId = videoRealId))
-        }
-
-        return toDto(videoRepository.save(video), user)
-    }
-
-    @Transactional
-    fun report(videoId: Long, user: User, reason: String): Map<String, Any> {
-        val video = videoRepository.findById(videoId).orElseThrow {
-            IllegalArgumentException("Video not found")
-        }
-
-        val videoRealId = video.id ?: throw IllegalArgumentException("Video id is null")
-        val cleanReason = reason.trim().ifBlank { "Другое" }.take(200)
-
-        videoReportRepository.save(
-            VideoReport(
-                userId = user.id,
-                videoId = videoRealId,
-                reason = cleanReason
-            )
-        )
-
-        return mapOf("status" to "reported")
     }
 
     @Transactional
@@ -424,10 +319,6 @@ class VideoService(
             videoViewRepository.existsByUserIdAndVideoId(it.id, videoRealId)
         } ?: false
 
-        val favoriteByMe = user?.let {
-            videoFavoriteRepository.existsByUserIdAndVideoId(it.id, videoRealId)
-        } ?: false
-
         return VideoDto(
             id = videoRealId,
             url = "/api/videos/$videoRealId/file",
@@ -438,7 +329,6 @@ class VideoService(
             likes = video.likes,
             likedByMe = likedByMe,
             viewedByMe = viewedByMe,
-            favoriteByMe = favoriteByMe,
             durationSec = video.durationSec,
             category = video.category,
             tags = video.tags,

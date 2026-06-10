@@ -2,6 +2,7 @@ package com.tgfeed.controller
 
 import com.tgfeed.dto.ReportVideoRequest
 import com.tgfeed.dto.VideoDto
+import com.tgfeed.dto.VideoProgressRequest
 import com.tgfeed.service.AuthService
 import com.tgfeed.service.VideoService
 import org.springframework.core.io.FileSystemResource
@@ -62,6 +63,38 @@ class VideoController(
         return videoService.favorites(limit, user)
     }
 
+    @GetMapping("/history")
+    fun history(
+        @RequestParam(defaultValue = "50") limit: Int,
+        @RequestHeader("Authorization", required = false) authorization: String?
+    ): List<VideoDto> {
+        val user = authService.requireUser(authorization)
+        return videoService.history(limit, user)
+    }
+
+    @GetMapping("/continue-watching")
+    fun continueWatching(
+        @RequestParam(defaultValue = "50") limit: Int,
+        @RequestHeader("Authorization", required = false) authorization: String?
+    ): List<VideoDto> {
+        val user = authService.requireUser(authorization)
+        return videoService.continueWatching(limit, user)
+    }
+
+    @PostMapping("/{id}/progress")
+    fun progress(
+        @PathVariable id: Long,
+        @RequestHeader("Authorization", required = false) authorization: String?,
+        @RequestBody request: VideoProgressRequest
+    ): ResponseEntity<Any> {
+        return try {
+            val user = authService.requireUser(authorization)
+            ResponseEntity.ok(videoService.saveProgress(id, user, request))
+        } catch (e: Exception) {
+            ResponseEntity.status(401).body(mapOf("error" to (e.message ?: "Progress save failed")))
+        }
+    }
+
     @PostMapping("/{id}/like")
     fun like(
         @PathVariable id: Long,
@@ -85,6 +118,19 @@ class VideoController(
             ResponseEntity.ok(videoService.favorite(id, user))
         } catch (e: Exception) {
             ResponseEntity.status(401).body(mapOf("error" to (e.message ?: "Favorite failed")))
+        }
+    }
+
+    @PostMapping("/{id}/not-interested")
+    fun notInterested(
+        @PathVariable id: Long,
+        @RequestHeader("Authorization", required = false) authorization: String?
+    ): ResponseEntity<Any> {
+        return try {
+            val user = authService.requireUser(authorization)
+            ResponseEntity.ok(videoService.notInterested(id, user))
+        } catch (e: Exception) {
+            ResponseEntity.status(401).body(mapOf("error" to (e.message ?: "Not interested failed")))
         }
     }
 

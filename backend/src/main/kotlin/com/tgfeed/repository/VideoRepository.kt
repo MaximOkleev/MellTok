@@ -64,8 +64,9 @@ interface VideoRepository : JpaRepository<Video, Long> {
         select v.* from videos v
         left join video_likes l on l.video_id = v.id
         left join video_favorites f on f.video_id = v.id
+        left join video_reports r on r.video_id = v.id and r.status = 'OPEN'
         group by v.id
-        order by (count(l.id) * 2 + count(f.id) * 3 + v.views) desc, v.created_at desc
+        order by (v.views + count(l.id) * 3 + count(f.id) * 5 - count(r.id) * 10) desc, v.created_at desc
         limit :limit
     """,
         nativeQuery = true
@@ -77,9 +78,10 @@ interface VideoRepository : JpaRepository<Video, Long> {
         select v.* from videos v
         left join video_likes l on l.video_id = v.id
         left join video_favorites f on f.video_id = v.id
+        left join video_reports r on r.video_id = v.id and r.status = 'OPEN'
         where lower(coalesce(v.category, '')) in (:categories)
         group by v.id
-        order by (count(l.id) * 2 + count(f.id) * 3 + v.views) desc, v.created_at desc
+        order by (v.views + count(l.id) * 3 + count(f.id) * 5 - count(r.id) * 10) desc, v.created_at desc
         limit :limit
     """,
         nativeQuery = true
@@ -88,6 +90,45 @@ interface VideoRepository : JpaRepository<Video, Long> {
         @Param("categories") categories: List<String>,
         @Param("limit") limit: Int
     ): List<Video>
+
+    @Query(
+        value = """
+        select v.* from videos v
+        left join video_likes l on l.video_id = v.id
+        left join video_favorites f on f.video_id = v.id
+        left join video_reports r on r.video_id = v.id and r.status = 'OPEN'
+        group by v.id
+        order by (v.views + count(l.id) * 3 + count(f.id) * 5 - count(r.id) * 10) desc, v.created_at desc
+        limit :limit
+    """,
+        nativeQuery = true
+    )
+    fun topByRating(@Param("limit") limit: Int): List<Video>
+
+    @Query(
+        value = """
+        select v.* from videos v
+        left join video_favorites f on f.video_id = v.id
+        group by v.id
+        order by count(f.id) desc, v.created_at desc
+        limit :limit
+    """,
+        nativeQuery = true
+    )
+    fun topByFavorites(@Param("limit") limit: Int): List<Video>
+
+    @Query(
+        value = """
+        select v.* from videos v
+        left join video_reports r on r.video_id = v.id and r.status = 'OPEN'
+        group by v.id
+        having count(r.id) > 0
+        order by count(r.id) desc, v.created_at desc
+        limit :limit
+    """,
+        nativeQuery = true
+    )
+    fun controversialVideos(@Param("limit") limit: Int): List<Video>
 
     @Query(
         value = """

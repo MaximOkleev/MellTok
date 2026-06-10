@@ -11,6 +11,9 @@ data class AdminTopVideoDto(
     val previewUrl: String?,
     val views: Long,
     val likes: Long,
+    val favorites: Long = 0,
+    val reports: Long = 0,
+    val rating: Long = 0,
     val category: String?,
     val tags: String?
 )
@@ -29,5 +32,8 @@ data class AdminStatsDto(
     val topCategories: List<AdminStatItemDto>,
     val topTags: List<AdminStatItemDto>,
     val topByViews: List<AdminTopVideoDto>,
-    val topByLikes: List<AdminTopVideoDto>
+    val topByLikes: List<AdminTopVideoDto>,
+    val topByRating: List<AdminTopVideoDto>,
+    val topByFavorites: List<AdminTopVideoDto>,
+    val controversialVideos: List<AdminTopVideoDto>
 )
