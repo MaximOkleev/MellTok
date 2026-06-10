@@ -1,7 +1,6 @@
 import argparse
 import asyncio
 import base64
-import json
 import subprocess
 from pathlib import Path
 import requests
@@ -30,35 +29,42 @@ FALLBACK_TAGS = "мемы"
 def normalize_category(value: str | None) -> str:
     if not value:
         return "Другое"
+
     clean = str(value).strip()
     if clean in ALLOWED_CATEGORIES:
         return clean
+
     lower = clean.lower()
-    if any(word in lower for word in ["мем", "прикол", "смеш", "реакц"]):
+
+    if any(word in lower for word in ["мем", "прикол", "смеш", "реакц", "коллаж", "нарез"]):
         return "Мемы"
     if any(word in lower for word in ["мурино", "мытищи", "платформа", "улица", "станция", "город", "мест"]):
         return "Места"
-    if any(word in lower for word in ["человек", "люди", "парень", "девушка", "мужик"]):
+    if any(word in lower for word in ["человек", "люди", "парень", "девушка", "мужик", "мужчина", "женщина"]):
         return "Люди"
-    if any(word in lower for word in ["еда", "молоко", "молочное", "напит", "кух"]):
+    if any(word in lower for word in ["еда", "молоко", "молочное", "напит", "кух", "бутыл"]):
         return "Еда"
-    if any(word in lower for word in ["общага", "баня", "дом", "комната", "быт"]):
+    if any(word in lower for word in ["общага", "баня", "дом", "комната", "быт", "диван"]):
         return "Быт"
+
     return "Другое"
 
 
 def normalize_tags(value: str | None) -> str:
     if not value:
         return FALLBACK_TAGS
+
     parts = [
         item.strip().lower()
         for item in str(value).replace(";", ",").split(",")
         if item.strip()
     ]
+
     result = []
     for tag in parts:
         if tag not in result:
             result.append(tag)
+
     return ", ".join(result[:8]) if result else FALLBACK_TAGS
 
 
@@ -87,8 +93,17 @@ def get_video_meta(message):
     if isinstance(message.media, MessageMediaDocument):
         mime = getattr(message.file, "mime_type", "") or ""
         if mime.startswith("video/"):
+            duration = None
+            try:
+                duration = int(getattr(message.file, "duration", 0) or 0)
+            except Exception:
+                duration = None
+
             original_name = getattr(message.file, "name", None) or f"telegram_{message.id}.mp4"
-            return {"duration": None, "original_name": original_name}
+            return {
+                "duration": duration,
+                "original_name": original_name
+            }
 
     return None
 
@@ -120,10 +135,13 @@ def make_preview(video_path: Path, message_id: int) -> str | None:
             text=True,
             timeout=30,
         )
+
         if result.returncode != 0:
             print(f"Preview failed for {video_path}: {result.stderr[-500:]}")
             return None
+
         return preview_name if preview_path.exists() and preview_path.stat().st_size > 0 else None
+
     except Exception as e:
         print(f"Preview exception for {video_path}: {type(e).__name__}: {e}")
         return None
@@ -132,40 +150,50 @@ def make_preview(video_path: Path, message_id: int) -> str | None:
 def fallback_meta(message_id: int | str):
     return {
         "title": f"Видео #{message_id}",
-        "category": "Другое",
+        "category": "Мемы",
         "tags": FALLBACK_TAGS
     }
 
 
-def analyze_preview(preview_file_name: str | None, message_id: int | str):
-    if not preview_file_name:
-        return fallback_meta(message_id)
+def clean_ai_description(value: str | None) -> str:
+    if not value:
+        return ""
 
-    preview_path = VIDEO_DIR / preview_file_name
-    if not preview_path.exists():
-        return fallback_meta(message_id)
+    text = str(value).strip()
+    text = text.replace("\n", " ")
+    text = " ".join(text.split())
 
+    # Иногда модель возвращает кавычки или куски инструкции.
+    text = text.strip(" .\"'«»")
+
+    forbidden_fragments = [
+        "Мемы, Места, Люди, Быт, Еда, Другое",
+        "category =",
+        "Список из",
+        "Верни строго",
+        "JSON",
+    ]
+
+    if any(fragment.lower() in text.lower() for fragment in forbidden_fragments):
+        return ""
+
+    return text[:300]
+
+
+def describe_preview(preview_path: Path, message_id: int | str) -> str:
     try:
         image_base64 = base64.b64encode(preview_path.read_bytes()).decode("utf-8")
 
         prompt = """
-Ты анализируешь превью короткого видео для проекта TGFeed.
-
-Верни строго JSON без markdown и без пояснений:
-{
-  "title": "короткое русское название видео до 60 символов",
-  "category": "одна категория: Мемы, Места, Люди, Быт, Еда, Другое",
-  "tags": "3-6 тегов через запятую на русском"
-}
+Опиши изображение коротко и конкретно.
 
 Правила:
-- category выбирай только из списка: Мемы, Места, Люди, Быт, Еда, Другое.
-- Если это обычный мем или смешная сцена: category = "Мемы".
-- Если видны места, город, улица, станция, платформа: category = "Места".
-- Если бытовая сцена, общага, баня, комната: category = "Быт".
-- Если еда, напитки, молочное: category = "Еда".
-- Используй эти теги, если подходят: мемы, платформа, общага, мурино, баня, молочное, мытищи, мем-нарезка, плохое качество.
-- Не добавляй слово telegram.
+- Не возвращай JSON.
+- Не перечисляй категории.
+- Не повторяй инструкцию.
+- Ответь одним предложением на русском языке.
+- Максимум 25 слов.
+- Опиши только то, что реально видно на изображении.
 """
 
         response = requests.post(
@@ -180,26 +208,158 @@ def analyze_preview(preview_file_name: str | None, message_id: int | str):
         )
         response.raise_for_status()
 
-        text = response.json().get("response", "").strip()
-        print("OLLAMA RAW RESPONSE:", text[:1000])
-        start = text.find("{")
-        end = text.rfind("}")
-
-        if start >= 0 and end > start:
-            parsed = json.loads(text[start:end + 1])
-            title = str(parsed.get("title") or f"Видео #{message_id}").strip()[:80]
-            category = normalize_category(str(parsed.get("category") or "Другое"))
-            tags = normalize_tags(str(parsed.get("tags") or FALLBACK_TAGS))
-
-            if len(title) < 3:
-                title = f"Видео #{message_id}"
-
-            return {"title": title, "category": category, "tags": tags}
+        raw = response.json().get("response", "").strip()
+        print("OLLAMA RAW RESPONSE:", raw[:1000])
+        return clean_ai_description(raw)
 
     except Exception as e:
-        print(f"AI analysis failed for {preview_file_name}: {type(e).__name__}: {e}")
+        print(f"AI description failed for {preview_path.name}: {type(e).__name__}: {e}")
+        return ""
 
-    return fallback_meta(message_id)
+
+def contains_any(text: str, words: list[str]) -> bool:
+    lower = text.lower()
+    return any(word.lower() in lower for word in words)
+
+
+def make_title_from_description(description: str, message_id: int | str) -> str:
+    clean = clean_ai_description(description)
+
+    if not clean:
+        return f"Видео #{message_id}"
+
+    lower = clean.lower()
+
+    # Если модель ответила на английском, делаем короткое русское название.
+    if any(marker in lower for marker in ["the image", "shows", "features", "man", "woman", "people", "couch", "room"]):
+        if any(word in lower for word in ["couch", "sofa", "room", "curtains"]):
+            return "Люди в комнате"
+        if any(word in lower for word in ["station", "train", "platform"]):
+            return "Сцена на платформе"
+        if any(word in lower for word in ["collage", "text", "screenshot", "cartoon"]):
+            return "Мемная нарезка"
+        if any(word in lower for word in ["man", "woman", "people", "men"]):
+            return "Видео с людьми"
+        return f"Видео #{message_id}"
+
+    clean = clean.strip(" .\"'«»")
+    if len(clean) < 3:
+        return f"Видео #{message_id}"
+
+    if len(clean) > 60:
+        clean = clean[:57].rstrip() + "..."
+
+    return clean[0].upper() + clean[1:]
+
+
+def classify_by_description(description: str, message_id: int | str):
+    text = description.lower()
+
+    tags = ["мемы"]
+    category = "Мемы"
+
+    rules = [
+        {
+            "category": "Места",
+            "tags": ["платформа"],
+            "words": ["платформа", "станция", "электричка", "поезд", "метро", "перрон", "рельсы", "вокзал"]
+        },
+        {
+            "category": "Места",
+            "tags": ["мурино"],
+            "words": ["мурино"]
+        },
+        {
+            "category": "Места",
+            "tags": ["мытищи"],
+            "words": ["мытищи"]
+        },
+        {
+            "category": "Быт",
+            "tags": ["общага"],
+            "words": ["общага", "общежитие", "комната", "кровать", "диван", "кухня", "коридор", "шторы", "окно"]
+        },
+        {
+            "category": "Быт",
+            "tags": ["баня"],
+            "words": ["баня", "сауна", "парилка", "полотенце"]
+        },
+        {
+            "category": "Еда",
+            "tags": ["молочное"],
+            "words": ["молоко", "молочное", "кефир", "йогурт", "творог", "сыр", "еда", "напиток", "бутылка"]
+        },
+        {
+            "category": "Люди",
+            "tags": ["люди"],
+            "words": ["человек", "люди", "парень", "мужчина", "девушка", "женщина", "двое", "сидят", "лицо"]
+        },
+        {
+            "category": "Мемы",
+            "tags": ["мем-нарезка"],
+            "words": ["коллаж", "нарезка", "текст", "субтитры", "мем", "картинка", "скриншот", "маска", "костюм"]
+        },
+        {
+            "category": "Мемы",
+            "tags": ["плохое качество"],
+            "words": ["размыто", "размытый", "пиксель", "плохое качество", "низкое качество", "темное", "зернистое"]
+        },
+    ]
+
+    for rule in rules:
+        if contains_any(text, rule["words"]):
+            category = rule["category"]
+            for tag in rule["tags"]:
+                if tag not in tags:
+                    tags.append(tag)
+
+    english_rules = [
+        ("couch", "Быт", "общага"),
+        ("sofa", "Быт", "общага"),
+        ("room", "Быт", "общага"),
+        ("curtains", "Быт", "общага"),
+        ("window", "Быт", "общага"),
+        ("train", "Места", "платформа"),
+        ("station", "Места", "платформа"),
+        ("platform", "Места", "платформа"),
+        ("bottle", "Еда", "молочное"),
+        ("food", "Еда", "молочное"),
+        ("milk", "Еда", "молочное"),
+        ("man", "Люди", "люди"),
+        ("men", "Люди", "люди"),
+        ("woman", "Люди", "люди"),
+        ("people", "Люди", "люди"),
+        ("collage", "Мемы", "мем-нарезка"),
+        ("text", "Мемы", "мем-нарезка"),
+        ("screenshot", "Мемы", "мем-нарезка"),
+        ("cartoon", "Мемы", "мем-нарезка"),
+        ("mask", "Мемы", "мем-нарезка"),
+        ("blurry", "Мемы", "плохое качество"),
+    ]
+
+    for word, cat, tag in english_rules:
+        if word in text:
+            category = cat
+            if tag not in tags:
+                tags.append(tag)
+
+    return {
+        "title": f"Видео #{message_id}",
+        "category": normalize_category(category),
+        "tags": normalize_tags(", ".join(tags))
+    }
+
+
+def analyze_preview(preview_file_name: str | None, message_id: int | str):
+    if not preview_file_name:
+        return fallback_meta(message_id)
+
+    preview_path = VIDEO_DIR / preview_file_name
+    if not preview_path.exists():
+        return fallback_meta(message_id)
+
+    description = describe_preview(preview_path, message_id)
+    return classify_by_description(description, message_id)
 
 
 def analyze_existing_items(items: list[dict]):

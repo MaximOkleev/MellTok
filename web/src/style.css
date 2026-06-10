@@ -1505,3 +1505,421 @@ input {
     grid-template-columns: 1fr;
   }
 }
+
+/* =========================
+   FINAL FIX: STATS TOP VIDEOS
+   ========================= */
+
+.content-tab-panel {
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.top-videos-grid {
+  display: grid !important;
+  grid-template-columns: 1fr 1fr !important;
+  gap: 12px !important;
+  width: 100% !important;
+}
+
+.top-video-box {
+  min-width: 0 !important;
+  padding: 14px !important;
+  border-radius: 18px !important;
+  background: rgba(255,255,255,.055) !important;
+  border: 1px solid rgba(255,255,255,.08) !important;
+}
+
+.top-video-box > strong {
+  display: block !important;
+  margin-bottom: 10px !important;
+  color: #fff !important;
+  font-size: 16px !important;
+}
+
+button.top-video-row {
+  width: 100% !important;
+  min-height: 46px !important;
+  display: grid !important;
+  grid-template-columns: 54px minmax(0, 1fr) !important;
+  align-items: center !important;
+  gap: 10px !important;
+  margin: 8px 0 0 !important;
+  padding: 7px 9px !important;
+  border: 1px solid rgba(255,255,255,.10) !important;
+  border-radius: 14px !important;
+  background: rgba(255,255,255,.07) !important;
+  color: #fff !important;
+  cursor: pointer !important;
+  text-align: left !important;
+  font: inherit !important;
+  box-shadow: none !important;
+}
+
+button.top-video-row:hover {
+  border-color: rgba(96,165,250,.72) !important;
+  background: rgba(37,99,235,.18) !important;
+}
+
+button.top-video-row img,
+button.top-video-row .top-video-empty {
+  width: 54px !important;
+  height: 32px !important;
+  border-radius: 9px !important;
+  object-fit: cover !important;
+  background: #05060d !important;
+  display: block !important;
+}
+
+button.top-video-row .top-video-empty {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  color: rgba(255,255,255,.45) !important;
+  font-weight: 900 !important;
+}
+
+button.top-video-row > div {
+  min-width: 0 !important;
+  background: transparent !important;
+  padding: 0 !important;
+  border: 0 !important;
+}
+
+button.top-video-row span {
+  display: block !important;
+  max-width: 100% !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  white-space: nowrap !important;
+  color: #fff !important;
+  font-size: 13px !important;
+  font-weight: 900 !important;
+  line-height: 1.2 !important;
+}
+
+button.top-video-row small {
+  display: block !important;
+  margin-top: 3px !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  white-space: nowrap !important;
+  color: rgba(255,255,255,.58) !important;
+  font-size: 11px !important;
+}
+
+@media (max-width: 860px) {
+  .top-videos-grid {
+    grid-template-columns: 1fr !important;
+  }
+}
+
+
+/* =========================
+   RESTORE CLEAN STATS
+   ========================= */
+
+.content-center-modal {
+  height: min(88vh, 820px);
+  display: flex;
+  flex-direction: column;
+}
+
+.content-center-modal .users-modal-head,
+.content-center-modal .content-tabs {
+  flex: 0 0 auto;
+}
+
+.content-tab-panel {
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 6px;
+}
+
+.stats-grid-main,
+.stats-grid-extra {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.stats-grid-extra strong {
+  font-size: 20px;
+}
+
+.top-stats-grid,
+.top-videos-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.top-stat-box,
+.top-video-box {
+  min-width: 0;
+  padding: 14px;
+  border-radius: 18px;
+  background: rgba(255,255,255,.055);
+  border: 1px solid rgba(255,255,255,.08);
+}
+
+.top-stat-box > strong,
+.top-video-box > strong {
+  display: block;
+  margin-bottom: 10px;
+  color: #fff;
+  font-size: 16px;
+}
+
+.top-stat-box p,
+.top-video-box p {
+  margin: 0;
+  color: rgba(255,255,255,.52);
+  font-size: 13px;
+}
+
+.top-stat-row {
+  width: 100%;
+  min-height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 7px;
+  padding: 0 10px;
+  border: 1px solid rgba(255,255,255,.08);
+  border-radius: 12px;
+  background: rgba(255,255,255,.06);
+  color: white;
+  cursor: pointer;
+  text-align: left;
+}
+
+.top-stat-row:hover {
+  border-color: rgba(96,165,250,.7);
+  background: rgba(37,99,235,.16);
+}
+
+.top-stat-row span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.top-stat-row b {
+  color: #bfdbfe;
+}
+
+button.top-video-row {
+  width: 100%;
+  min-height: 46px;
+  display: grid;
+  grid-template-columns: 54px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  margin: 8px 0 0;
+  padding: 7px 9px;
+  border: 1px solid rgba(255,255,255,.10);
+  border-radius: 14px;
+  background: rgba(255,255,255,.07);
+  color: #fff;
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+}
+
+button.top-video-row:hover {
+  border-color: rgba(96,165,250,.72);
+  background: rgba(37,99,235,.18);
+}
+
+button.top-video-row img,
+button.top-video-row .top-video-empty {
+  width: 54px;
+  height: 32px;
+  border-radius: 9px;
+  object-fit: cover;
+  background: #05060d;
+}
+
+button.top-video-row .top-video-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: rgba(255,255,255,.45);
+  font-weight: 900;
+}
+
+button.top-video-row > div {
+  min-width: 0;
+}
+
+button.top-video-row span {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 900;
+  line-height: 1.2;
+}
+
+button.top-video-row small {
+  display: block;
+  margin-top: 3px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: rgba(255,255,255,.58);
+  font-size: 11px;
+}
+
+@media (max-width: 860px) {
+  .stats-grid-main,
+  .stats-grid-extra,
+  .top-stats-grid,
+  .top-videos-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+
+/* =========================
+   AI LIVE TAB
+   ========================= */
+
+.ai-live-card {
+  gap: 14px;
+}
+
+.ai-stats-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+
+.ai-stats-row div {
+  padding: 12px;
+  border-radius: 16px;
+  background: rgba(255,255,255,.065);
+  border: 1px solid rgba(255,255,255,.08);
+}
+
+.ai-stats-row span {
+  display: block;
+  color: rgba(255,255,255,.58);
+  font-size: 12px;
+}
+
+.ai-stats-row strong {
+  display: block;
+  margin-top: 6px;
+  font-size: 22px;
+}
+
+.ai-status {
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: rgba(34,197,94,.12);
+  color: #bbf7d0;
+  border: 1px solid rgba(34,197,94,.18);
+  font-weight: 800;
+  line-height: 1.35;
+}
+
+@media (max-width: 720px) {
+  .ai-stats-row {
+    grid-template-columns: 1fr;
+  }
+}
+
+
+/* =========================
+   TELEGRAM LIVE IMPORT
+   ========================= */
+
+.telegram-live-card {
+  gap: 14px;
+}
+
+.telegram-actions-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+}
+
+.telegram-result-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+
+.telegram-result-grid div {
+  padding: 12px;
+  border-radius: 16px;
+  background: rgba(255,255,255,.065);
+  border: 1px solid rgba(255,255,255,.08);
+}
+
+.telegram-result-grid span {
+  display: block;
+  color: rgba(255,255,255,.58);
+  font-size: 12px;
+}
+
+.telegram-result-grid strong {
+  display: block;
+  margin-top: 6px;
+  font-size: 20px;
+}
+
+.telegram-status {
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: rgba(34,197,94,.12);
+  color: #bbf7d0;
+  border: 1px solid rgba(34,197,94,.18);
+  font-weight: 800;
+  line-height: 1.35;
+}
+
+.telegram-status-error {
+  background: rgba(239,68,68,.14);
+  color: #fecaca;
+  border-color: rgba(239,68,68,.22);
+}
+
+.telegram-errors {
+  max-height: 150px;
+  overflow-y: auto;
+  padding: 12px;
+  border-radius: 16px;
+  background: rgba(239,68,68,.10);
+  border: 1px solid rgba(239,68,68,.18);
+}
+
+.telegram-errors p {
+  margin: 0 0 8px;
+  color: #fecaca;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.telegram-errors p:last-child {
+  margin-bottom: 0;
+}
+
+@media (max-width: 860px) {
+  .telegram-actions-grid,
+  .telegram-result-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+@media (max-width: 560px) {
+  .telegram-actions-grid,
+  .telegram-result-grid {
+    grid-template-columns: 1fr;
+  }
+}

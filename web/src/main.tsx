@@ -12,6 +12,21 @@ type Auth = {
   expiresAt?: number
 }
 
+type StatItem = {
+  name: string
+  total: number
+}
+
+type TopVideoStat = {
+  id: number
+  caption: string | null
+  previewUrl: string | null
+  views: number
+  likes: number
+  category: string | null
+  tags: string | null
+}
+
 type AdminStats = {
   videos: number
   users: number
@@ -19,6 +34,14 @@ type AdminStats = {
   likes: number
   favorites?: number
   reports?: number
+  newVideosToday?: number
+  newVideosWeek?: number
+  avgDurationSec?: number
+  avgLikesPerVideo?: number
+  topCategories?: StatItem[]
+  topTags?: StatItem[]
+  topByViews?: TopVideoStat[]
+  topByLikes?: TopVideoStat[]
 }
 
 type Video = {
@@ -56,6 +79,27 @@ type VideoReport = {
   videoPreviewUrl?: string | null
   videoCategory?: string | null
   videoTags?: string | null
+}
+
+type AiAnalyzeResult = {
+  status: string
+  updated: number
+  videos: Video[]
+}
+
+type TelegramImportResult = {
+  status?: string
+  chatConfigured?: boolean
+  mode?: string
+  limit?: number
+  downloaded?: number
+  registered?: number
+  skipped?: number
+  previewed?: number
+  errors?: string[]
+  errorsCount?: number
+  error?: string
+  type?: string
 }
 
 const STORAGE_KEY = 'tgfeed_auth'
@@ -113,6 +157,19 @@ function formatDuration(value: number | null): string {
   return `${minutes}:${String(seconds).padStart(2, '0')}`
 }
 
+function formatStatDuration(value: number | null | undefined): string {
+  if (value == null || Number.isNaN(value)) return '—'
+  const safeValue = Math.max(0, Math.round(value))
+  const minutes = Math.floor(safeValue / 60)
+  const seconds = safeValue % 60
+  return `${minutes}:${String(seconds).padStart(2, '0')}`
+}
+
+function formatAverage(value: number | null | undefined, digits = 1): string {
+  if (value == null || Number.isNaN(value)) return '—'
+  return value.toFixed(digits)
+}
+
 function getDuration(video: Video, localDurations: Record<number, number>): string {
   return formatDuration(localDurations[video.id] ?? video.durationSec)
 }
@@ -167,6 +224,10 @@ function App() {
   const [contentTab, setContentTab] = useState<'filters' | 'editor' | 'telegram' | 'ai' | 'stats'>('filters')
   const [bulkFilterCategory, setBulkFilterCategory] = useState('')
   const [bulkFilterTag, setBulkFilterTag] = useState('')
+  const [aiStatus, setAiStatus] = useState('')
+  const [aiLastUpdated, setAiLastUpdated] = useState(0)
+  const [telegramStatus, setTelegramStatus] = useState<TelegramImportResult | null>(null)
+  const [telegramStatusText, setTelegramStatusText] = useState('')
 
   const quickCategories = ['Мемы', 'Места', 'Люди', 'Быт', 'Еда', 'Другое']
 
@@ -350,7 +411,34 @@ function App() {
     }
   }
 
-  async function importTelegram(): Promise<void> {
+  async function checkTelegramImporter(): Promise<void> {
+    if (!auth?.token || auth.role !== 'ADMIN') {
+      setError('Telegram-статус доступен только администратору.')
+      return
+    }
+
+    setBusy(true)
+    setError('')
+    setMessage('')
+    setTelegramStatusText('Проверяю importer...')
+
+    try {
+      const response = await api('/api/admin/import/telegram/health', {}, auth.token)
+      if (!response.ok) throw new Error(await readError(response))
+
+      const result = (await response.json()) as TelegramImportResult
+      setTelegramStatus(result)
+      setTelegramStatusText(result.chatConfigured ? 'Importer работает, чат настроен.' : 'Importer работает, но чат не настроен.')
+    } catch (err) {
+      const text = err instanceof Error ? err.message : 'Не удалось проверить importer'
+      setTelegramStatusText(text)
+      setError(text)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function importTelegram(limit = 20, mode: 'incremental' | 'full' = 'incremental'): Promise<void> {
     if (!auth?.token || auth.role !== 'ADMIN') {
       setError('Импорт доступен только администратору.')
       return
@@ -358,18 +446,30 @@ function App() {
 
     setBusy(true)
     setError('')
-    setMessage('Запускаю импорт из Telegram...')
+    setMessage('')
+    setTelegramStatusText(`Запускаю импорт: ${mode}, limit=${limit}...`)
 
     try {
-      const response = await api('/api/admin/import/telegram', { method: 'POST' }, auth.token)
+      const response = await api('/api/admin/import/telegram', {
+        method: 'POST',
+        body: JSON.stringify({ limit, mode })
+      }, auth.token)
+
       if (!response.ok) throw new Error(await readError(response))
 
-      const responseText = await response.text()
-      await loadFeed()
+      const result = (await response.json()) as TelegramImportResult
+      setTelegramStatus(result)
+
+      await loadLatestVideos()
       await loadStats(auth.token)
-      setMessage(responseText ? `Импорт выполнен: ${responseText}` : 'Импорт завершён.')
+
+      const summary = `Импорт завершён: скачано ${result.downloaded ?? 0}, добавлено ${result.registered ?? 0}, пропущено ${result.skipped ?? 0}, ошибок ${result.errorsCount ?? 0}`
+      setTelegramStatusText(summary)
+      setMessage(summary)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Импорт не удался')
+      const text = err instanceof Error ? err.message : 'Импорт не удался'
+      setTelegramStatusText(text)
+      setError(text)
     } finally {
       setBusy(false)
     }
@@ -527,6 +627,34 @@ function App() {
     }
   }
 
+  async function loadPopular(): Promise<void> {
+    setBusy(true)
+    setError('')
+    setMessage('Загружаю популярное...')
+
+    try {
+      const response = await api('/api/videos/popular?limit=20', {}, auth?.token)
+      if (!response.ok) throw new Error(await readError(response))
+
+      const data = (await response.json()) as Video[]
+      const nextVideos = Array.isArray(data) ? data : []
+
+      setVideos(nextVideos)
+      setSelectedId(nextVideos[0]?.id ?? null)
+      setSelectedVideos([])
+
+      if (nextVideos.length === 0) {
+        setMessage('Популярных видео пока нет.')
+      } else {
+        setMessage(`Популярное: ${nextVideos.length}`)
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Не удалось загрузить популярное')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   async function loadReports(): Promise<void> {
     if (!auth?.token || auth.role !== 'ADMIN') return
 
@@ -627,6 +755,76 @@ function App() {
     } finally {
       setBusy(false)
     }
+  }
+
+  async function runAiAnalyze(ids: number[]): Promise<void> {
+    if (!auth?.token || auth.role !== 'ADMIN') {
+      setError('AI-анализ доступен только администратору.')
+      return
+    }
+
+    const uniqueIds = Array.from(new Set(ids)).filter((id) => Number.isFinite(id))
+
+    if (uniqueIds.length === 0) {
+      setError('Нет видео для анализа.')
+      return
+    }
+
+    setBusy(true)
+    setError('')
+    setMessage('')
+    setAiStatus(`AI анализирует видео: ${uniqueIds.length}...`)
+    setAiLastUpdated(0)
+
+    try {
+      const response = await api('/api/admin/videos/ai-analyze', {
+        method: 'POST',
+        body: JSON.stringify({ ids: uniqueIds })
+      }, auth.token)
+
+      if (!response.ok) throw new Error(await readError(response))
+
+      const result = (await response.json()) as AiAnalyzeResult
+      const updatedVideos = Array.isArray(result.videos) ? result.videos : []
+
+      if (updatedVideos.length > 0) {
+        const updatedMap = new Map(updatedVideos.map((video) => [video.id, video]))
+
+        setVideos((current) =>
+          current.map((video) =>
+            updatedMap.has(video.id)
+              ? { ...video, ...updatedMap.get(video.id)! }
+              : video
+          )
+        )
+      }
+
+      const updatedCount = result.updated ?? updatedVideos.length
+      setAiLastUpdated(updatedCount)
+      setAiStatus(`Готово. Обновлено видео: ${updatedCount}`)
+      setMessage(`AI-анализ завершён. Обновлено: ${updatedCount}`)
+      await loadStats(auth.token)
+    } catch (err) {
+      const text = err instanceof Error ? err.message : 'AI-анализ не удался'
+      setAiStatus(text)
+      setError(text)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function analyzeSelectedVideos(): Promise<void> {
+    const ids = selectedVideos.length > 0
+      ? selectedVideos
+      : selectedVideo
+        ? [selectedVideo.id]
+        : []
+
+    await runAiAnalyze(ids)
+  }
+
+  async function analyzeVisibleVideos(): Promise<void> {
+    await runAiAnalyze(videos.map((video) => video.id))
   }
 
   async function loadUsers(): Promise<void> {
@@ -1098,6 +1296,10 @@ function App() {
 
                 <button className="btn btn-secondary" type="button" onClick={() => void loadRecommended()} disabled={busy}>
                   Для тебя
+                </button>
+
+                <button className="btn btn-secondary" type="button" onClick={() => void loadPopular()} disabled={busy}>
+                  Популярное
                 </button>
 
                 <button className="btn btn-secondary" type="button" onClick={() => void loadFavorites()} disabled={busy}>
@@ -1725,60 +1927,120 @@ function App() {
 
             {contentTab === 'telegram' && (
               <div className="content-tab-panel">
-                <div className="telegram-center-card">
-                  <strong>Импорт из Telegram</strong>
-                  <span>
-                    Запускает backend-импорт видео из настроенного Telegram-чата. Если Telegram-сессия сломана, импорт вернёт ошибку.
-                  </span>
+                <div className="telegram-center-card telegram-live-card">
+                  <div>
+                    <strong>Импорт из Telegram</strong>
+                    <span>
+                      Управление importer прямо из админки: проверка статуса, быстрый импорт и полная синхронизация.
+                    </span>
+                  </div>
 
-                  <button
-                    className="btn btn-primary"
-                    type="button"
-                    onClick={() => void importTelegram()}
-                    disabled={busy}
-                  >
-                    Загрузить из Telegram
-                  </button>
+                  <div className="telegram-actions-grid">
+                    <button className="btn btn-secondary" type="button" onClick={() => void checkTelegramImporter()} disabled={busy}>
+                      Проверить
+                    </button>
 
-                  <button
-                    className="btn btn-secondary"
-                    type="button"
-                    onClick={() => void loadFeed()}
-                    disabled={busy}
-                  >
-                    Обновить ленту
-                  </button>
+                    <button className="btn btn-secondary" type="button" onClick={() => void importTelegram(20, 'incremental')} disabled={busy}>
+                      Импорт 20
+                    </button>
+
+                    <button className="btn btn-secondary" type="button" onClick={() => void importTelegram(100, 'incremental')} disabled={busy}>
+                      Импорт 100
+                    </button>
+
+                    <button className="btn btn-primary" type="button" onClick={() => void importTelegram(500, 'full')} disabled={busy}>
+                      Полная синхронизация
+                    </button>
+                  </div>
+
+                  {telegramStatusText && (
+                    <div className={`telegram-status ${error ? 'telegram-status-error' : ''}`}>
+                      {telegramStatusText}
+                    </div>
+                  )}
+
+                  {telegramStatus && (
+                    <div className="telegram-result-grid">
+                      <div><span>Статус</span><strong>{telegramStatus.status ?? '—'}</strong></div>
+                      <div><span>Скачано</span><strong>{telegramStatus.downloaded ?? '—'}</strong></div>
+                      <div><span>Добавлено</span><strong>{telegramStatus.registered ?? '—'}</strong></div>
+                      <div><span>Пропущено</span><strong>{telegramStatus.skipped ?? '—'}</strong></div>
+                      <div><span>Превью</span><strong>{telegramStatus.previewed ?? '—'}</strong></div>
+                      <div><span>Ошибки</span><strong>{telegramStatus.errorsCount ?? 0}</strong></div>
+                    </div>
+                  )}
+
+                  {telegramStatus?.errors && telegramStatus.errors.length > 0 && (
+                    <div className="telegram-errors">
+                      {telegramStatus.errors.slice(0, 5).map((item, index) => (
+                        <p key={`${item}-${index}`}>{item}</p>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 <div className="content-hint">
-                  Позже сюда можно добавить импорт последних 50 / 500 видео, статус последнего импорта и полную синхронизацию.
+                  Если importer просит телефон или bot token, значит Telegram-сессия не авторизована. Уже загруженные видео при этом остаются доступными.
                 </div>
               </div>
             )}
 
             {contentTab === 'ai' && (
               <div className="content-tab-panel">
-                <div className="ai-center-card">
+                <div className="ai-center-card ai-live-card">
                   <div>
                     <strong>AI-анализ видео</strong>
                     <span>
-                      Здесь будет анализ выбранных видео: название, категория и теги по превью. Backend endpoint подключим следующим шагом.
+                      Анализирует превью уже загруженных видео и обновляет название, категорию и теги.
                     </span>
                   </div>
 
+                  <div className="ai-stats-row">
+                    <div>
+                      <span>Видео в ленте</span>
+                      <strong>{videos.length}</strong>
+                    </div>
+
+                    <div>
+                      <span>Выбрано</span>
+                      <strong>{selectedVideos.length}</strong>
+                    </div>
+
+                    <div>
+                      <span>Обновлено последним запуском</span>
+                      <strong>{aiLastUpdated}</strong>
+                    </div>
+                  </div>
+
                   <div className="ai-actions-grid">
-                    <button className="btn btn-secondary" type="button" disabled>
+                    <button
+                      className="btn btn-secondary"
+                      type="button"
+                      onClick={() => void analyzeSelectedVideos()}
+                      disabled={busy || (!selectedVideo && selectedVideos.length === 0)}
+                    >
                       Анализ выбранных
                     </button>
 
-                    <button className="btn btn-secondary" type="button" disabled>
+                    <button
+                      className="btn btn-secondary"
+                      type="button"
+                      onClick={() => void analyzeVisibleVideos()}
+                      disabled={busy || videos.length === 0}
+                    >
                       Анализ всей ленты
                     </button>
                   </div>
+
+                  {aiStatus && (
+                    <div className="ai-status">
+                      {aiStatus}
+                    </div>
+                  )}
                 </div>
 
                 <div className="content-hint">
-                  Текущая логика AI уже есть в telegram-importer, но её надо вынести в отдельный endpoint, чтобы анализировать уже загруженные видео без входа в Telegram.
+                  Если выбрано несколько видео во вкладке «Редактор», AI обработает их. Если ничего не выбрано, кнопка «Анализ выбранных» обработает текущее открытое видео.
                 </div>
               </div>
             )}
@@ -1790,7 +2052,7 @@ function App() {
                   <span>Обновляется из backend</span>
                 </div>
 
-                <div className="content-stats-grid">
+                <div className="content-stats-grid stats-grid-main">
                   <div>
                     <span>Всего видео</span>
                     <strong>{stats?.videos ?? '—'}</strong>
@@ -1825,7 +2087,9 @@ function App() {
                     <span>Жалобы</span>
                     <strong>{stats?.reports ?? '—'}</strong>
                   </button>
+                </div>
 
+                <div className="content-stats-grid stats-grid-extra">
                   <div>
                     <span>Видео в ленте</span>
                     <strong>{videos.length}</strong>
@@ -1834,6 +2098,132 @@ function App() {
                   <div>
                     <span>Выбрано</span>
                     <strong>{selectedVideos.length}</strong>
+                  </div>
+
+                  <div>
+                    <span>Новых сегодня</span>
+                    <strong>{stats?.newVideosToday ?? '—'}</strong>
+                  </div>
+
+                  <div>
+                    <span>Новых за неделю</span>
+                    <strong>{stats?.newVideosWeek ?? '—'}</strong>
+                  </div>
+
+                  <div>
+                    <span>Средняя длительность</span>
+                    <strong>{formatStatDuration(stats?.avgDurationSec)}</strong>
+                  </div>
+
+                  <div>
+                    <span>Лайков на видео</span>
+                    <strong>{formatAverage(stats?.avgLikesPerVideo)}</strong>
+                  </div>
+                </div>
+
+                <div className="top-stats-grid">
+                  <div className="top-stat-box">
+                    <strong>Топ категорий</strong>
+
+                    {(stats?.topCategories ?? []).map((item) => (
+                      <button
+                        key={item.name}
+                        type="button"
+                        className="top-stat-row"
+                        onClick={() => void loadQuickCategory(item.name)}
+                      >
+                        <span>{item.name}</span>
+                        <b>{item.total}</b>
+                      </button>
+                    ))}
+
+                    {(stats?.topCategories ?? []).length === 0 && (
+                      <p>Пока нет данных.</p>
+                    )}
+                  </div>
+
+                  <div className="top-stat-box">
+                    <strong>Топ тегов</strong>
+
+                    {(stats?.topTags ?? []).map((item) => (
+                      <button
+                        key={item.name}
+                        type="button"
+                        className="top-stat-row"
+                        onClick={() => void loadQuickTag(item.name)}
+                      >
+                        <span>{item.name}</span>
+                        <b>{item.total}</b>
+                      </button>
+                    ))}
+
+                    {(stats?.topTags ?? []).length === 0 && (
+                      <p>Пока нет данных.</p>
+                    )}
+                  </div>
+                </div>
+
+                <div className="top-videos-grid">
+                  <div className="top-video-box">
+                    <strong>Топ видео по просмотрам</strong>
+
+                    {(stats?.topByViews ?? []).map((video) => (
+                      <button
+                        key={video.id}
+                        type="button"
+                        className="top-video-row"
+                        onClick={() => {
+                          setShowBulk(false)
+                          setSelectedId(video.id)
+                        }}
+                      >
+                        {video.previewUrl ? (
+                          <img src={mediaUrl(video.previewUrl)} alt="" />
+                        ) : (
+                          <div className="top-video-empty">—</div>
+                        )}
+
+                        <div>
+                          <span>{clip(video.caption || `Видео #${video.id}`, 48)}</span>
+                          <small>{video.views} просмотров · {video.likes} лайков</small>
+                        </div>
+                      </button>
+                    ))}
+
+                    {(stats?.topByViews ?? []).length === 0 && (
+                      <p>Пока нет данных.</p>
+                    )}
+                  </div>
+
+                  <div className="top-video-box">
+                    <strong>Топ видео по лайкам</strong>
+
+                    {(stats?.topByLikes ?? []).map((video) => (
+                      <button
+                        key={video.id}
+                        type="button"
+                        className="top-video-row"
+                        onClick={() => {
+                          setShowBulk(false)
+                          setSelectedId(video.id)
+                        }}
+                      >
+                        {video.previewUrl ? (
+                          <img src={mediaUrl(video.previewUrl)} alt="" />
+                        ) : (
+                          <div className="top-video-empty">—</div>
+                        )}
+
+                        <div>
+                          <span>{clip(video.caption || `Видео #${video.id}`, 48)}</span>
+                          <small>{video.likes} лайков · {video.views} просмотров</small>
+                        </div>
+                      </button>
+                    ))}
+
+                    {(stats?.topByLikes ?? []).length === 0 && (
+                      <p>Пока нет данных.</p>
+                    )}
                   </div>
                 </div>
 

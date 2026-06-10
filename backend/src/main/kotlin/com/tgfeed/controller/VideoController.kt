@@ -35,6 +35,15 @@ class VideoController(
         return videoService.feed(limit, user)
     }
 
+    @GetMapping("/popular")
+    fun popular(
+        @RequestParam(defaultValue = "20") limit: Int,
+        @RequestHeader("Authorization", required = false) authorization: String?
+    ): List<VideoDto> {
+        val user = authService.optionalUser(authorization)
+        return videoService.popular(limit, user)
+    }
+
     @GetMapping("/recommended")
     fun recommended(
         @RequestParam(defaultValue = "20") limit: Int,

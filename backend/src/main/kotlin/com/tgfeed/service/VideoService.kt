@@ -196,6 +196,11 @@ class VideoService(
             .map { toDto(it, user) }
     }
 
+    fun popular(limit: Int, user: User?): List<VideoDto> {
+        return videoRepository.popularVideos(limit.coerceIn(1, 50))
+            .map { toDto(it, user) }
+    }
+
     fun byTag(tag: String, limit: Int, user: User?): List<VideoDto> {
         return videoRepository.videosByTag(tag.trim(), limit.coerceIn(1, 200))
             .map { toDto(it, user) }
@@ -225,6 +230,7 @@ class VideoService(
         }
 
         val seedVideos = videoRepository.videosByIds(seedIds, 100)
+
         val tags = seedVideos
             .flatMap { (it.tags ?: "").split(",") }
             .map { it.trim() }
@@ -232,7 +238,17 @@ class VideoService(
             .distinct()
             .take(5)
 
+        val categories = seedVideos
+            .mapNotNull { it.category?.trim()?.lowercase() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .take(4)
+
         val result = mutableListOf<Video>()
+
+        if (categories.isNotEmpty()) {
+            result.addAll(videoRepository.popularVideosByCategories(categories, limit.coerceIn(1, 50)))
+        }
 
         tags.forEach { tag ->
             result.addAll(videoRepository.videosByTag(tag, limit.coerceIn(1, 50)))
@@ -243,6 +259,7 @@ class VideoService(
         }
 
         val blocked = viewedIds.toSet()
+
         return result
             .distinctBy { it.id }
             .filter { (it.id ?: -1L) !in blocked }
