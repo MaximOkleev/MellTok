@@ -6,12 +6,18 @@ import com.tgfeed.dto.VideoDto
 import com.tgfeed.dto.VideoProgressRequest
 import com.tgfeed.model.User
 import com.tgfeed.model.Video
+import com.tgfeed.model.VideoFavorite
 import com.tgfeed.model.VideoLike
 import com.tgfeed.model.VideoProgress
+import com.tgfeed.model.VideoReport
+import com.tgfeed.model.VideoReportStatus
 import com.tgfeed.model.VideoView
+import com.tgfeed.repository.UserPreferenceRepository
+import com.tgfeed.repository.VideoFavoriteRepository
 import com.tgfeed.repository.VideoLikeRepository
-import com.tgfeed.repository.VideoRepository
 import com.tgfeed.repository.VideoProgressRepository
+import com.tgfeed.repository.VideoRepository
+import com.tgfeed.repository.VideoReportRepository
 import com.tgfeed.repository.VideoViewRepository
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.http.HttpEntity
@@ -29,6 +35,9 @@ class VideoService(
     private val videoLikeRepository: VideoLikeRepository,
     private val videoViewRepository: VideoViewRepository,
     private val videoProgressRepository: VideoProgressRepository,
+    private val videoFavoriteRepository: VideoFavoriteRepository,
+    private val videoReportRepository: VideoReportRepository,
+    private val userPreferenceRepository: UserPreferenceRepository,
     private val restTemplate: RestTemplate,
     @Value("\${app.video-dir:/videos}") private val videoDir: String,
     @Value("\${IMPORTER_URL:http://telegram-importer:8090}") private val importerUrl: String,
@@ -161,11 +170,10 @@ class VideoService(
 
             val video = videoRepository.findById(id).orElse(null) ?: return@forEach
 
-            val caption = map["caption"]?.toString()?.trim()
             val category = map["category"]?.toString()?.trim()
             val tags = map["tags"]?.toString()?.trim()
 
-            if (!caption.isNullOrBlank()) video.caption = caption
+            // Название больше не перезаписываем через AI, чтобы не портить нормальные подписи.
             if (!category.isNullOrBlank()) video.category = category
             if (!tags.isNullOrBlank()) video.tags = tags
 
@@ -189,6 +197,11 @@ class VideoService(
             .map { toDto(it, user) }
     }
 
+    fun popular(limit: Int, user: User?): List<VideoDto> {
+        return videoRepository.popularVideos(limit.coerceIn(1, 50))
+            .map { toDto(it, user) }
+    }
+
     fun byCategory(category: String, limit: Int, user: User?): List<VideoDto> {
         return videoRepository.videosByCategory(category.trim(), limit.coerceIn(1, 200))
             .map { toDto(it, user) }
@@ -196,6 +209,145 @@ class VideoService(
 
     fun byTag(tag: String, limit: Int, user: User?): List<VideoDto> {
         return videoRepository.videosByTag(tag.trim(), limit.coerceIn(1, 200))
+            .map { toDto(it, user) }
+    }
+
+    fun favorites(limit: Int, user: User): List<VideoDto> {
+        val safeLimit = limit.coerceIn(1, 200)
+
+        val ids = videoFavoriteRepository.findAllByUserIdOrderByCreatedAtDesc(user.id)
+            .map { it.videoId }
+            .take(safeLimit)
+
+        if (ids.isEmpty()) return emptyList()
+
+        val videosById = videoRepository.videosByIds(ids, safeLimit)
+            .associateBy { it.id }
+
+        return ids
+            .mapNotNull { videosById[it] }
+            .map { toDto(it, user) }
+    }
+
+    fun history(limit: Int, user: User): List<VideoDto> {
+        val safeLimit = limit.coerceIn(1, 200)
+
+        val ids = videoViewRepository.historyVideoIds(user.id)
+            .distinct()
+            .take(safeLimit)
+
+        if (ids.isEmpty()) return emptyList()
+
+        val videosById = videoRepository.videosByIds(ids, safeLimit)
+            .associateBy { it.id }
+
+        return ids
+            .mapNotNull { videosById[it] }
+            .map { toDto(it, user) }
+    }
+
+    fun continueWatching(limit: Int, user: User): List<VideoDto> {
+        val safeLimit = limit.coerceIn(1, 200)
+
+        val ids = videoProgressRepository.continueWatchingVideoIds(user.id)
+            .distinct()
+            .take(safeLimit)
+
+        if (ids.isEmpty()) return emptyList()
+
+        val videosById = videoRepository.videosByIds(ids, safeLimit)
+            .associateBy { it.id }
+
+        return ids
+            .mapNotNull { videosById[it] }
+            .map { toDto(it, user) }
+    }
+
+    fun recommended(limit: Int, user: User): List<VideoDto> {
+        val safeLimit = limit.coerceIn(1, 50)
+
+        val preferredCategories = userPreferenceRepository.findTopCategoriesByUserId(user.id)
+            .map { it.trim().lowercase() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .take(4)
+
+        val viewedIds = videoViewRepository.viewedVideoIds(user.id)
+        val blockedViewedIds = viewedIds.toSet()
+
+        val result = mutableListOf<Video>()
+
+        preferredCategories.forEach { category ->
+            if (result.size < safeLimit) {
+                result.addAll(videoRepository.popularVideosByCategories(listOf(category), safeLimit))
+            }
+        }
+
+        val likedIds = videoLikeRepository.likedVideoIds(user.id)
+        val favoriteIds = videoFavoriteRepository.findAllByUserIdOrderByCreatedAtDesc(user.id).map { it.videoId }
+        val seedIds = (likedIds + favoriteIds).distinct()
+
+        if (seedIds.isNotEmpty()) {
+            val seedVideos = videoRepository.videosByIds(seedIds, 100)
+
+            val tags = seedVideos
+                .flatMap { (it.tags ?: "").split(",") }
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+                .distinct()
+                .take(5)
+
+            val categories = seedVideos
+                .mapNotNull { it.category?.trim()?.lowercase() }
+                .filter { it.isNotBlank() }
+                .distinct()
+                .take(4)
+
+            categories.forEach { category ->
+                if (result.size < safeLimit) {
+                    result.addAll(videoRepository.popularVideosByCategories(listOf(category), safeLimit))
+                }
+            }
+
+            tags.forEach { tag ->
+                if (result.size < safeLimit) {
+                    result.addAll(videoRepository.videosByTag(tag, safeLimit))
+                }
+            }
+        }
+
+        if (result.size < safeLimit) {
+            result.addAll(videoRepository.popularVideos(safeLimit))
+        }
+
+        val negativePreferences = userPreferenceRepository.findNegativePreferencesByUserId(user.id)
+
+        val blockedCategories = negativePreferences
+            .filter { !it.startsWith("tag:") }
+            .map { it.lowercase() }
+            .toSet()
+
+        val blockedTags = negativePreferences
+            .filter { it.startsWith("tag:") }
+            .map { it.removePrefix("tag:").lowercase() }
+            .toSet()
+
+        return result
+            .distinctBy { it.id }
+            .filter { (it.id ?: -1L) !in blockedViewedIds }
+            .filter { video ->
+                val category = video.category?.trim()?.lowercase()
+                category == null || category !in blockedCategories
+            }
+            .filter { video ->
+                val tags = (video.tags ?: "")
+                    .split(",")
+                    .map { it.trim().lowercase() }
+                    .filter { it.isNotBlank() }
+
+                tags.none { it in blockedTags }
+            }
+            .take(safeLimit)
             .map { toDto(it, user) }
     }
 
@@ -243,6 +395,111 @@ class VideoService(
         if (!videoLikeRepository.existsByUserIdAndVideoId(user.id, videoRealId)) {
             videoLikeRepository.save(VideoLike(userId = user.id, videoId = videoRealId))
             video.likes += 1
+            adjustPreference(user, video, 3)
+            adjustTagPreferences(user, video, 1)
+        }
+
+        return toDto(videoRepository.save(video), user)
+    }
+
+    @Transactional
+    fun favorite(videoId: Long, user: User): VideoDto {
+        val video = videoRepository.findById(videoId).orElseThrow {
+            IllegalArgumentException("Video not found")
+        }
+
+        val videoRealId = video.id ?: throw IllegalArgumentException("Video id is null")
+
+        if (videoFavoriteRepository.existsByUserIdAndVideoId(user.id, videoRealId)) {
+            videoFavoriteRepository.deleteByUserIdAndVideoId(user.id, videoRealId)
+            adjustPreference(user, video, -5)
+        } else {
+            videoFavoriteRepository.save(VideoFavorite(userId = user.id, videoId = videoRealId))
+            adjustPreference(user, video, 5)
+            adjustTagPreferences(user, video, 2)
+        }
+
+        return toDto(videoRepository.save(video), user)
+    }
+
+    @Transactional
+    fun notInterested(videoId: Long, user: User): Map<String, Any> {
+        val video = videoRepository.findById(videoId).orElseThrow {
+            IllegalArgumentException("Video not found")
+        }
+
+        val videoRealId = video.id ?: throw IllegalArgumentException("Video id is null")
+
+        adjustPreference(user, video, -10)
+        adjustTagPreferences(user, video, -3)
+
+        return mapOf(
+            "status" to "not_interested",
+            "videoId" to videoRealId
+        )
+    }
+
+    @Transactional
+    fun report(videoId: Long, user: User, reason: String): Map<String, Any> {
+        val video = videoRepository.findById(videoId).orElseThrow {
+            IllegalArgumentException("Video not found")
+        }
+
+        val videoRealId = video.id ?: throw IllegalArgumentException("Video id is null")
+        val cleanReason = reason.trim().ifBlank { "Другое" }.take(200)
+
+        videoReportRepository.save(
+            VideoReport(
+                userId = user.id,
+                videoId = videoRealId,
+                reason = cleanReason
+            )
+        )
+
+        adjustPreference(user, video, -10)
+        adjustTagPreferences(user, video, -3)
+
+        return mapOf("status" to "reported")
+    }
+
+    @Transactional
+    fun saveProgress(videoId: Long, user: User, request: VideoProgressRequest): VideoDto {
+        val video = videoRepository.findById(videoId).orElseThrow {
+            IllegalArgumentException("Video not found")
+        }
+
+        val videoRealId = video.id ?: throw IllegalArgumentException("Video id is null")
+
+        val safePosition = request.positionSec.coerceAtLeast(0)
+        val knownDuration = request.durationSec
+            ?.takeIf { it > 0 }
+            ?: video.durationSec
+
+        val completed = knownDuration != null && knownDuration > 0 &&
+            safePosition >= (knownDuration * 0.9).toInt()
+
+        val progress = videoProgressRepository.findByUserIdAndVideoId(user.id, videoRealId)
+
+        if (progress == null) {
+            videoProgressRepository.save(
+                VideoProgress(
+                    userId = user.id,
+                    videoId = videoRealId,
+                    positionSec = safePosition,
+                    durationSec = knownDuration,
+                    completed = completed
+                )
+            )
+        } else {
+            progress.positionSec = safePosition
+            progress.durationSec = knownDuration
+            progress.completed = completed
+            progress.updatedAt = java.time.Instant.now()
+            videoProgressRepository.save(progress)
+        }
+
+        if (video.durationSec == null && knownDuration != null && knownDuration > 0) {
+            video.durationSec = knownDuration
         }
 
         return toDto(videoRepository.save(video), user)
@@ -256,9 +513,15 @@ class VideoService(
 
         val videoRealId = video.id ?: throw IllegalArgumentException("Video id is null")
 
-        if (!videoViewRepository.existsByUserIdAndVideoId(user.id, videoRealId)) {
+        val existingView = videoViewRepository.findByUserIdAndVideoId(user.id, videoRealId)
+
+        if (existingView == null) {
             videoViewRepository.save(VideoView(userId = user.id, videoId = videoRealId))
             video.views += 1
+            adjustPreference(user, video, 1)
+        } else {
+            existingView.createdAt = java.time.Instant.now()
+            videoViewRepository.save(existingView)
         }
 
         return toDto(videoRepository.save(video), user)
@@ -308,6 +571,49 @@ class VideoService(
         }
     }
 
+    private fun adjustTagPreferences(user: User, video: Video, delta: Int) {
+        val tags = (video.tags ?: "")
+            .split(",")
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+
+        tags.forEach { tag ->
+            adjustPreferenceKey(user, "tag:${tag.lowercase()}", delta)
+        }
+    }
+
+    private fun adjustPreference(user: User, video: Video, delta: Int) {
+        val category = video.category?.trim()
+            ?.takeIf { it.isNotBlank() }
+            ?: return
+
+        adjustPreferenceKey(user, category, delta)
+    }
+
+    private fun adjustPreferenceKey(user: User, key: String, delta: Int) {
+        val cleanKey = key.trim()
+            .takeIf { it.isNotBlank() }
+            ?: return
+
+        val preference = userPreferenceRepository.findByUserIdAndCategoryIgnoreCase(user.id, cleanKey)
+
+        if (preference == null) {
+            userPreferenceRepository.save(
+                com.tgfeed.model.UserPreference(
+                    userId = user.id,
+                    category = cleanKey,
+                    score = delta
+                )
+            )
+            return
+        }
+
+        preference.score += delta
+        preference.updatedAt = java.time.Instant.now()
+        userPreferenceRepository.save(preference)
+    }
+
     private fun toDto(video: Video, user: User?): VideoDto {
         val videoRealId = video.id ?: throw IllegalArgumentException("Video id is null")
 
@@ -319,6 +625,28 @@ class VideoService(
             videoViewRepository.existsByUserIdAndVideoId(it.id, videoRealId)
         } ?: false
 
+        val favoriteByMe = user?.let {
+            videoFavoriteRepository.existsByUserIdAndVideoId(it.id, videoRealId)
+        } ?: false
+
+        val progress = user?.let {
+            videoProgressRepository.findByUserIdAndVideoId(it.id, videoRealId)
+        }
+
+        val progressSec = progress?.positionSec
+        val progressDuration = progress?.durationSec ?: video.durationSec
+        val progressPercent = if (progressSec != null && progressDuration != null && progressDuration > 0) {
+            ((progressSec.toDouble() / progressDuration.toDouble()) * 100.0)
+                .toInt()
+                .coerceIn(0, 100)
+        } else {
+            null
+        }
+
+        val favoritesCount = videoFavoriteRepository.countByVideoId(videoRealId)
+        val reportsCount = videoReportRepository.countByVideoIdAndStatus(videoRealId, VideoReportStatus.OPEN)
+        val rating = video.views + video.likes * 3 + favoritesCount * 5 - reportsCount * 10
+
         return VideoDto(
             id = videoRealId,
             url = "/api/videos/$videoRealId/file",
@@ -327,8 +655,14 @@ class VideoService(
             caption = video.caption,
             views = video.views,
             likes = video.likes,
+            favoritesCount = favoritesCount,
+            reportsCount = reportsCount,
+            rating = rating,
             likedByMe = likedByMe,
             viewedByMe = viewedByMe,
+            favoriteByMe = favoriteByMe,
+            progressSec = progressSec,
+            progressPercent = progressPercent,
             durationSec = video.durationSec,
             category = video.category,
             tags = video.tags,
