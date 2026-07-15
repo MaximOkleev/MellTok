@@ -233,6 +233,7 @@ class VideoService(
                 telegramMessageId = request.telegramMessageId,
                 storedFileName = request.storedFileName,
                 previewFileName = request.previewFileName?.also(files::resolveExisting),
+                thumbnailSheetFileName = request.thumbnailSheetFileName?.also(files::resolveExisting),
                 originalFileName = request.originalFileName,
                 sourceChatId = request.sourceChatId,
                 sourceMessageUrl = request.sourceMessageUrl,
@@ -416,6 +417,10 @@ class VideoService(
                     files.resolveExisting(preview)
                     video.previewFileName = preview
                 }
+                (item["thumbnailSheetFileName"]?.toString())?.takeIf { it.isNotBlank() }?.let { sheet ->
+                    files.resolveExisting(sheet)
+                    video.thumbnailSheetFileName = sheet
+                }
                 (item["durationSec"] as? Number)?.toInt()?.takeIf { it > 0 }?.let { video.durationSec = it }
                 video.aiConfidence = confidence
                 video.processingStatus = VideoProcessingStatus.READY
@@ -445,7 +450,7 @@ class VideoService(
     fun deleteVideo(videoId: Long) {
         val video = requireVideo(videoId)
         val id = requireNotNull(video.id)
-        val staged = files.stageDelete(listOf(video.storedFileName, video.previewFileName))
+        val staged = files.stageDelete(listOf(video.storedFileName, video.previewFileName, video.thumbnailSheetFileName))
         registerFileFinalization(staged)
         video.status = VideoStatus.DELETED
         videos.save(video)
@@ -475,6 +480,11 @@ class VideoService(
 
     fun preview(videoId: Long): Path {
         val name = requirePublicMedia(videoId).previewFileName ?: throw NotFoundException("Preview not found")
+        return files.resolveExisting(name)
+    }
+
+    fun thumbnailSheet(videoId: Long): Path {
+        val name = requirePublicMedia(videoId).thumbnailSheetFileName ?: throw NotFoundException("Thumbnail sheet not found")
         return files.resolveExisting(name)
     }
 
@@ -572,7 +582,8 @@ class VideoService(
         "id" to video.id,
         "telegramMessageId" to video.telegramMessageId,
         "storedFileName" to video.storedFileName,
-        "previewFileName" to video.previewFileName
+        "previewFileName" to video.previewFileName,
+        "thumbnailSheetFileName" to video.thumbnailSheetFileName
     )
 
     private fun importHeaders() = HttpHeaders().apply {

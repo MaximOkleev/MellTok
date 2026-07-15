@@ -44,6 +44,7 @@ class Video(
     var storedFileName: String = "",
 
     var previewFileName: String? = null,
+    var thumbnailSheetFileName: String? = null,
     var originalFileName: String? = null,
     var sourceChatId: String? = null,
     var sourceMessageUrl: String? = null,

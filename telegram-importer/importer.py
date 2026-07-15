@@ -141,6 +141,40 @@ def make_preview(video_path: Path, identity: int | str) -> str | None:
         return None
 
 
+def make_thumbnail_sheet(video_path: Path, identity: int | str, duration: int | None = None) -> str | None:
+    if not video_path.is_file() or video_path.stat().st_size <= 0:
+        return None
+    sheet_name = f"thumbs_{identity}.jpg"
+    sheet_path = VIDEO_DIR / sheet_name
+    if sheet_path.is_file() and sheet_path.stat().st_size > 0:
+        return sheet_name
+    actual_duration = duration or probe_duration(video_path) or 30
+    interval = max(1, actual_duration / 10)
+    temporary = VIDEO_DIR / f".{sheet_name}.tmp.jpg"
+    try:
+        result = subprocess.run(
+            [
+                "ffmpeg", "-y", "-i", str(video_path),
+                "-vf", f"fps=1/{interval},scale=160:90:force_original_aspect_ratio=increase,crop=160:90,tile=10x1",
+                "-frames:v", "1",
+                "-q:v", "4",
+                str(temporary),
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            timeout=60,
+        )
+        if result.returncode != 0 or not temporary.is_file() or temporary.stat().st_size == 0:
+            temporary.unlink(missing_ok=True)
+            return None
+        os.replace(temporary, sheet_path)
+        return sheet_name
+    except (OSError, subprocess.SubprocessError):
+        temporary.unlink(missing_ok=True)
+        logger.exception("thumbnail sheet generation failed", extra={"operation": "thumbnail_sheet", "message_id": identity})
+        return None
+
+
 def describe_preview(preview_path: Path) -> str:
     try:
         image = base64.b64encode(preview_path.read_bytes()).decode("ascii")
@@ -203,6 +237,10 @@ def analyze_existing_items(items: list[dict], reprocess: bool = False):
         preview_name = item.get("previewFileName")
         if reprocess or not preview_name:
             preview_name = make_preview(video_path, f"re_{video_id}")
+        thumbnail_sheet_name = item.get("thumbnailSheetFileName")
+        duration = probe_duration(video_path)
+        if reprocess or not thumbnail_sheet_name:
+            thumbnail_sheet_name = make_thumbnail_sheet(video_path, f"re_{video_id}", duration)
         metadata = analyze_preview(preview_name, item.get("telegramMessageId") or video_id)
         result.append({
             "id": video_id,
@@ -210,12 +248,13 @@ def analyze_existing_items(items: list[dict], reprocess: bool = False):
             "tags": metadata["tags"],
             "confidence": metadata["confidence"],
             "previewFileName": preview_name,
-            "durationSec": probe_duration(video_path),
+            "thumbnailSheetFileName": thumbnail_sheet_name,
+            "durationSec": duration,
         })
     return {"status": "done", "analyzed": len(result), "videos": result}
 
 
-def send_to_backend(message_id: int, stored_name: str, meta: dict, preview_name: str | None, metadata: dict, file_hash: str, size: int):
+def send_to_backend(message_id: int, stored_name: str, meta: dict, preview_name: str | None, thumbnail_sheet_name: str | None, metadata: dict, file_hash: str, size: int):
     response = requests.post(
         f"{BACKEND_URL}/internal",
         json={
@@ -227,6 +266,7 @@ def send_to_backend(message_id: int, stored_name: str, meta: dict, preview_name:
             "sizeBytes": size,
             "durationSec": meta.get("duration"),
             "previewFileName": preview_name,
+            "thumbnailSheetFileName": thumbnail_sheet_name,
             "caption": metadata["title"],
             "category": metadata["category"],
             "tags": metadata["tags"],
@@ -275,8 +315,9 @@ async def process_message(conn, message, counters: dict):
     if preview_name:
         counters["previewed"] += 1
     meta["duration"] = meta.get("duration") or probe_duration(file_path)
+    thumbnail_sheet_name = make_thumbnail_sheet(file_path, message.id, meta.get("duration"))
     metadata = analyze_preview(preview_name, message.id)
-    backend = send_to_backend(message.id, stored_name, meta, preview_name, metadata, file_hash, size)
+    backend = send_to_backend(message.id, stored_name, meta, preview_name, thumbnail_sheet_name, metadata, file_hash, size)
     update_job(conn, message.id, "READY", file_name=stored_name, file_hash=file_hash, size_bytes=size)
     if backend.get("saved", False):
         counters["registered"] += 1

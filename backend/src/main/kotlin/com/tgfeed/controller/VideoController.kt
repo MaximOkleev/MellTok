@@ -37,22 +37,64 @@ class VideoController(
             .body(resource)
     }
 
-    @GetMapping("/{id}/file")
-    fun file(@PathVariable id: Long): ResponseEntity<FileSystemResource> {
-        val file = videoService.file(id)
-        val fileName = file.fileName.toString().lowercase()
-
-        val mediaType = when {
-            fileName.endsWith(".mp4") -> MediaType.parseMediaType("video/mp4")
-            fileName.endsWith(".webm") -> MediaType.parseMediaType("video/webm")
-            fileName.endsWith(".mov") -> MediaType.parseMediaType("video/quicktime")
-            else -> MediaType.APPLICATION_OCTET_STREAM
-        }
-
+    @GetMapping("/{id}/thumbnail-sheet")
+    fun thumbnailSheet(@PathVariable id: Long): ResponseEntity<Resource> {
+        val path = videoService.thumbnailSheet(id)
+        val resource = FileSystemResource(path)
+        val etag = "\"${Files.size(path)}-${Files.getLastModifiedTime(path).toMillis()}\""
         return ResponseEntity.ok()
             .header(HttpHeaders.CONTENT_DISPOSITION, "inline")
+            .eTag(etag)
+            .lastModified(Files.getLastModifiedTime(path).toMillis())
+            .cacheControl(CacheControl.maxAge(Duration.ofDays(7)).cachePublic().immutable())
+            .contentType(MediaType.IMAGE_JPEG)
+            .contentLength(resource.contentLength())
+            .body(resource)
+    }
+
+    @GetMapping("/{id}/file", headers = ["!Range"])
+    fun file(@PathVariable id: Long): ResponseEntity<Resource> {
+        val file = videoService.file(id)
+        val resource = FileSystemResource(file)
+        return ResponseEntity.ok()
+            .header(HttpHeaders.CONTENT_DISPOSITION, "inline")
+            .header(HttpHeaders.ACCEPT_RANGES, "bytes")
+            .contentType(videoMediaType(file.fileName.toString()))
+            .contentLength(resource.contentLength())
+            .body(resource)
+    }
+
+    @GetMapping("/{id}/file", headers = ["Range"])
+    fun fileRange(
+        @PathVariable id: Long,
+        @RequestHeader(HttpHeaders.RANGE) rangeHeader: String
+    ): ResponseEntity<ResourceRegion> {
+        val file = videoService.file(id)
+        val resource = FileSystemResource(file)
+        val contentLength = resource.contentLength()
+        val mediaType = videoMediaType(file.fileName.toString())
+
+        val range = try {
+            HttpRange.parseRanges(rangeHeader).firstOrNull()
+        } catch (_: IllegalArgumentException) {
+            null
+        } ?: return rangeNotSatisfiable(contentLength, mediaType)
+
+        val region = try {
+            range.toResourceRegion(resource)
+        } catch (_: IllegalArgumentException) {
+            return rangeNotSatisfiable(contentLength, mediaType)
+        }
+        val start = region.position
+        val end = start + region.count - 1
+
+        return ResponseEntity.status(HttpStatus.PARTIAL_CONTENT)
+            .header(HttpHeaders.CONTENT_DISPOSITION, "inline")
+            .header(HttpHeaders.ACCEPT_RANGES, "bytes")
+            .header(HttpHeaders.CONTENT_RANGE, "bytes $start-$end/$contentLength")
             .contentType(mediaType)
-            .body(FileSystemResource(file))
+            .contentLength(region.count)
+            .body(region)
     }
 
     @GetMapping("/feed")
@@ -157,4 +199,21 @@ class VideoController(
     @PostMapping("/{id}/view")
     fun view(@PathVariable id: Long, @RequestHeader("Authorization", required = false) authorization: String?): VideoDto =
         videoService.view(id, authService.requireUser(authorization))
+
+    private fun videoMediaType(fileName: String): MediaType {
+        val lower = fileName.lowercase()
+        return when {
+            lower.endsWith(".mp4") -> MediaType.parseMediaType("video/mp4")
+            lower.endsWith(".webm") -> MediaType.parseMediaType("video/webm")
+            lower.endsWith(".mov") -> MediaType.parseMediaType("video/quicktime")
+            else -> MediaType.APPLICATION_OCTET_STREAM
+        }
+    }
+
+    private fun rangeNotSatisfiable(contentLength: Long, mediaType: MediaType): ResponseEntity<ResourceRegion> =
+        ResponseEntity.status(HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE)
+            .header(HttpHeaders.ACCEPT_RANGES, "bytes")
+            .header(HttpHeaders.CONTENT_RANGE, "bytes */$contentLength")
+            .contentType(mediaType)
+            .build()
 }

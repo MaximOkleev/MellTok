@@ -16,7 +16,7 @@ class WebConfig(
             .allowedOrigins(*frontendOrigin.split(",").map { it.trim() }.filter { it.isNotBlank() }.toTypedArray())
             .allowedMethods("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
             .allowedHeaders("*")
-            .exposedHeaders("Authorization", "Content-Type")
+            .exposedHeaders("Authorization", "Content-Type", "Accept-Ranges", "Content-Range", "Content-Length")
             .allowCredentials(true)
             .maxAge(3600)
     }

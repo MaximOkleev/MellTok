@@ -86,6 +86,8 @@ type Video = {
   id: number
   url: string
   previewUrl: string | null
+  thumbnailSheetUrl?: string | null
+  thumbnailSheetColumns?: number
   telegramMessageId: number | null
   sourceMessageUrl?: string | null
   caption: string | null
@@ -299,6 +301,72 @@ function mediaUrl(source: string): string {
   return `${API_BASE}/${source}`
 }
 
+function WatchProgress({
+  percent,
+  compact = false,
+  thumbnailSheetUrl,
+  thumbnailSheetColumns = 10
+}: {
+  percent?: number | null
+  compact?: boolean
+  thumbnailSheetUrl?: string | null
+  thumbnailSheetColumns?: number
+}) {
+  const [hoverPercent, setHoverPercent] = useState<number | null>(null)
+  if (percent == null) return null
+
+  const safePercent = Math.max(0, Math.min(100, Math.round(percent)))
+  const safeColumns = Math.max(1, thumbnailSheetColumns || 10)
+  const hoverFrame = hoverPercent == null
+      ? 0
+      : Math.max(0, Math.min(safeColumns - 1, Math.floor((hoverPercent / 100) * safeColumns)))
+  const hoverLeft = `${hoverPercent ?? safePercent}%`
+  const sheetPosition = safeColumns <= 1 ? '0% 0%' : `${(hoverFrame / (safeColumns - 1)) * 100}% 0%`
+  return (
+      <div
+          className={`watch-progress ${compact ? 'watch-progress-compact' : ''}`}
+          style={{
+            '--watch-progress': `${safePercent}%`,
+            '--watch-hover-left': hoverLeft,
+            '--watch-sheet-columns': safeColumns,
+            '--watch-sheet-frame': hoverFrame
+          } as React.CSSProperties}
+          aria-label={`Досмотрено на ${safePercent}%`}
+          onMouseLeave={() => setHoverPercent(null)}
+      >
+        {!compact && thumbnailSheetUrl && hoverPercent != null && (
+            <div className="watch-progress-preview">
+              <div
+                  className="watch-progress-preview-image"
+                  style={{
+                    backgroundImage: `url(${mediaUrl(thumbnailSheetUrl)})`,
+                    backgroundSize: `${safeColumns * 100}% 100%`,
+                    backgroundPosition: sheetPosition
+                  }}
+              />
+              <span>{Math.round(hoverPercent)}%</span>
+            </div>
+        )}
+
+        <div className="watch-progress-head">
+          <span>{compact ? 'Досмотрено' : `Досмотрено на ${safePercent}%`}</span>
+          <strong>{safePercent}%</strong>
+        </div>
+
+        <div
+            className="watch-progress-track"
+            onMouseMove={(event) => {
+              if (compact || !thumbnailSheetUrl) return
+              const rect = event.currentTarget.getBoundingClientRect()
+              setHoverPercent(Math.max(0, Math.min(100, ((event.clientX - rect.left) / rect.width) * 100)))
+            }}
+        >
+          <div className="watch-progress-fill" />
+        </div>
+      </div>
+  )
+}
+
 function App() {
   const [auth, setAuth] = useState<Auth | null>(() => readAuth())
   const [mode, setMode] = useState<'login' | 'register'>('login')
@@ -351,6 +419,7 @@ function App() {
   const [aiLastUpdated, setAiLastUpdated] = useState(0)
   const [telegramStatus, setTelegramStatus] = useState<TelegramImportResult | null>(null)
   const [telegramStatusText, setTelegramStatusText] = useState('')
+  const [playbackRate, setPlaybackRate] = useState(1)
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const selectedVideoRef = useRef<Video | null>(null)
   const authTokenRef = useRef<string | undefined>(auth?.token)
@@ -383,6 +452,7 @@ function App() {
     'Неподходящее видео',
     'Проблема со звуком'
   ]
+  const playbackRates = [0.5, 0.75, 1, 1.25, 1.5, 2]
 
   const selectedVideo = useMemo(
       () => videos.find((video) => video.id === selectedId) ?? videos[0] ?? null,
@@ -446,14 +516,24 @@ function App() {
         if (player) void (player.paused ? player.play() : Promise.resolve(player.pause()))
       } else if (event.key === 'ArrowRight') {
         event.preventDefault()
-        moveSelection(1)
+        seekVideo(10)
       } else if (event.key === 'ArrowLeft') {
         event.preventDefault()
-        moveSelection(-1)
+        seekVideo(-10)
+      } else if (event.key === 'ArrowUp') {
+        event.preventDefault()
+        changeVolume(0.05)
+      } else if (event.key === 'ArrowDown') {
+        event.preventDefault()
+        changeVolume(-0.05)
+      } else if (key === 'm') {
+        event.preventDefault()
+        toggleMute()
+      } else if (key === 'f') {
+        event.preventDefault()
+        openFullscreen()
       } else if (key === 'l') {
         void likeSelected()
-      } else if (key === 'f') {
-        void favoriteSelected()
       }
     }
     window.addEventListener('keydown', handleKey)
@@ -702,9 +782,62 @@ function App() {
     if (next >= 0 && next < videos.length) selectVideo(videos[next].id)
   }
 
+  function seekVideo(seconds: number): void {
+    const player = videoRef.current
+    const video = selectedVideoRef.current
+    if (!player || !video) return
+
+    const duration = Number.isFinite(player.duration) && player.duration > 0
+        ? player.duration
+        : video.durationSec
+    const upperBound = duration ? Math.max(0, duration - 0.2) : Number.MAX_SAFE_INTEGER
+    player.currentTime = Math.max(0, Math.min(upperBound, player.currentTime + seconds))
+    void saveVideoProgress(video.id, player.currentTime, duration ?? null, true)
+  }
+
+  function handleVideoDoubleClick(event: React.MouseEvent<HTMLVideoElement>): void {
+    const rect = event.currentTarget.getBoundingClientRect()
+    const isRightSide = event.clientX - rect.left >= rect.width / 2
+    seekVideo(isRightSide ? 10 : -10)
+  }
+
+  function changeVolume(delta: number): void {
+    const player = videoRef.current
+    if (!player) return
+
+    player.volume = Math.max(0, Math.min(1, player.volume + delta))
+    player.muted = player.volume === 0
+  }
+
+  function toggleMute(): void {
+    const player = videoRef.current
+    if (player) player.muted = !player.muted
+  }
+
+  function changePlaybackRate(rate: number): void {
+    const player = videoRef.current
+    setPlaybackRate(rate)
+    if (player) player.playbackRate = rate
+  }
+
   function openFullscreen(): void {
     const player = videoRef.current
     if (player?.requestFullscreen) void player.requestFullscreen()
+  }
+
+  async function togglePictureInPicture(): Promise<void> {
+    const player = videoRef.current
+    if (!player) return
+
+    try {
+      if (document.pictureInPictureElement) {
+        await document.exitPictureInPicture()
+      } else if (document.pictureInPictureEnabled && !player.disablePictureInPicture) {
+        await player.requestPictureInPicture()
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Picture in Picture недоступен')
+    }
   }
 
   async function submitAuth(event: React.FormEvent<HTMLFormElement>): Promise<void> {
@@ -1848,6 +1981,7 @@ function App() {
                         controls
                         playsInline
                         preload="metadata"
+                        onDoubleClick={handleVideoDoubleClick}
                         onLoadStart={() => {
                           setVideoLoading(true)
                           setVideoError('')
@@ -1859,6 +1993,7 @@ function App() {
                         }}
                         onLoadedMetadata={(event: React.SyntheticEvent<HTMLVideoElement>) => {
                           const duration = Math.round(event.currentTarget.duration || 0)
+                          event.currentTarget.playbackRate = playbackRate
 
                           if (duration > 0) {
                             setLocalDurations((current) => ({
@@ -1973,7 +2108,7 @@ function App() {
 
                 <span>
                 {selectedVideo
-                    ? `Просмотры: ${selectedVideo.views} · Лайки: ${selectedVideo.likes} · Длительность: ${getDuration(selectedVideo, localDurations)}${selectedVideo.progressPercent != null ? ` · Просмотрено: ${selectedVideo.progressPercent}%` : ''}`
+                    ? `Просмотры: ${selectedVideo.views} · Лайки: ${selectedVideo.likes} · Длительность: ${getDuration(selectedVideo, localDurations)}`
                     : '—'}
               </span>
 
@@ -1981,6 +2116,14 @@ function App() {
                     <span>
                   Категория: {selectedVideo.category || '—'} · Теги: {selectedVideo.tags || '—'}
                 </span>
+                )}
+
+                {selectedVideo && (
+                    <WatchProgress
+                        percent={selectedVideo.progressPercent}
+                        thumbnailSheetUrl={selectedVideo.thumbnailSheetUrl}
+                        thumbnailSheetColumns={selectedVideo.thumbnailSheetColumns}
+                    />
                 )}
               </div>
               <div className="preview-actions">
@@ -2003,6 +2146,19 @@ function App() {
                 <button className="btn btn-ghost" type="button" onClick={openFullscreen} disabled={!selectedVideo}>
                   На весь экран
                 </button>
+
+                <button className="btn btn-ghost" type="button" onClick={() => void togglePictureInPicture()} disabled={!selectedVideo}>
+                  PiP
+                </button>
+
+                <label className="player-speed-control">
+                  <span>Скорость</span>
+                  <select value={playbackRate} onChange={(event) => changePlaybackRate(Number(event.target.value))} disabled={!selectedVideo}>
+                    {playbackRates.map((rate) => (
+                        <option key={rate} value={rate}>{rate}x</option>
+                    ))}
+                  </select>
+                </label>
 
                 <label className="auto-next-toggle">
                   <input type="checkbox" checked={autoNext} onChange={(event) => setAutoNext(event.target.checked)} />
@@ -2069,8 +2225,8 @@ function App() {
                         <strong>{smartTitle(video)}</strong>
                         <span>
                       Просмотры: {video.views} · Лайки: {video.likes} · Длительность: {getDuration(video, localDurations)}
-                          {video.progressPercent != null ? ` · ${video.progressPercent}%` : ''}
                     </span>
+                        <WatchProgress percent={video.progressPercent} compact />
                       </div>
                     </button>
                 ))}

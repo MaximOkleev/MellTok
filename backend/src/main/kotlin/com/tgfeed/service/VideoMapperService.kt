@@ -51,6 +51,7 @@ class VideoMapperService(
             id = id,
             url = "/api/videos/$id/file",
             previewUrl = video.previewFileName?.let { "/api/videos/$id/preview" },
+            thumbnailSheetUrl = video.thumbnailSheetFileName?.let { "/api/videos/$id/thumbnail-sheet" },
             telegramMessageId = video.telegramMessageId,
             sourceMessageUrl = video.sourceMessageUrl,
             caption = video.caption,

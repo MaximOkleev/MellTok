@@ -12,6 +12,8 @@ data class VideoDto(
     val id: Long,
     val url: String,
     val previewUrl: String?,
+    val thumbnailSheetUrl: String?,
+    val thumbnailSheetColumns: Int = 10,
     val telegramMessageId: Long?,
     val sourceMessageUrl: String?,
     val caption: String?,
@@ -57,6 +59,8 @@ data class ImportVideoRequest(
     val caption: String? = null,
     @field:Size(max = 255)
     val previewFileName: String? = null,
+    @field:Size(max = 255)
+    val thumbnailSheetFileName: String? = null,
     @field:Size(max = 50)
     val category: String? = null,
     @field:Size(max = 500)

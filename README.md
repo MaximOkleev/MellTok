@@ -96,6 +96,8 @@ TGFeed - приложение для импорта видео из одного
 - `id`;
 - `url`;
 - `previewUrl`;
+- `thumbnailSheetUrl`;
+- `thumbnailSheetColumns`;
 - `telegramMessageId`;
 - `sourceMessageUrl`;
 - `caption`;
@@ -128,17 +130,34 @@ TGFeed - приложение для импорта видео из одного
 - Автовыбор первого видео при загрузке коллекции.
 - Автоматический переход к следующему видео можно включать/выключать.
 - Сохранение прогресса просмотра.
+- Красивый индикатор прогресса просмотра с текстом `Досмотрено на N%`.
+- Компактная полоска прогресса в списке видео.
+- Hover-миниатюра над полоской просмотра при наведении.
+- Hover-миниатюра выбирает кадр из заранее сгенерированного ffmpeg contact sheet.
 - Сохранение прогресса при уходе со страницы через `beforeunload` и `visibilitychange`.
 - Throttle сохранения прогресса, чтобы не слать слишком много запросов.
 - Отправка просмотра с задержкой, чтобы случайное открытие не считалось полноценным просмотром.
 - Обработка ошибок загрузки видео.
 - Локальное определение duration из HTML video metadata.
+- Двойной клик по правой половине видео перематывает на 10 секунд вперед.
+- Двойной клик по левой половине видео перематывает на 10 секунд назад.
+- Есть Picture in Picture.
+- Есть выбор скорости воспроизведения:
+  - `0.5x`;
+  - `0.75x`;
+  - `1x`;
+  - `1.25x`;
+  - `1.5x`;
+  - `2x`.
 - Горячие клавиши:
   - Space - play/pause;
-  - ArrowRight - следующее видео;
-  - ArrowLeft - предыдущее видео;
+  - ArrowRight - перемотка на 10 секунд вперед;
+  - ArrowLeft - перемотка на 10 секунд назад;
+  - ArrowUp - громкость выше;
+  - ArrowDown - громкость ниже;
+  - `M` - mute/unmute;
+  - `F` - fullscreen;
   - `l` - лайк;
-  - `f` - избранное.
 - Сохранение настройки auto-next в `localStorage`.
 
 ### Действия пользователя с видео
@@ -218,7 +237,15 @@ TGFeed - приложение для импорта видео из одного
 ### Медиа и файлы
 
 - Видео отдаются через `/api/videos/{id}/file`.
+- Hover sheet отдается через `/api/videos/{id}/thumbnail-sheet`.
+- `/api/videos/{id}/file` поддерживает HTTP byte ranges.
+- Запрос без `Range` возвращает `200 OK` и весь файл.
+- Запрос с `Range: bytes=start-end` возвращает `206 Partial Content`.
+- В range-ответе выставляются `Accept-Ranges: bytes`, `Content-Range` и `Content-Length`.
+- Некорректный range возвращает `416 Requested Range Not Satisfiable` с `Content-Range: bytes */{size}`.
+- Range-отдача реализована через `ResourceRegion`, поэтому браузер загружает только нужный кусок файла.
 - Preview отдается через `/api/videos/{id}/preview`.
+- Thumbnail sheet отдается как JPEG contact sheet из 10 кадров.
 - Preview имеет:
   - `Content-Disposition: inline`;
   - `ETag`;
@@ -236,8 +263,6 @@ TGFeed - приложение для импорта видео из одного
 - Дубликаты по SHA-256 отклоняются.
 - При удалении файлы сначала staged, затем финализируются после commit транзакции.
 - При rollback staged-файлы восстанавливаются.
-
-Важно: в текущем `VideoController.file()` файл отдается как `FileSystemResource`. Импорт `ResourceRegion` есть, но полноценная ручная HTTP Range-логика в контроллере сейчас не реализована.
 
 ## Админка
 
@@ -548,11 +573,12 @@ Importer хранит:
 11. Переводит job в `PROCESSING`.
 12. Генерирует preview через ffmpeg.
 13. Определяет duration через ffprobe, если Telegram не дал duration.
-14. Отправляет preview в Ollama для короткого описания.
-15. Классифицирует описание в category/tags/confidence.
-16. Отправляет видео в backend `/internal`.
-17. Переводит job в `READY` или `FAILED`.
-18. Пишет structured logs.
+14. Генерирует thumbnail sheet из 10 кадров через ffmpeg.
+15. Отправляет preview в Ollama для короткого описания.
+16. Классифицирует описание в category/tags/confidence.
+17. Отправляет видео в backend `/internal`.
+18. Переводит job в `READY` или `FAILED`.
+19. Пишет structured logs.
 
 ### AI metadata importer-а
 
@@ -580,6 +606,11 @@ Fallback tag: `видео`.
 - Кадр берется примерно с 1-й секунды.
 - Preview сохраняется как `preview_{identity}.jpg`.
 - Для reprocess используется имя `preview_re_{videoId}.jpg`.
+- Thumbnail sheet создается командой `ffmpeg`.
+- Thumbnail sheet содержит 10 кадров в одну горизонтальную строку.
+- Каждый кадр sheet-а приводится к 160x90.
+- Thumbnail sheet сохраняется как `thumbs_{identity}.jpg`.
+- Для reprocess используется имя `thumbs_re_{videoId}.jpg`.
 - Duration определяется через `ffprobe`.
 - Старые временные файлы `.part`, `.tmp` и `.tmp.*` удаляются cleanup-ом.
 
@@ -595,6 +626,7 @@ Importer отправляет в backend:
 - `sizeBytes`;
 - `durationSec`;
 - `previewFileName`;
+- `thumbnailSheetFileName`;
 - `caption`;
 - `category`;
 - `tags`;
@@ -624,6 +656,7 @@ Backend делает регистрацию идемпотентной:
 | Method | Path | Назначение |
 | --- | --- | --- |
 | `GET` | `/api/videos/{id}/preview` | Получить JPEG-preview |
+| `GET` | `/api/videos/{id}/thumbnail-sheet` | Получить JPEG sheet для hover-миниатюр |
 | `GET` | `/api/videos/{id}/file` | Получить видеофайл |
 | `GET` | `/api/videos/feed` | Случайная лента |
 | `GET` | `/api/videos/popular` | Популярные видео |
@@ -741,6 +774,7 @@ Backend делает регистрацию идемпотентной:
 - `V1__initial_schema.sql` - основная схема.
 - `V2__upgrade_existing_schema.sql` - upgrade старой схемы, добавление новых колонок/таблиц/индексов.
 - `V3__cascade_foreign_keys.sql` - переустановка FK с cascade.
+- `V4__video_thumbnail_sheets.sql` - поле для JPEG sheet-а hover-миниатюр.
 
 Hibernate работает с `ddl-auto: validate`, схема должна соответствовать миграциям.
 
@@ -920,7 +954,6 @@ HTTP-статусы ожидаемых ошибок:
 
 - Разбить большой `web/src/main.tsx` на компоненты, hooks, API client и типы.
 - Зафиксировать frontend-зависимости вместо `latest`.
-- Реализовать полноценную HTTP Range-отдачу видео, если нужна надежная перемотка больших файлов.
 - Заменить ручную JWT-сборку/парсинг на библиотеку или более строгую реализацию через JSON serializer.
 - Добавить frontend unit/e2e smoke tests.
 - Добавить importer unit tests.
