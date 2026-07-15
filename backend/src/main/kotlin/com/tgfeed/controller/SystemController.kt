@@ -1,0 +1,24 @@
+package com.tgfeed.controller
+
+import com.tgfeed.dto.SystemDiagnosticsDto
+import com.tgfeed.service.AuthService
+import com.tgfeed.service.SystemDiagnosticsService
+import org.springframework.web.bind.annotation.GetMapping
+import org.springframework.web.bind.annotation.RequestHeader
+import org.springframework.web.bind.annotation.RequestMapping
+import org.springframework.web.bind.annotation.RestController
+
+@RestController
+@RequestMapping("/api/admin/system")
+class SystemController(
+    private val authService: AuthService,
+    private val diagnosticsService: SystemDiagnosticsService
+) {
+    @GetMapping
+    fun diagnostics(
+        @RequestHeader("Authorization", required = false) authorization: String?
+    ): SystemDiagnosticsDto {
+        authService.requireAdmin(authorization)
+        return diagnosticsService.diagnostics()
+    }
+}

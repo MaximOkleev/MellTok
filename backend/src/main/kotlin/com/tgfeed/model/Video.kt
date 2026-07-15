@@ -1,15 +1,37 @@
 package com.tgfeed.model
 
-import jakarta.persistence.Column
-import jakarta.persistence.Entity
-import jakarta.persistence.GeneratedValue
-import jakarta.persistence.GenerationType
-import jakarta.persistence.Id
-import jakarta.persistence.Table
+import jakarta.persistence.*
 import java.time.Instant
 
+enum class VideoStatus {
+    ACTIVE,
+    HIDDEN,
+    QUARANTINED,
+    DELETED
+}
+
+enum class VideoProcessingStatus {
+    PROCESSING,
+    READY,
+    FAILED
+}
+
+enum class MetadataSource {
+    IMPORT,
+    AI,
+    MANUAL
+}
+
 @Entity
-@Table(name = "videos")
+@Table(
+    name = "videos",
+    indexes = [
+        Index(name = "idx_videos_created_at", columnList = "created_at"),
+        Index(name = "idx_videos_category", columnList = "category"),
+        Index(name = "idx_videos_status", columnList = "status"),
+        Index(name = "idx_videos_processing_status", columnList = "processing_status")
+    ]
+)
 class Video(
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -24,8 +46,12 @@ class Video(
     var previewFileName: String? = null,
     var originalFileName: String? = null,
     var sourceChatId: String? = null,
+    var sourceMessageUrl: String? = null,
     var sizeBytes: Long? = null,
     var durationSec: Int? = null,
+
+    @Column(unique = true, length = 64)
+    var fileHash: String? = null,
 
     @Column(columnDefinition = "TEXT")
     var caption: String? = null,
@@ -37,5 +63,30 @@ class Video(
     @Column(columnDefinition = "TEXT")
     var tags: String? = null,
 
-    var createdAt: Instant = Instant.now()
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false)
+    var status: VideoStatus = VideoStatus.ACTIVE,
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false)
+    var processingStatus: VideoProcessingStatus = VideoProcessingStatus.READY,
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false)
+    var categorySource: MetadataSource = MetadataSource.IMPORT,
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false)
+    var tagsSource: MetadataSource = MetadataSource.IMPORT,
+
+    var aiConfidence: Double? = null,
+
+    @Column(columnDefinition = "TEXT")
+    var lastProcessingError: String? = null,
+
+    @Column(nullable = false)
+    var createdAt: Instant = Instant.now(),
+
+    @Column(nullable = false)
+    var updatedAt: Instant = Instant.now()
 )

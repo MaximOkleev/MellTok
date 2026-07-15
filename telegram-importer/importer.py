@@ -1,508 +1,378 @@
 import argparse
 import asyncio
 import base64
+import hashlib
+import os
 import subprocess
+import time
 from pathlib import Path
+
 import requests
 from telethon.tl.types import MessageMediaDocument
+
 from common import (
     BACKEND_URL,
     CHAT_ID,
-    chat_ref,
     IMPORT_LIMIT_PER_RUN,
     IMPORT_STOP_AFTER_IMPORTED_HITS,
     IMPORT_TOKEN,
+    MAX_VIDEO_SIZE_BYTES,
+    MAX_STORAGE_BYTES,
+    OLLAMA_MODEL,
+    OLLAMA_URL,
     VIDEO_DIR,
+    acquire_import_lock,
+    begin_job,
+    chat_ref,
     client,
     db,
+    failed_message_ids,
     is_imported,
-    mark_imported,
+    logger,
+    release_import_lock,
     safe_file_name,
-    OLLAMA_URL,
-    OLLAMA_MODEL,
+    source_message_url,
+    update_job,
 )
 
-ALLOWED_CATEGORIES = {"Мемы", "Места", "Люди", "Быт", "Еда", "Другое"}
-FALLBACK_TAGS = "мемы"
+ALLOWED_CATEGORIES = (
+    "Мемы", "Люди", "Места", "Быт", "Еда", "Игры",
+    "Животные", "Транспорт", "Спорт", "Музыка", "Другое",
+)
+FALLBACK_TAGS = "видео"
+
+CATEGORY_RULES = {
+    "Места": ("улица", "город", "парк", "станция", "платформа", "вокзал", "building", "street"),
+    "Быт": ("дом", "комната", "кухня", "диван", "общага", "room", "sofa", "home"),
+    "Еда": ("еда", "напиток", "молоко", "кафе", "food", "drink", "bottle"),
+    "Игры": ("игра", "геймплей", "консоль", "game", "gaming"),
+    "Животные": ("кот", "собака", "животное", "кошка", "cat", "dog", "animal"),
+    "Транспорт": ("машина", "автобус", "поезд", "метро", "автомобиль", "car", "train", "bus"),
+    "Спорт": ("спорт", "футбол", "тренировка", "матч", "sport", "football", "gym"),
+    "Музыка": ("музыка", "концерт", "гитара", "песня", "music", "concert", "singing"),
+    "Люди": ("люди", "человек", "мужчина", "женщина", "парень", "девушка", "people", "man", "woman"),
+    "Мемы": ("мем", "прикол", "смеш", "коллаж", "скриншот", "meme", "funny", "cartoon"),
+}
 
 
-def normalize_category(value: str | None) -> str:
-    if not value:
+def normalize_category(value: str | None, confidence: float = 1.0) -> str:
+    if confidence < 0.45:
         return "Другое"
-
-    clean = str(value).strip()
-    if clean in ALLOWED_CATEGORIES:
-        return clean
-
-    lower = clean.lower()
-
-    if any(word in lower for word in ["мем", "прикол", "смеш", "реакц", "коллаж", "нарез"]):
-        return "Мемы"
-    if any(word in lower for word in ["мурино", "мытищи", "платформа", "улица", "станция", "город", "мест"]):
-        return "Места"
-    if any(word in lower for word in ["человек", "люди", "парень", "девушка", "мужик", "мужчина", "женщина"]):
-        return "Люди"
-    if any(word in lower for word in ["еда", "молоко", "молочное", "напит", "кух", "бутыл"]):
-        return "Еда"
-    if any(word in lower for word in ["общага", "баня", "дом", "комната", "быт", "диван"]):
-        return "Быт"
-
+    clean = (value or "").strip().lower()
+    for category in ALLOWED_CATEGORIES:
+        if clean == category.lower():
+            return category
     return "Другое"
 
 
-def normalize_tags(value: str | None) -> str:
-    if not value:
-        return FALLBACK_TAGS
-
-    parts = [
-        item.strip().lower()
-        for item in str(value).replace(";", ",").split(",")
-        if item.strip()
-    ]
-
+def normalize_tags(value) -> str:
+    if isinstance(value, list):
+        parts = value
+    else:
+        parts = str(value or "").replace(";", ",").split(",")
     result = []
-    for tag in parts:
-        if tag not in result:
+    for raw in parts:
+        tag = " ".join(str(raw).strip().lower().lstrip("#").split())[:30]
+        if tag and tag not in result:
             result.append(tag)
-
-    return ", ".join(result[:8]) if result else FALLBACK_TAGS
+    return ", ".join(result[:8]) or FALLBACK_TAGS
 
 
 def get_video_meta(message):
     if not message or not message.media:
         return None
-
-    if message.video:
-        duration = None
-        try:
-            duration = int(getattr(message.video, "duration", 0) or 0)
-        except Exception:
-            duration = None
-
-        original_name = None
-        try:
-            original_name = message.file.name
-        except Exception:
-            pass
-
-        return {
-            "duration": duration,
-            "original_name": original_name or f"telegram_{message.id}.mp4"
-        }
-
+    is_video = bool(message.video)
     if isinstance(message.media, MessageMediaDocument):
-        mime = getattr(message.file, "mime_type", "") or ""
-        if mime.startswith("video/"):
-            duration = None
-            try:
-                duration = int(getattr(message.file, "duration", 0) or 0)
-            except Exception:
-                duration = None
-
-            original_name = getattr(message.file, "name", None) or f"telegram_{message.id}.mp4"
-            return {
-                "duration": duration,
-                "original_name": original_name
-            }
-
-    return None
-
-
-def make_preview(video_path: Path, message_id: int) -> str | None:
-    if not video_path.exists() or video_path.stat().st_size <= 0:
+        is_video = is_video or str(getattr(message.file, "mime_type", "") or "").startswith("video/")
+    if not is_video:
         return None
-
-    preview_name = f"preview_{message_id}.jpg"
-    preview_path = VIDEO_DIR / preview_name
-
-    if preview_path.exists() and preview_path.stat().st_size > 0:
-        return preview_name
-
-    cmd = [
-        "ffmpeg", "-y",
-        "-ss", "00:00:01",
-        "-i", str(video_path),
-        "-frames:v", "1",
-        "-q:v", "3",
-        str(preview_path),
-    ]
-
-    try:
-        result = subprocess.run(
-            cmd,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-            text=True,
-            timeout=30,
-        )
-
-        if result.returncode != 0:
-            print(f"Preview failed for {video_path}: {result.stderr[-500:]}")
-            return None
-
-        return preview_name if preview_path.exists() and preview_path.stat().st_size > 0 else None
-
-    except Exception as e:
-        print(f"Preview exception for {video_path}: {type(e).__name__}: {e}")
-        return None
-
-
-def fallback_meta(message_id: int | str):
     return {
-        "title": f"Видео #{message_id}",
-        "category": "Мемы",
-        "tags": FALLBACK_TAGS
+        "duration": int(getattr(message.file, "duration", 0) or 0) or None,
+        "original_name": getattr(message.file, "name", None) or f"telegram_{message.id}.mp4",
+        "size": int(getattr(message.file, "size", 0) or 0),
     }
 
 
-def clean_ai_description(value: str | None) -> str:
-    if not value:
-        return ""
-
-    text = str(value).strip()
-    text = text.replace("\n", " ")
-    text = " ".join(text.split())
-
-    # Иногда модель возвращает кавычки или куски инструкции.
-    text = text.strip(" .\"'«»")
-
-    forbidden_fragments = [
-        "Мемы, Места, Люди, Быт, Еда, Другое",
-        "category =",
-        "Список из",
-        "Верни строго",
-        "JSON",
-    ]
-
-    if any(fragment.lower() in text.lower() for fragment in forbidden_fragments):
-        return ""
-
-    return text[:300]
+def sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        for block in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
 
 
-def describe_preview(preview_path: Path, message_id: int | str) -> str:
+def probe_duration(path: Path) -> int | None:
     try:
-        image_base64 = base64.b64encode(preview_path.read_bytes()).decode("utf-8")
+        result = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", str(path)],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=True,
+        )
+        return max(1, round(float(result.stdout.strip())))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
 
-        prompt = """
-Опиши изображение коротко и конкретно.
 
-Правила:
-- Не возвращай JSON.
-- Не перечисляй категории.
-- Не повторяй инструкцию.
-- Ответь одним предложением на русском языке.
-- Максимум 25 слов.
-- Опиши только то, что реально видно на изображении.
-"""
+def make_preview(video_path: Path, identity: int | str) -> str | None:
+    if not video_path.is_file() or video_path.stat().st_size <= 0:
+        return None
+    preview_name = f"preview_{identity}.jpg"
+    preview_path = VIDEO_DIR / preview_name
+    if preview_path.is_file() and preview_path.stat().st_size > 0:
+        return preview_name
+    temporary = VIDEO_DIR / f".{preview_name}.tmp.jpg"
+    try:
+        result = subprocess.run(
+            ["ffmpeg", "-y", "-ss", "00:00:01", "-i", str(video_path), "-frames:v", "1", "-q:v", "3", str(temporary)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            timeout=45,
+        )
+        if result.returncode != 0 or not temporary.is_file() or temporary.stat().st_size == 0:
+            temporary.unlink(missing_ok=True)
+            return None
+        os.replace(temporary, preview_path)
+        return preview_name
+    except (OSError, subprocess.SubprocessError):
+        temporary.unlink(missing_ok=True)
+        logger.exception("preview generation failed", extra={"operation": "preview", "message_id": identity})
+        return None
 
+
+def describe_preview(preview_path: Path) -> str:
+    try:
+        image = base64.b64encode(preview_path.read_bytes()).decode("ascii")
         response = requests.post(
             f"{OLLAMA_URL}/api/generate",
             json={
                 "model": OLLAMA_MODEL,
-                "prompt": prompt,
-                "images": [image_base64],
-                "stream": False
+                "prompt": "Кратко опиши на русском только видимое на кадре, одним предложением до 25 слов. Без JSON и списка категорий.",
+                "images": [image],
+                "stream": False,
             },
-            timeout=120
+            timeout=120,
         )
         response.raise_for_status()
-
-        raw = response.json().get("response", "").strip()
-        print("OLLAMA RAW RESPONSE:", raw[:1000])
-        return clean_ai_description(raw)
-
-    except Exception as e:
-        print(f"AI description failed for {preview_path.name}: {type(e).__name__}: {e}")
+        return " ".join(str(response.json().get("response", "")).replace("\n", " ").split())[:500]
+    except (OSError, ValueError, requests.RequestException):
+        logger.warning("AI description unavailable", extra={"operation": "ai"}, exc_info=True)
         return ""
 
 
-def contains_any(text: str, words: list[str]) -> bool:
-    lower = text.lower()
-    return any(word.lower() in lower for word in words)
-
-
-def make_title_from_description(description: str, message_id: int | str) -> str:
-    clean = clean_ai_description(description)
-
-    if not clean:
-        return f"Видео #{message_id}"
-
-    lower = clean.lower()
-
-    # Если модель ответила на английском, делаем короткое русское название.
-    if any(marker in lower for marker in ["the image", "shows", "features", "man", "woman", "people", "couch", "room"]):
-        if any(word in lower for word in ["couch", "sofa", "room", "curtains"]):
-            return "Люди в комнате"
-        if any(word in lower for word in ["station", "train", "platform"]):
-            return "Сцена на платформе"
-        if any(word in lower for word in ["collage", "text", "screenshot", "cartoon"]):
-            return "Мемная нарезка"
-        if any(word in lower for word in ["man", "woman", "people", "men"]):
-            return "Видео с людьми"
-        return f"Видео #{message_id}"
-
-    clean = clean.strip(" .\"'«»")
-    if len(clean) < 3:
-        return f"Видео #{message_id}"
-
-    if len(clean) > 60:
-        clean = clean[:57].rstrip() + "..."
-
-    return clean[0].upper() + clean[1:]
-
-
-def classify_by_description(description: str, message_id: int | str):
+def classify(description: str, identity: int | str):
     text = description.lower()
-
-    tags = ["мемы"]
-    category = "Мемы"
-
-    rules = [
-        {
-            "category": "Места",
-            "tags": ["платформа"],
-            "words": ["платформа", "станция", "электричка", "поезд", "метро", "перрон", "рельсы", "вокзал"]
-        },
-        {
-            "category": "Места",
-            "tags": ["мурино"],
-            "words": ["мурино"]
-        },
-        {
-            "category": "Места",
-            "tags": ["мытищи"],
-            "words": ["мытищи"]
-        },
-        {
-            "category": "Быт",
-            "tags": ["общага"],
-            "words": ["общага", "общежитие", "комната", "кровать", "диван", "кухня", "коридор", "шторы", "окно"]
-        },
-        {
-            "category": "Быт",
-            "tags": ["баня"],
-            "words": ["баня", "сауна", "парилка", "полотенце"]
-        },
-        {
-            "category": "Еда",
-            "tags": ["молочное"],
-            "words": ["молоко", "молочное", "кефир", "йогурт", "творог", "сыр", "еда", "напиток", "бутылка"]
-        },
-        {
-            "category": "Люди",
-            "tags": ["люди"],
-            "words": ["человек", "люди", "парень", "мужчина", "девушка", "женщина", "двое", "сидят", "лицо"]
-        },
-        {
-            "category": "Мемы",
-            "tags": ["мем-нарезка"],
-            "words": ["коллаж", "нарезка", "текст", "субтитры", "мем", "картинка", "скриншот", "маска", "костюм"]
-        },
-        {
-            "category": "Мемы",
-            "tags": ["плохое качество"],
-            "words": ["размыто", "размытый", "пиксель", "плохое качество", "низкое качество", "темное", "зернистое"]
-        },
-    ]
-
-    for rule in rules:
-        if contains_any(text, rule["words"]):
-            category = rule["category"]
-            for tag in rule["tags"]:
-                if tag not in tags:
-                    tags.append(tag)
-
-    english_rules = [
-        ("couch", "Быт", "общага"),
-        ("sofa", "Быт", "общага"),
-        ("room", "Быт", "общага"),
-        ("curtains", "Быт", "общага"),
-        ("window", "Быт", "общага"),
-        ("train", "Места", "платформа"),
-        ("station", "Места", "платформа"),
-        ("platform", "Места", "платформа"),
-        ("bottle", "Еда", "молочное"),
-        ("food", "Еда", "молочное"),
-        ("milk", "Еда", "молочное"),
-        ("man", "Люди", "люди"),
-        ("men", "Люди", "люди"),
-        ("woman", "Люди", "люди"),
-        ("people", "Люди", "люди"),
-        ("collage", "Мемы", "мем-нарезка"),
-        ("text", "Мемы", "мем-нарезка"),
-        ("screenshot", "Мемы", "мем-нарезка"),
-        ("cartoon", "Мемы", "мем-нарезка"),
-        ("mask", "Мемы", "мем-нарезка"),
-        ("blurry", "Мемы", "плохое качество"),
-    ]
-
-    for word, cat, tag in english_rules:
-        if word in text:
-            category = cat
-            if tag not in tags:
-                tags.append(tag)
-
+    matches = []
+    for category, words in CATEGORY_RULES.items():
+        hits = [word for word in words if word in text]
+        if hits:
+            matches.append((len(hits), category, hits))
+    if matches:
+        hits, category, words = max(matches, key=lambda item: item[0])
+        confidence = min(0.95, 0.58 + hits * 0.09)
+        tags = words + [category.lower()]
+    else:
+        category, confidence, tags = "Другое", 0.3, [FALLBACK_TAGS]
+    title = description.strip(" .\"'«»")[:300] or f"Видео #{identity}"
     return {
-        "title": f"Видео #{message_id}",
-        "category": normalize_category(category),
-        "tags": normalize_tags(", ".join(tags))
+        "title": title,
+        "category": normalize_category(category, confidence),
+        "tags": normalize_tags(tags),
+        "confidence": round(confidence, 2),
     }
 
 
-def analyze_preview(preview_file_name: str | None, message_id: int | str):
+def analyze_preview(preview_file_name: str | None, identity: int | str):
     if not preview_file_name:
-        return fallback_meta(message_id)
-
-    preview_path = VIDEO_DIR / preview_file_name
-    if not preview_path.exists():
-        return fallback_meta(message_id)
-
-    description = describe_preview(preview_path, message_id)
-    return classify_by_description(description, message_id)
+        return classify("", identity)
+    path = (VIDEO_DIR / preview_file_name).resolve()
+    if VIDEO_DIR not in path.parents or not path.is_file():
+        return classify("", identity)
+    return classify(describe_preview(path), identity)
 
 
-def analyze_existing_items(items: list[dict]):
+def analyze_existing_items(items: list[dict], reprocess: bool = False):
     result = []
-
-    for item in items:
-        video_id = item.get("id")
-        preview_file_name = item.get("previewFileName")
-        message_id = item.get("telegramMessageId") or video_id or "без id"
-
-        try:
-            ai_meta = analyze_preview(preview_file_name, message_id)
-            result.append({
-                "id": int(video_id),
-                "caption": ai_meta["title"],
-                "category": ai_meta["category"],
-                "tags": ai_meta["tags"],
-            })
-        except Exception as e:
-            print(f"Existing AI analysis failed for {video_id}: {type(e).__name__}: {e}")
-
+    for item in items[:100]:
+        video_id = int(item.get("id"))
+        stored_name = str(item.get("storedFileName") or "")
+        video_path = (VIDEO_DIR / stored_name).resolve()
+        if VIDEO_DIR not in video_path.parents or not video_path.is_file():
+            continue
+        preview_name = item.get("previewFileName")
+        if reprocess or not preview_name:
+            preview_name = make_preview(video_path, f"re_{video_id}")
+        metadata = analyze_preview(preview_name, item.get("telegramMessageId") or video_id)
+        result.append({
+            "id": video_id,
+            "category": metadata["category"],
+            "tags": metadata["tags"],
+            "confidence": metadata["confidence"],
+            "previewFileName": preview_name,
+            "durationSec": probe_duration(video_path),
+        })
     return {"status": "done", "analyzed": len(result), "videos": result}
 
 
-def send_to_backend(
-        message_id,
-        stored_file_name,
-        original_name,
-        source_chat_id,
-        size_bytes,
-        duration,
-        preview_file_name,
-        title,
-        category,
-        tags,
-):
-    url = f"{BACKEND_URL}/internal"
-    payload = {
-        "telegramMessageId": int(message_id),
-        "storedFileName": stored_file_name,
-        "originalFileName": original_name,
-        "sourceChatId": str(source_chat_id),
-        "sizeBytes": int(size_bytes or 0),
-        "durationSec": duration,
-        "previewFileName": preview_file_name,
-        "caption": title,
-        "category": category,
-        "tags": tags,
-    }
-    headers = {"X-Import-Token": IMPORT_TOKEN}
-    r = requests.post(url, json=payload, headers=headers, timeout=60)
-    r.raise_for_status()
-    return r.json()
+def send_to_backend(message_id: int, stored_name: str, meta: dict, preview_name: str | None, metadata: dict, file_hash: str, size: int):
+    response = requests.post(
+        f"{BACKEND_URL}/internal",
+        json={
+            "telegramMessageId": message_id,
+            "storedFileName": stored_name,
+            "originalFileName": meta["original_name"],
+            "sourceChatId": str(CHAT_ID),
+            "sourceMessageUrl": source_message_url(message_id),
+            "sizeBytes": size,
+            "durationSec": meta.get("duration"),
+            "previewFileName": preview_name,
+            "caption": metadata["title"],
+            "category": metadata["category"],
+            "tags": metadata["tags"],
+            "fileHash": file_hash,
+            "aiConfidence": metadata["confidence"],
+        },
+        headers={"X-Import-Token": IMPORT_TOKEN},
+        timeout=90,
+    )
+    response.raise_for_status()
+    return response.json()
 
 
-async def run_import(limit=None, mode="incremental"):
-    entity_ref = chat_ref()
-    max_limit = int(limit or IMPORT_LIMIT_PER_RUN)
+async def process_message(conn, message, counters: dict):
+    meta = get_video_meta(message)
+    if not meta:
+        return False
+    if meta["size"] and meta["size"] > MAX_VIDEO_SIZE_BYTES:
+        raise ValueError(f"video exceeds MAX_VIDEO_SIZE_MB ({meta['size']} bytes)")
+    if meta["size"]:
+        free = __import__("shutil").disk_usage(VIDEO_DIR).free
+        if meta["size"] > free:
+            raise ValueError("not enough free disk space")
+        if MAX_STORAGE_BYTES > 0:
+            used = sum(path.stat().st_size for path in VIDEO_DIR.iterdir() if path.is_file())
+            if used + meta["size"] > MAX_STORAGE_BYTES:
+                raise ValueError("video storage quota exceeded")
+    stored_name = safe_file_name(message.id, meta["original_name"])
+    file_path = (VIDEO_DIR / stored_name).resolve()
+    part_path = VIDEO_DIR / f".{stored_name}.part"
+    begin_job(conn, message.id, stored_name)
+    if not file_path.is_file() or file_path.stat().st_size == 0:
+        part_path.unlink(missing_ok=True)
+        await message.download_media(file=str(part_path))
+        if not part_path.is_file() or part_path.stat().st_size == 0:
+            raise RuntimeError("Telegram returned an empty file")
+        if part_path.stat().st_size > MAX_VIDEO_SIZE_BYTES:
+            part_path.unlink(missing_ok=True)
+            raise ValueError("downloaded video exceeds MAX_VIDEO_SIZE_MB")
+        os.replace(part_path, file_path)
+        counters["downloaded"] += 1
+    size = file_path.stat().st_size
+    file_hash = sha256(file_path)
+    update_job(conn, message.id, "PROCESSING", file_hash=file_hash, size_bytes=size)
+    preview_name = make_preview(file_path, message.id)
+    if preview_name:
+        counters["previewed"] += 1
+    meta["duration"] = meta.get("duration") or probe_duration(file_path)
+    metadata = analyze_preview(preview_name, message.id)
+    backend = send_to_backend(message.id, stored_name, meta, preview_name, metadata, file_hash, size)
+    update_job(conn, message.id, "READY", file_name=stored_name, file_hash=file_hash, size_bytes=size)
+    if backend.get("saved", False):
+        counters["registered"] += 1
+    else:
+        counters["skipped"] += 1
+    return True
+
+
+def report_run(result: dict):
+    try:
+        requests.post(
+            f"{BACKEND_URL}/internal/import-runs",
+            json={key: result.get(key, 0) for key in ("mode", "downloaded", "registered", "skipped", "errors", "previewed")},
+            headers={"X-Import-Token": IMPORT_TOKEN},
+            timeout=30,
+        ).raise_for_status()
+    except requests.RequestException:
+        logger.warning("could not report import metrics", extra={"operation": "metrics"}, exc_info=True)
+
+
+def cleanup_temporary_files(max_age_seconds: int = 86400) -> int:
+    cutoff = time.time() - max_age_seconds
+    deleted = 0
+    for path in VIDEO_DIR.iterdir():
+        if (path.name.endswith((".part", ".tmp")) or ".tmp." in path.name) and path.stat().st_mtime < cutoff:
+            path.unlink(missing_ok=True)
+            deleted += 1
+    return deleted
+
+
+async def run_import(limit=None, mode="incremental", retry_failed=False, report_metrics=False):
+    max_limit = min(max(1, int(limit or IMPORT_LIMIT_PER_RUN)), IMPORT_LIMIT_PER_RUN)
     conn = db()
-    c = client()
+    if not acquire_import_lock(conn):
+        conn.close()
+        return {"status": "busy", "mode": mode, "downloaded": 0, "registered": 0, "skipped": 0, "previewed": 0, "errors": 0}
+    counters = {"downloaded": 0, "registered": 0, "skipped": 0, "previewed": 0}
+    error_details = []
+    started = time.monotonic()
+    try:
+        cleanup_temporary_files()
+        async with client() as telegram:
+            entity = await telegram.get_entity(chat_ref())
+            if retry_failed:
+                messages = await telegram.get_messages(entity, ids=failed_message_ids(conn, max_limit))
+                source = (message for message in messages if message)
+            else:
+                source = telegram.iter_messages(entity, limit=max_limit)
+            imported_streak = 0
+            async_source = source if hasattr(source, "__aiter__") else _as_async(source)
+            async for message in async_source:
+                meta = get_video_meta(message)
+                if not meta:
+                    continue
+                if is_imported(conn, message.id):
+                    counters["skipped"] += 1
+                    imported_streak += 1
+                    if mode == "incremental" and imported_streak >= IMPORT_STOP_AFTER_IMPORTED_HITS:
+                        break
+                    continue
+                imported_streak = 0
+                try:
+                    await process_message(conn, message, counters)
+                    logger.info("message imported", extra={"operation": "import", "message_id": message.id, "status": "READY"})
+                except Exception as exc:
+                    update_job(conn, message.id, "FAILED", last_error=f"{type(exc).__name__}: {exc}"[:2000])
+                    error_details.append(f"message {message.id}: {type(exc).__name__}: {exc}"[:500])
+                    logger.exception("message import failed", extra={"operation": "import", "message_id": message.id, "status": "FAILED"})
+        result = {
+            "status": "done",
+            "mode": "retry" if retry_failed else mode,
+            **counters,
+            "errors": len(error_details),
+            "errorDetails": error_details[:20],
+            "durationMs": round((time.monotonic() - started) * 1000),
+        }
+        if report_metrics:
+            report_run(result)
+        return result
+    finally:
+        release_import_lock(conn)
+        conn.close()
 
-    downloaded = 0
-    skipped = 0
-    registered = 0
-    imported_hits_in_row = 0
-    previewed = 0
-    errors = []
 
-    async with c:
-        entity = await c.get_entity(entity_ref)
-        async for msg in c.iter_messages(entity, limit=max_limit):
-            meta = get_video_meta(msg)
-            if not meta:
-                continue
-
-            if is_imported(conn, msg.id):
-                skipped += 1
-                imported_hits_in_row += 1
-                if mode == "incremental" and imported_hits_in_row >= IMPORT_STOP_AFTER_IMPORTED_HITS:
-                    break
-                continue
-
-            imported_hits_in_row = 0
-            stored_name = safe_file_name(msg.id, meta["original_name"])
-            file_path = VIDEO_DIR / stored_name
-
-            try:
-                if not file_path.exists() or file_path.stat().st_size <= 0:
-                    print(f"Downloading Telegram message {msg.id} -> {file_path}")
-                    await msg.download_media(file=str(file_path))
-                    downloaded += 1
-                else:
-                    print(f"File already exists: {file_path}")
-
-                preview_name = make_preview(file_path, msg.id)
-                if preview_name:
-                    previewed += 1
-
-                ai_meta = analyze_preview(preview_name, msg.id)
-                size = file_path.stat().st_size if file_path.exists() else 0
-
-                result = send_to_backend(
-                    message_id=msg.id,
-                    stored_file_name=stored_name,
-                    original_name=meta["original_name"],
-                    source_chat_id=CHAT_ID,
-                    size_bytes=size,
-                    duration=meta["duration"],
-                    preview_file_name=preview_name,
-                    title=ai_meta["title"],
-                    category=ai_meta["category"],
-                    tags=ai_meta["tags"],
-                )
-
-                mark_imported(conn, msg.id, stored_name)
-                registered += 1
-                print(f"Registered {msg.id}: {result}")
-
-            except Exception as e:
-                err = f"message {msg.id}: {type(e).__name__}: {e}"
-                print("ERROR", err)
-                errors.append(err)
-
-    return {
-        "status": "done",
-        "mode": mode,
-        "limit": max_limit,
-        "downloaded": downloaded,
-        "registered": registered,
-        "skipped": skipped,
-        "previewed": previewed,
-        "errors": errors[:20],
-        "errorsCount": len(errors),
-    }
+async def _as_async(iterable):
+    for item in iterable:
+        yield item
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--mode", choices=["incremental", "full"], default="incremental")
+    parser.add_argument("--retry-failed", action="store_true")
     args = parser.parse_args()
-    result = asyncio.run(run_import(args.limit, args.mode))
-    print(result)
+    print(asyncio.run(run_import(args.limit, args.mode, args.retry_failed, report_metrics=True)))
 
 
 if __name__ == "__main__":

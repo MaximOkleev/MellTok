@@ -1,756 +1,929 @@
 # TGFeed
 
-TGFeed — веб-приложение для импорта и просмотра видео из Telegram-чата в формате короткой ленты.
+TGFeed - приложение для импорта видео из одного Telegram-чата и показа их как персональной короткой видеоленты. В репозитории сейчас реализованы:
 
-Проект работает локально через Docker Compose и состоит из четырёх частей:
+- backend на Kotlin / Spring Boot;
+- frontend на React / TypeScript / Vite;
+- importer на Python / Telethon / Flask;
+- PostgreSQL как основная база;
+- SQLite как локальное состояние importer-а;
+- Docker Compose для запуска всего стека;
+- Flyway-миграции, backup/restore-скрипты, smoke-конфиг и QA-чеклист.
 
-* `backend` — Kotlin + Spring Boot API;
-* `web` — React + TypeScript frontend;
-* `telegram-importer` — Python-сервис для импорта видео из Telegram;
-* `postgres` — база данных PostgreSQL.
+Проект уже содержит пользовательскую ленту, авторизацию, админку, импорт из Telegram, AI-разметку превью, статистику, диагностику и служебные инструменты эксплуатации.
 
-## Возможности
+## Состав проекта
 
-* Регистрация пользователей.
-* Авторизация через JWT.
-* JWT с ограниченным сроком действия.
-* Роли пользователей:
+- `backend/` - Spring Boot API, бизнес-логика, модели, репозитории, миграции, тесты.
+- `web/` - React UI. Основной экран, лента, плеер, авторизация, админский контент-центр.
+- `telegram-importer/` - сервис авторизации Telegram-сессии, чтения чата, скачивания видео, генерации превью и отправки данных в backend.
+- `storage/videos/` - локальное файловое хранилище видео и превью.
+- `scripts/` - проверка, backup, restore, load-check SQL.
+- `docs/QA-CHECKLIST.md` - ручной чеклист проверки сценариев.
+- `docker-compose.yml` - основной compose-файл.
+- `docker-compose.smoke.yml` - отдельный smoke compose.
+- `.env.example` - шаблон конфигурации.
 
-   * `ADMIN`;
-   * `USER`.
-* Хранение пользователей в PostgreSQL.
-* Публичный просмотр ленты без входа.
-* Импорт видео из Telegram только для администратора.
-* Личные лайки пользователей.
-* Личная история просмотров.
-* Счётчик просмотров.
-* Счётчик лайков.
-* Отображение длительности видео.
-* Локальное хранение скачанных видео.
-* Запуск всего проекта через Docker Compose.
-* Проверка сборки через GitHub Actions.
+## Основные возможности
 
-## Стек
+### Пользователь
 
-### Backend
+- Регистрация пользователя.
+- Вход по username/password.
+- Смена пароля.
+- Хранение JWT в браузере.
+- Автоматическое удаление просроченной авторизации из `localStorage`.
+- Роли `USER` и `ADMIN`.
+- Доступ к публичной ленте без авторизации там, где endpoint поддерживает optional user.
+- Персональные функции только с bearer-токеном.
 
-* Kotlin
-* Spring Boot
-* Spring Web
-* Spring Data JPA
-* PostgreSQL
-* Gradle
-* JWT на HMAC-SHA256
+### Авторизация и безопасность
 
-### Frontend
+- Пароли хранятся через BCrypt.
+- Есть поддержка миграции старых SHA-256 паролей: при успешном логине старый hash заменяется на BCrypt.
+- JWT подписывается HMAC SHA-256.
+- JWT имеет срок жизни через `JWT_TTL_SECONDS`.
+- Проверяется минимальная длина `JWT_SECRET` - 32 символа.
+- Bootstrap администратора через `ADMIN_USERNAME` и `ADMIN_PASSWORD`.
+- Админ создается только если обе переменные заданы и пользователя еще нет.
+- `ADMIN_PASSWORD` должен быть не короче 12 символов.
+- Для admin endpoint-ов требуется роль `ADMIN`.
+- Для importer endpoint-ов используется отдельный `IMPORT_TOKEN`.
+- Internal token сравнивается constant-time сравнением.
+- CORS ограничивается `FRONTEND_ORIGIN`.
+- Ошибки API возвращаются в стабильной JSON-форме.
+- Stacktrace и внутренние сообщения не отдаются клиенту через стандартные настройки Spring error.
+- Есть rate-limit interceptor для API-запросов.
+- Есть operation logging filter.
 
-* React
-* TypeScript
-* Vite
-* Nginx
+### Лента и просмотр видео
 
-### Telegram Importer
+- Главная случайная лента `/api/videos/feed`.
+- Персональные рекомендации `/api/videos/recommended`.
+- Популярные видео `/api/videos/popular`.
+- Новые видео `/api/videos/latest`.
+- Избранное `/api/videos/favorites`.
+- История просмотров `/api/videos/history`.
+- Продолжить просмотр `/api/videos/continue-watching`.
+- Поиск `/api/videos/search`.
+- Фильтр по категории `/api/videos/category`.
+- Фильтр по тегу `/api/videos/tag`.
+- Ограничение размеров выдачи через `limit`, `page`, `size`.
+- Поддержка `afterId` для latest.
+- Исключение уже показанных id в recommended через `excludeIds`.
+- Фильтрация скрытых пользователем видео.
+- Фильтрация видео с открытой жалобой от пользователя.
+- В публичной выдаче показываются только `ACTIVE` + `READY`.
 
-* Python
-* Flask
-* Telethon
-* SQLite для локального кэша импорта
+### Поиск и сортировки
 
-### Инфраструктура
+- Текстовый поиск по caption, category и tags.
+- Поиск нормализует пробелы и приводит строку к lowercase.
+- Фильтр по category.
+- Фильтр по tag.
+- Пагинация результата.
+- Сортировки:
+  - `relevance` / default - фактически по дате создания, новые выше;
+  - `views` - по просмотрам;
+  - `likes` - по лайкам;
+  - `oldest` - старые выше;
+  - `rating` - дополнительная сортировка DTO по расчетному рейтингу.
 
-* Docker
-* Docker Compose
-* GitHub Actions
+### Видео DTO
 
-## Структура проекта
+Каждое видео в API отдается с полями:
 
-```text
-TgFeed/
-│
-├── backend/
-│   └── src/main/kotlin/com/tgfeed/
-│       ├── controller/
-│       ├── dto/
-│       ├── model/
-│       ├── repository/
-│       └── service/
-│
-├── web/
-│   └── src/
-│       ├── main.tsx
-│       ├── style.css
-│       └── assets/
-│
-├── telegram-importer/
-│   ├── server.py
-│   ├── importer.py
-│   ├── common.py
-│   ├── login.py
-│   └── list_chats.py
-│
-├── storage/
-│   └── videos/
-│
-├── docker-compose.yml
-├── .env.example
-├── .gitignore
-└── README.md
-```
+- `id`;
+- `url`;
+- `previewUrl`;
+- `telegramMessageId`;
+- `sourceMessageUrl`;
+- `caption`;
+- `views`;
+- `likes`;
+- `favoritesCount`;
+- `reportsCount`;
+- `rating`;
+- `likedByMe`;
+- `viewedByMe`;
+- `favoriteByMe`;
+- `progressSec`;
+- `progressPercent`;
+- `maxProgressSec`;
+- `durationSec`;
+- `category`;
+- `tags`;
+- `status`;
+- `processingStatus`;
+- `aiConfidence`;
+- `categorySource`;
+- `tagsSource`;
+- `createdAt`.
 
-## Что не нужно загружать в GitHub
+### Плеер и frontend-поведение
 
-В репозиторий нельзя добавлять секреты, Telegram-сессию, видео, локальные базы и временные файлы.
+- Видеоплеер для выбранного видео.
+- Список видео рядом с плеером.
+- Переключение между режимами ленты.
+- Автовыбор первого видео при загрузке коллекции.
+- Автоматический переход к следующему видео можно включать/выключать.
+- Сохранение прогресса просмотра.
+- Сохранение прогресса при уходе со страницы через `beforeunload` и `visibilitychange`.
+- Throttle сохранения прогресса, чтобы не слать слишком много запросов.
+- Отправка просмотра с задержкой, чтобы случайное открытие не считалось полноценным просмотром.
+- Обработка ошибок загрузки видео.
+- Локальное определение duration из HTML video metadata.
+- Горячие клавиши:
+  - Space - play/pause;
+  - ArrowRight - следующее видео;
+  - ArrowLeft - предыдущее видео;
+  - `l` - лайк;
+  - `f` - избранное.
+- Сохранение настройки auto-next в `localStorage`.
 
-Пример `.gitignore`:
+### Действия пользователя с видео
 
-```gitignore
-.env
+- Поставить лайк.
+- Добавить или убрать из избранного.
+- Отметить "не интересно".
+- Пожаловаться на видео.
+- Сохранить позицию просмотра.
+- Сохранить максимальную достигнутую позицию.
+- Засчитать просмотр.
+- Открыть оригинальное сообщение Telegram, если есть `sourceMessageUrl`.
 
-*.session
-*.session-journal
-*.session-wal
-*.session-shm
+### Прогресс и retention
 
-storage/videos/*
-!storage/videos/.gitkeep
+- Хранится текущая позиция `positionSec`.
+- Хранится длительность `durationSec`.
+- Хранится максимальная достигнутая позиция `maxPositionSec`.
+- Хранится `startedAt`.
+- Хранится `lastOpenedAt`.
+- Фиксируется completion.
+- Фиксируется `completedAt`.
+- Есть reward-флаги:
+  - `rewarded25`;
+  - `rewarded50`;
+  - `rewarded90`.
+- Есть флаг `quickExitPenalized`.
+- Completion считается через `VideoScoring`.
+- Если backend раньше не знал длительность видео, она может быть обновлена из progress payload.
 
-telegram-importer/data/*
-!telegram-importer/data/.gitkeep
+### Персонализация и рекомендации
 
-telegram-importer/sessions/*
-!telegram-importer/sessions/.gitkeep
+- У пользователя есть preferences по категориям и тегам.
+- Preferences бывают типов `CATEGORY` и `TAG`.
+- Score может расти или падать.
+- Like усиливает предпочтения.
+- Favorite усиливает предпочтения.
+- View учитывается, отдельно учитываются повторные просмотры.
+- Progress reward усиливает предпочтения на порогах просмотра.
+- "Не интересно" понижает предпочтения.
+- Report понижает предпочтения.
+- Negative preferences исключают нежелательные категории и теги из рекомендаций.
+- Recommended строится из нескольких пулов:
+  - персональный пул по любимым категориям;
+  - персональный пул по любимым тегам;
+  - популярные видео;
+  - exploration из новых и случайных видео.
+- Уже просмотренные видео исключаются из recommended.
+- Hidden video исключаются.
+- Видео с открытой жалобой пользователя исключаются.
+- `excludeIds` исключаются.
+- Есть диверсификация:
+  - не больше нескольких подряд видео одной категории;
+  - ограничение повторения первого тега подряд;
+  - deferred-кандидаты возвращаются, если нужно добрать лимит.
 
-**/build/
-**/.gradle/
-**/node_modules/
-**/dist/
+### Статусы видео
 
-.idea/
-.vscode/
-```
+Видео имеет публичный статус:
 
-## Переменные окружения
+- `ACTIVE` - доступно в ленте;
+- `QUARANTINED` - скрыто из публичной ленты после модерации/жалоб;
+- `DELETED` - удалено.
 
-Создайте `.env` на основе `.env.example`:
+Видео имеет processing status:
 
-```powershell
-copy .env.example .env
-```
+- `READY` - готово к показу;
+- `PROCESSING` - находится в обработке;
+- `FAILED` - обработка завершилась ошибкой.
 
-Откройте файл:
+Источник метаданных:
 
-```powershell
-notepad .env
-```
+- `IMPORT` - пришло из Telegram/importer;
+- `AI` - создано или обновлено AI-анализом;
+- `MANUAL` - вручную изменено администратором.
 
-Пример:
+### Медиа и файлы
 
-```env
-# Telegram API
-API_ID=12345678
-API_HASH=your_telegram_api_hash
+- Видео отдаются через `/api/videos/{id}/file`.
+- Preview отдается через `/api/videos/{id}/preview`.
+- Preview имеет:
+  - `Content-Disposition: inline`;
+  - `ETag`;
+  - `Last-Modified`;
+  - public immutable cache на 7 дней;
+  - `Content-Type: image/jpeg`.
+- Content type видео определяется по расширению:
+  - `.mp4` -> `video/mp4`;
+  - `.webm` -> `video/webm`;
+  - `.mov` -> `video/quicktime`;
+  - иначе `application/octet-stream`.
+- Файлы резолвятся через `VideoFileService`.
+- Проверяется существование файлов.
+- При upload считается SHA-256.
+- Дубликаты по SHA-256 отклоняются.
+- При удалении файлы сначала staged, затем финализируются после commit транзакции.
+- При rollback staged-файлы восстанавливаются.
 
-TG_API_ID=12345678
-TG_API_HASH=your_telegram_api_hash
-TG_CHAT_ID=-1001234567890
+Важно: в текущем `VideoController.file()` файл отдается как `FileSystemResource`. Импорт `ResourceRegion` есть, но полноценная ручная HTTP Range-логика в контроллере сейчас не реализована.
 
-# Admin account
-ADMIN_USERNAME=admin
-ADMIN_PASSWORD=admin123
+## Админка
 
-# Internal security
-IMPORT_TOKEN=change-this-import-token
-JWT_SECRET=change-this-long-random-secret
+### Контент-центр
 
-# Database
-POSTGRES_DB=tgfeed
-POSTGRES_USER=tgfeed
-POSTGRES_PASSWORD=tgfeed
+Во frontend есть админский Content Center с вкладками:
 
-# Service URLs inside Docker
-IMPORTER_URL=http://telegram-importer:8090
-BACKEND_URL=http://backend:8080
+- filters;
+- editor;
+- telegram;
+- ai;
+- stats;
+- system.
 
-# Import settings
-IMPORT_LIMIT_PER_RUN=20
-IMPORT_STOP_AFTER_IMPORTED_HITS=5
-```
+Возможности:
 
-Важно: реальные значения `.env` не должны попадать в GitHub.
+- загрузка списка админских видео;
+- фильтрация видео по статусу;
+- фильтрация по проблемам;
+- выбор одного или нескольких видео;
+- редактирование caption;
+- редактирование category;
+- редактирование tags;
+- быстрые категории;
+- быстрые теги;
+- bulk-добавление тега;
+- bulk-удаление тега;
+- bulk-изменение категории;
+- bulk-изменение статуса;
+- bulk-delete;
+- upload видео вручную;
+- запуск AI-анализа выбранных видео;
+- запуск AI-анализа видимой ленты;
+- reprocess отдельного видео;
+- запуск Telegram import;
+- просмотр статуса importer-а;
+- просмотр статистики;
+- просмотр системной диагностики;
+- просмотр и обработка жалоб;
+- просмотр пользователей;
+- смена роли пользователя;
+- удаление пользователя.
 
-## Получение Telegram API ID и API HASH
+### Быстрые категории
 
-1. Откройте:
+В frontend заведены быстрые категории:
 
-   ```text
-   https://my.telegram.org
-   ```
+- Мемы;
+- Люди;
+- Места;
+- Быт;
+- Еда;
+- Игры;
+- Животные;
+- Транспорт;
+- Спорт;
+- Музыка;
+- Другое.
 
-2. Войдите по номеру телефона.
+### Быстрые теги
 
-3. Перейдите в:
+В frontend заведены быстрые теги:
 
-   ```text
-   API Development Tools
-   ```
+- `мемы`;
+- `платформа`;
+- `общага`;
+- `мурино`;
+- `баня`;
+- `молочное`;
+- `мытищи`;
+- `мем-нарезка`;
+- `плохое качество`.
 
-4. Создайте приложение.
+### Причины жалоб
 
-5. Скопируйте:
+В frontend заведены причины:
 
-   ```text
-   api_id
-   api_hash
-   ```
+- Спам;
+- Плохое качество;
+- Дубликат;
+- Не тот тег;
+- Не та категория;
+- Неподходящее видео;
+- Проблема со звуком.
+
+Можно указать custom reason.
+
+### Админские видео
+
+Backend поддерживает:
+
+- список видео с пагинацией;
+- фильтр `status`;
+- фильтр `issue`;
+- обновление metadata одного видео;
+- обновление status одного видео;
+- upload видео;
+- reprocess одного видео;
+- получение счетчиков причин жалоб по видео;
+- удаление одного видео;
+- bulk delete до 100 видео;
+- bulk metadata update до 100 видео;
+- bulk AI analyze до 100 видео.
+
+Фильтры проблем `issue`:
+
+- `no_category`;
+- `no_tags`;
+- `no_preview`;
+- `no_duration`;
+- `ai_review`;
+- `failed`;
+- `quarantined`.
+
+### Жалобы и модерация
+
+- Пользователь может создать одну открытую жалобу на видео.
+- Повторная открытая жалоба того же пользователя на то же видео возвращает conflict.
+- Жалоба хранит reason до 200 символов.
+- Жалоба имеет status:
+  - `OPEN`;
+  - `CLOSED`;
+  - `REJECTED`.
+- Админ может смотреть жалобы по статусу.
+- Админ видит:
+  - id жалобы;
+  - videoId;
+  - userId;
+  - reason;
+  - status;
+  - createdAt;
+  - caption видео;
+  - previewUrl;
+  - category;
+  - tags;
+  - resolution;
+  - resolvedAt;
+  - reasonCounts по видео.
+- Админ может закрыть жалобу.
+- Админ может отклонить жалобу.
+- При закрытии/отклонении можно сохранить resolution.
+- При достижении `QUARANTINE_REPORT_THRESHOLD` открытых жалоб активное видео автоматически переводится в `QUARANTINED`.
+
+### Пользователи
+
+- Админ может получить список пользователей.
+- Админ может изменить роль пользователя.
+- Админ может удалить пользователя.
+- Админ не может удалить сам себя.
+- При удалении пользователя удаляются связанные пользовательские данные через `UserDataService`.
+
+### Статистика
+
+Админская статистика включает:
+
+- общее количество видео;
+- количество пользователей;
+- общее количество просмотров;
+- количество лайков;
+- количество избранного;
+- количество жалоб;
+- новые видео сегодня;
+- новые видео за неделю;
+- средняя длительность;
+- среднее количество лайков на видео;
+- топ категорий;
+- топ тегов;
+- топ видео по просмотрам;
+- топ видео по лайкам;
+- топ видео по рейтингу;
+- топ видео по избранному;
+- спорные видео;
+- retention;
+- статистика импортов;
+- сводка проблем.
+
+Retention включает:
+
+- average progress percent;
+- completion rate percent;
+- quick exit rate percent.
+
+Import stats включает:
+
+- downloaded;
+- registered;
+- duplicates;
+- errors;
+- previewed;
+- withoutPreview;
+- withoutCategory;
+- withoutTags.
+
+Problems summary включает:
+
+- withoutPreview;
+- withoutDuration;
+- withoutCategory;
+- withoutTags;
+- quarantined;
+- failedProcessing.
+
+Дополнительные endpoint-ы аналитики:
+
+- views by day;
+- users by day;
+- category analytics.
+
+Category analytics включает:
+
+- название категории;
+- количество видео;
+- просмотры;
+- лайки;
+- избранное;
+- жалобы;
+- средний рейтинг;
+- средний процент прогресса.
+
+### System diagnostics
+
+Админская диагностика показывает:
+
+- backend status;
+- database status;
+- importer status;
+- Ollama status;
+- storage directory;
+- usable bytes;
+- total bytes;
+- configured max bytes;
+- file count;
+- database video count;
+- orphan files;
+- missing files.
+
+Диагностика проверяет PostgreSQL через `select 1`, importer через `/health`, Ollama через configured URL и файловое хранилище через `VideoFileService`/filesystem.
+
+## Telegram importer
+
+Importer отвечает за Telegram-сессию, импорт, preview, AI metadata и локальное состояние задач.
+
+### Отдельные скрипты importer-а
+
+- `login.py` - авторизация persistent Telegram-сессии.
+- `list_chats.py` - вывод доступных чатов для выбора `TELEGRAM_CHAT`.
+- `importer.py` - CLI-импорт.
+- `server.py` - Flask HTTP-сервис importer-а.
+- `common.py` - конфигурация, SQLite, lock, Telethon client, helpers.
+
+### Importer HTTP
+
+- `GET /health` - health без import token.
+- `POST /import` - импорт с `limit` и `mode`.
+- `POST /import/scheduled` - scheduled incremental import.
+- `POST /retry-failed` - повтор failed jobs.
+- `POST /analyze-existing` - анализ уже загруженных видео.
+- `POST /reprocess-existing` - повторный анализ и preview для существующих видео.
+- `POST /cleanup` - удаление старых временных файлов.
+
+Все endpoint-ы кроме `/health` требуют `X-Import-Token`.
+
+### Import modes
+
+- `incremental` - идет по новым сообщениям и останавливается после серии уже импортированных сообщений.
+- `full` - проходит заданный лимит без early stop по imported streak.
+- `retry` - используется при `/retry-failed`.
+
+### Import job lifecycle
+
+В SQLite `import_jobs` используются статусы:
+
+- `DOWNLOADING`;
+- `PROCESSING`;
+- `READY`;
+- `FAILED`.
+
+Importer хранит:
+
+- message id;
+- status;
+- file name;
+- file hash;
+- size bytes;
+- attempts;
+- last error;
+- updated at.
+
+Также есть:
+
+- `imported_messages` для совместимости/быстрой проверки READY;
+- `import_lock`, чтобы не запускать два импорта одновременно.
+
+Если импорт уже идет, новый запуск возвращает `status: busy`.
+
+### Что делает импорт одного сообщения
+
+1. Проверяет, что сообщение содержит видео.
+2. Берет duration, original file name и size из Telegram metadata.
+3. Проверяет `MAX_VIDEO_SIZE_MB`.
+4. Проверяет свободное место на диске.
+5. Проверяет `MAX_STORAGE_BYTES`, если лимит включен.
+6. Создает безопасное имя вида `tg_{messageId}.{extension}`.
+7. Создает/обновляет job в SQLite.
+8. Скачивает файл во временный `.{name}.part`.
+9. После успешной загрузки атомарно переименовывает `.part` в итоговый файл.
+10. Считает SHA-256.
+11. Переводит job в `PROCESSING`.
+12. Генерирует preview через ffmpeg.
+13. Определяет duration через ffprobe, если Telegram не дал duration.
+14. Отправляет preview в Ollama для короткого описания.
+15. Классифицирует описание в category/tags/confidence.
+16. Отправляет видео в backend `/internal`.
+17. Переводит job в `READY` или `FAILED`.
+18. Пишет structured logs.
+
+### AI metadata importer-а
+
+Разрешенные категории:
+
+- Мемы;
+- Люди;
+- Места;
+- Быт;
+- Еда;
+- Игры;
+- Животные;
+- Транспорт;
+- Спорт;
+- Музыка;
+- Другое.
+
+Ollama используется для описания preview одним коротким предложением на русском. Затем локальные `CATEGORY_RULES` подбирают категорию и теги по ключевым словам. Если уверенность ниже 0.45, категория нормализуется в `Другое`.
+
+Fallback tag: `видео`.
+
+### Preview и media processing
+
+- Preview создается командой `ffmpeg`.
+- Кадр берется примерно с 1-й секунды.
+- Preview сохраняется как `preview_{identity}.jpg`.
+- Для reprocess используется имя `preview_re_{videoId}.jpg`.
+- Duration определяется через `ffprobe`.
+- Старые временные файлы `.part`, `.tmp` и `.tmp.*` удаляются cleanup-ом.
+
+### Backend registration
+
+Importer отправляет в backend:
+
+- `telegramMessageId`;
+- `storedFileName`;
+- `originalFileName`;
+- `sourceChatId`;
+- `sourceMessageUrl`;
+- `sizeBytes`;
+- `durationSec`;
+- `previewFileName`;
+- `caption`;
+- `category`;
+- `tags`;
+- `fileHash`;
+- `aiConfidence`.
+
+Backend делает регистрацию идемпотентной:
+
+- сначала проверяет `telegramMessageId`;
+- затем проверяет реальный SHA-256 файла;
+- сверяет переданный `fileHash`, если он есть;
+- проверяет дубликаты по `fileHash`;
+- сохраняет video как `READY`.
+
+## Backend API
+
+### Auth
+
+| Method | Path | Назначение |
+| --- | --- | --- |
+| `POST` | `/api/auth/register` | Регистрация пользователя |
+| `POST` | `/api/auth/login` | Логин |
+| `POST` | `/api/auth/change-password` | Смена пароля авторизованного пользователя |
+
+### Videos
+
+| Method | Path | Назначение |
+| --- | --- | --- |
+| `GET` | `/api/videos/{id}/preview` | Получить JPEG-preview |
+| `GET` | `/api/videos/{id}/file` | Получить видеофайл |
+| `GET` | `/api/videos/feed` | Случайная лента |
+| `GET` | `/api/videos/popular` | Популярные видео |
+| `GET` | `/api/videos/recommended` | Персональные рекомендации |
+| `GET` | `/api/videos/latest` | Новые видео |
+| `GET` | `/api/videos/favorites` | Избранное пользователя |
+| `GET` | `/api/videos/history` | История просмотров |
+| `GET` | `/api/videos/continue-watching` | Продолжить просмотр |
+| `GET` | `/api/videos/search` | Поиск и фильтры |
+| `GET` | `/api/videos/category` | Видео по категории |
+| `GET` | `/api/videos/tag` | Видео по тегу |
+| `POST` | `/api/videos/{id}/progress` | Сохранить прогресс |
+| `POST` | `/api/videos/{id}/like` | Лайк |
+| `POST` | `/api/videos/{id}/favorite` | Toggle избранного |
+| `POST` | `/api/videos/{id}/not-interested` | Скрыть из рекомендаций |
+| `POST` | `/api/videos/{id}/report` | Пожаловаться |
+| `POST` | `/api/videos/{id}/view` | Засчитать просмотр |
+
+### Admin videos
+
+| Method | Path | Назначение |
+| --- | --- | --- |
+| `GET` | `/api/admin/videos` | Админский список видео |
+| `PATCH` | `/api/admin/videos/{id}` | Обновить caption/category/tags |
+| `PATCH` | `/api/admin/videos/{id}/status` | Обновить status |
+| `POST` | `/api/admin/videos/upload` | Upload видео |
+| `POST` | `/api/admin/videos/{id}/reprocess` | Повторный AI-анализ одного видео |
+| `GET` | `/api/admin/videos/{id}/report-reasons` | Счетчики причин жалоб |
+| `DELETE` | `/api/admin/videos/{id}` | Удалить видео |
+| `POST` | `/api/admin/videos/bulk-delete` | Массовое удаление |
+| `PATCH` | `/api/admin/videos/bulk-meta` | Массовое изменение metadata/status |
+| `POST` | `/api/admin/videos/ai-analyze` | AI-анализ списка видео |
+
+### Admin import
+
+| Method | Path | Назначение |
+| --- | --- | --- |
+| `GET` | `/api/admin/import/telegram/health` | Проверить importer |
+| `POST` | `/api/admin/telegram/import` | Запустить Telegram import |
+| `POST` | `/api/admin/import/telegram` | То же самое, альтернативный путь |
+
+### Admin reports
+
+| Method | Path | Назначение |
+| --- | --- | --- |
+| `GET` | `/api/admin/reports` | Список жалоб по статусу |
+| `POST` | `/api/admin/reports/{id}/close` | Закрыть жалобу |
+| `POST` | `/api/admin/reports/{id}/reject` | Отклонить жалобу |
+
+### Admin users
+
+| Method | Path | Назначение |
+| --- | --- | --- |
+| `GET` | `/api/admin/users` | Список пользователей |
+| `PATCH` | `/api/admin/users/{id}/role` | Изменить роль |
+| `DELETE` | `/api/admin/users/{id}` | Удалить пользователя |
+
+### Admin stats
+
+| Method | Path | Назначение |
+| --- | --- | --- |
+| `GET` | `/api/admin/stats` | Общая статистика |
+| `GET` | `/api/admin/stats/views-by-day` | Просмотры по дням |
+| `GET` | `/api/admin/stats/users-by-day` | Регистрации и активные пользователи по дням |
+| `GET` | `/api/admin/stats/categories` | Аналитика категорий |
+
+### Admin system
+
+| Method | Path | Назначение |
+| --- | --- | --- |
+| `GET` | `/api/admin/system` | Системная диагностика |
+
+### Internal
+
+| Method | Path | Назначение |
+| --- | --- | --- |
+| `POST` | `/internal` | Регистрация импортированного видео |
+| `POST` | `/internal/import-runs` | Сохранение метрик запуска importer-а |
+
+## База данных
+
+### Основные таблицы PostgreSQL
+
+- `users` - пользователи.
+- `videos` - видео и metadata.
+- `video_likes` - лайки.
+- `video_views` - уникальные просмотры пользователя по видео.
+- `video_view_events` - события повторных просмотров.
+- `video_favorites` - избранное.
+- `video_progress` - прогресс просмотра.
+- `video_reports` - жалобы.
+- `user_preferences` - персональные веса категорий/тегов.
+- `hidden_videos` - "не интересно".
+- `import_runs` - агрегированные метрики импортов.
+
+### Ограничения и индексы
+
+- Unique username.
+- Unique `telegram_message_id`.
+- Unique `file_hash`.
+- Unique like `(user_id, video_id)`.
+- Unique favorite `(user_id, video_id)`.
+- Unique progress `(user_id, video_id)`.
+- Unique hidden video `(user_id, video_id)`.
+- Unique open report через partial index.
+- Unique preference `(user_id, type, value)`.
+- Индексы по дате видео, category, status, processing status.
+- Индексы по user/video для likes/views/progress/reports/preferences.
+- Индекс по `video_view_events.watched_at`.
+- Индекс по `import_runs.created_at`.
+- Foreign keys с `ON DELETE CASCADE`.
+
+### Миграции
+
+- `V1__initial_schema.sql` - основная схема.
+- `V2__upgrade_existing_schema.sql` - upgrade старой схемы, добавление новых колонок/таблиц/индексов.
+- `V3__cascade_foreign_keys.sql` - переустановка FK с cascade.
+
+Hibernate работает с `ddl-auto: validate`, схема должна соответствовать миграциям.
+
+## Конфигурация
+
+Основной шаблон - `.env.example`.
+
+Обязательные значения для первого запуска:
+
+- `POSTGRES_PASSWORD`;
+- `JWT_SECRET`;
+- `IMPORT_TOKEN`;
+- `TELEGRAM_API_ID`;
+- `TELEGRAM_API_HASH`;
+- `TELEGRAM_CHAT`.
+
+Опциональные/важные значения:
+
+- `POSTGRES_DB`;
+- `POSTGRES_USER`;
+- `ADMIN_USERNAME`;
+- `ADMIN_PASSWORD`;
+- `IMPORTER_URL`;
+- `BACKEND_URL`;
+- `OLLAMA_URL`;
+- `OLLAMA_MODEL`;
+- `IMPORT_LIMIT_PER_RUN`;
+- `IMPORT_STOP_AFTER_IMPORTED_HITS`;
+- `MAX_VIDEO_SIZE_MB`;
+- `MAX_UPLOAD_SIZE`;
+- `MAX_STORAGE_BYTES`;
+- `AUTO_IMPORT_ENABLED`;
+- `AUTO_IMPORT_INTERVAL_SECONDS`;
+- `JWT_TTL_SECONDS`;
+- `FRONTEND_ORIGIN`;
+- `QUARANTINE_REPORT_THRESHOLD`;
+- `RATE_LIMIT_WINDOW_SECONDS`;
+
+`MAX_STORAGE_BYTES=0` отключает configured quota.
 
 ## Первый запуск
 
-В корне проекта:
+Требования:
 
-```powershell
-cd D:\TgFeed
-docker compose up -d --build
-```
+- Docker Desktop с Compose;
+- Telegram API ID/hash;
+- Ollama-compatible vision model, если нужен AI-анализ metadata;
+- ffmpeg/ffprobe внутри importer image.
 
-После запуска сервисы доступны здесь:
+1. Создать локальный `.env`:
 
-```text
-Frontend:          http://localhost:5173
-Backend API:       http://localhost:8080
-Telegram Importer: http://localhost:8090
-PostgreSQL:        localhost:5432
-```
-
-## Авторизация Telegram Importer
-
-Перед импортом нужно один раз войти в Telegram:
-
-```powershell
-docker compose run --rm telegram-importer python login.py
-```
-
-Введите номер телефона и код из Telegram.
-
-Проверить список чатов:
-
-```powershell
-docker compose run --rm telegram-importer python list_chats.py
-```
-
-Проверить, что importer работает:
-
-```powershell
-Invoke-RestMethod http://localhost:8090/health
-```
-
-Ожидаемый ответ:
-
-```text
-status: ok
-chatConfigured: True
-```
-
-## Веб-приложение
-
-Откройте:
-
-```text
-http://localhost:5173
-```
-
-Доступны два режима:
-
-* просмотр без входа;
-* вход/регистрация пользователя.
-
-Администратор создаётся автоматически из `.env`:
-
-```env
-ADMIN_USERNAME=admin
-ADMIN_PASSWORD=admin123
-```
-
-По умолчанию:
-
-```text
-Логин: admin
-Пароль: admin123
-```
-
-Обычные пользователи могут регистрироваться через форму регистрации.
-
-## Роли
-
-### USER
-
-Обычный пользователь может:
-
-* смотреть публичную ленту;
-* входить в аккаунт;
-* ставить лайки;
-* иметь личную историю просмотров;
-* видеть свои состояния `likedByMe` и `viewedByMe`.
-
-### ADMIN
-
-Администратор может всё, что пользователь, а также:
-
-* запускать импорт видео из Telegram;
-* обновлять ленту после импорта.
-
-Кнопка `Загрузить из Telegram` показывается только пользователю с ролью `ADMIN`.
-
-## JWT
-
-После входа или регистрации backend возвращает JWT:
-
-```json
-{
-  "token": "...",
-  "username": "admin",
-  "role": "ADMIN",
-  "expiresAt": 1760000000
-}
-```
-
-Frontend хранит токен в `localStorage`.
-
-Если срок действия токена истёк, frontend удаляет сессию и просит войти заново.
-
-## Основные API
-
-### Регистрация
-
-```http
-POST /api/auth/register
-```
-
-Тело запроса:
-
-```json
-{
-  "username": "user1",
-  "password": "1234"
-}
-```
-
-Ответ:
-
-```json
-{
-  "token": "...",
-  "username": "user1",
-  "role": "USER",
-  "expiresAt": 1760000000
-}
-```
-
-### Вход
-
-```http
-POST /api/auth/login
-```
-
-Тело запроса:
-
-```json
-{
-  "username": "admin",
-  "password": "admin123"
-}
-```
-
-### Получить ленту
-
-```http
-GET /api/videos/feed?limit=8
-```
-
-Можно без авторизации. Если передать JWT, backend дополнительно вернёт `likedByMe` и `viewedByMe`.
-
-### Получить файл видео
-
-```http
-GET /api/videos/{id}/file
-```
-
-### Поставить лайк
-
-```http
-POST /api/videos/{id}/like
-Authorization: Bearer <token>
-```
-
-### Засчитать просмотр
-
-```http
-POST /api/videos/{id}/view
-Authorization: Bearer <token>
-```
-
-### Запустить импорт из Telegram
-
-```http
-POST /api/admin/import/telegram
-Authorization: Bearer <admin-token>
-```
-
-Только для `ADMIN`.
-
-## Импорт видео
-
-### Через интерфейс
-
-1. Войдите как `ADMIN`.
-2. Нажмите:
-
-   ```text
-   Загрузить из Telegram
-   ```
-3. После завершения нажмите:
-
-   ```text
-   Обновить ленту
+   ```powershell
+   Copy-Item .env.example .env
    ```
 
-### Через PowerShell
+2. Заполнить обязательные значения.
 
-Маленький тестовый импорт:
+3. Поднять PostgreSQL:
 
-```powershell
-Invoke-RestMethod -Method POST http://localhost:8090/import `
-  -Headers @{"X-Import-Token"="change-this-import-token"} `
-  -ContentType "application/json" `
-  -Body '{"limit":5,"mode":"incremental"}'
-```
+   ```powershell
+   docker compose up -d postgres
+   ```
 
-Импорт побольше:
+4. Авторизовать Telegram-сессию:
 
-```powershell
-Invoke-RestMethod -Method POST http://localhost:8090/import `
-  -Headers @{"X-Import-Token"="change-this-import-token"} `
-  -ContentType "application/json" `
-  -Body '{"limit":100,"mode":"full"}'
-```
+   ```powershell
+   docker compose run --rm telegram-importer python login.py
+   ```
 
-Важно: `limit` — это количество сообщений Telegram-чата, которые importer просмотрит, а не количество видео. Если указать `limit: 100`, importer просмотрит 100 сообщений и скачает только те, где есть видео.
+5. Посмотреть чаты и выбрать `TELEGRAM_CHAT`:
 
-## Локальные данные
+   ```powershell
+   docker compose run --rm telegram-importer python list_chats.py
+   ```
 
-Видео хранятся здесь:
+6. Запустить весь стек:
 
-```text
-storage/videos/
-```
+   ```powershell
+   docker compose up -d --build
+   docker compose ps
+   ```
 
-Кэш импортера хранится здесь:
+Адреса:
 
-```text
-telegram-importer/data/
-```
+- frontend: `http://localhost:5173`;
+- backend: `http://localhost:8080`;
+- importer health: `http://localhost:8090/health`.
 
-Telegram-сессия хранится здесь:
+## Импорт
 
-```text
-telegram-importer/sessions/
-```
+Через админку:
 
-Эти данные не нужно коммитить в GitHub.
+- открыть Content Center;
+- перейти во вкладку Telegram;
+- проверить importer health;
+- запустить import.
 
-## Логи
-
-Backend:
+Через importer напрямую:
 
 ```powershell
-docker compose logs -f backend
+$headers = @{ 'X-Import-Token' = $env:IMPORT_TOKEN }
+Invoke-RestMethod -Method Post http://localhost:8090/import -Headers $headers -ContentType application/json -Body '{"limit":100,"mode":"incremental"}'
+Invoke-RestMethod -Method Post http://localhost:8090/retry-failed -Headers $headers -ContentType application/json -Body '{"limit":50}'
 ```
 
-Frontend/Nginx:
+Через backend admin proxy:
 
 ```powershell
-docker compose logs -f web
+Invoke-RestMethod -Method Post http://localhost:8080/api/admin/import/telegram -Headers @{ Authorization = "Bearer $token" } -ContentType application/json -Body '{"limit":100,"mode":"incremental"}'
 ```
 
-Telegram Importer:
+## Backup и restore
+
+Создать backup PostgreSQL + media/import-state:
 
 ```powershell
-docker compose logs -f telegram-importer
+.\scripts\backup.ps1
 ```
 
-PostgreSQL:
+Восстановить backup:
 
 ```powershell
-docker compose logs -f postgres
+.\scripts\restore.ps1 -BackupDirectory .\backups\20260714-120000 -ConfirmDataReplacement
 ```
 
-## Полная пересборка
+Restore должен выполняться только в нужный TGFeed stack, потому что он заменяет данные.
+
+## Проверка
+
+Скрипт общей локальной проверки:
 
 ```powershell
-cd D:\TgFeed
-
-docker compose down --remove-orphans
-
-docker compose build --no-cache --progress=plain
-
-docker compose up -d
-
-docker compose ps
+.\scripts\verify.ps1
 ```
 
-Проверка:
+Он запускает:
+
+- `docker compose config --quiet`;
+- backend tests;
+- frontend build;
+- Python compile для importer-а.
+
+Отдельно:
 
 ```powershell
-Invoke-RestMethod http://localhost:8090/health
-Invoke-RestMethod http://localhost:8080/api/videos/feed?limit=3
+cd backend
+.\gradlew.bat test --no-daemon
 ```
-
-После обновления frontend откройте сайт и нажмите:
-
-```text
-Ctrl + Shift + R
-```
-
-## Если backend падает после изменения моделей
-
-Если были добавлены новые таблицы (`users`, `video_likes`, обновлённые `video_views`) и старая база мешает запуску, для разработки можно снести volume базы:
 
 ```powershell
-docker compose down -v
-docker compose up -d --build
+cd web
+npm run build
 ```
-
-Внимание: `down -v` удаляет PostgreSQL-данные: пользователей, лайки, просмотры и записи видео в базе.
-
-Видео-файлы в `storage/videos` останутся, если это обычная папка проекта.
-
-## Очистка базы и повторный импорт
-
-Зайти в PostgreSQL:
 
 ```powershell
-docker compose exec postgres psql -U tgfeed -d tgfeed
+python -m py_compile telegram-importer\common.py telegram-importer\importer.py telegram-importer\server.py
 ```
 
-Посмотреть таблицы:
+## Логи и ошибки
 
-```sql
-\dt
-```
+- Importer пишет JSON-like structured logs.
+- Backend имеет operation logging filter.
+- В логах используются operation, status, duration, user/video identifiers там, где они известны.
+- Пароли, bearer token, import token и Telegram session data намеренно не логируются.
 
-Очистить видео, просмотры и лайки:
+HTTP-статусы ожидаемых ошибок:
 
-```sql
-TRUNCATE TABLE video_views, video_likes, videos RESTART IDENTITY CASCADE;
-```
+- `400` - validation/bad request;
+- `401` - unauthorized;
+- `403` - forbidden;
+- `404` - not found;
+- `409` - conflict;
+- `502` - external service/importer/AI failure;
+- `500` - unexpected internal error.
 
-Если хотите удалить пользователей тоже:
+## Что стоит улучшить дальше
 
-```sql
-TRUNCATE TABLE video_views, video_likes, videos, users RESTART IDENTITY CASCADE;
-```
-
-Выйти:
-
-```sql
-\q
-```
-
-Очистить файлы:
-
-```powershell
-Remove-Item .\storage\videos\* -Force
-Remove-Item .\telegram-importer\data\* -Force
-```
-
-Перезапустить сервисы:
-
-```powershell
-docker compose restart backend telegram-importer
-```
-
-Запустить импорт заново:
-
-```powershell
-Invoke-RestMethod -Method POST http://localhost:8090/import `
-  -Headers @{"X-Import-Token"="change-this-import-token"} `
-  -ContentType "application/json" `
-  -Body '{"limit":50,"mode":"full"}'
-```
-
-## Ошибка `database is locked`
-
-Ошибка:
-
-```text
-sqlite3.OperationalError: database is locked
-```
-
-Причина: несколько импортов одновременно используют одну Telegram SQLite-сессию.
-
-Решение:
-
-```powershell
-docker compose restart telegram-importer
-```
-
-Если не помогло:
-
-```powershell
-docker compose stop telegram-importer
-Remove-Item .\telegram-importer\sessions\*.session-journal -Force -ErrorAction SilentlyContinue
-Remove-Item .\telegram-importer\sessions\*.session-wal -Force -ErrorAction SilentlyContinue
-Remove-Item .\telegram-importer\sessions\*.session-shm -Force -ErrorAction SilentlyContinue
-docker compose up -d telegram-importer
-```
-
-Не удаляйте основной `.session`, иначе нужно будет заново входить в Telegram.
-
-## Если видео не появляются
-
-Проверьте, что importer и backend видят одну и ту же папку `/videos`:
-
-```powershell
-docker compose exec telegram-importer sh -c "ls -la /videos | head"
-docker compose exec backend sh -c "ls -la /videos | head"
-```
-
-У обоих сервисов в `docker-compose.yml` должен быть общий volume:
-
-```yaml
-volumes:
-  - ./storage/videos:/videos
-```
-
-## Если в группе видео больше, чем скачалось
-
-`limit` в importer — это количество сообщений, а не количество видео.
-
-Например:
-
-```json
-{
-  "limit": 282
-}
-```
-
-означает: проверить 282 последних сообщения. Если среди них 129 видео, будет скачано 129 видео.
-
-Чтобы пройти глубже по истории:
-
-```powershell
-Invoke-RestMethod -Method POST http://localhost:8090/import `
-  -Headers @{"X-Import-Token"="change-this-import-token"} `
-  -ContentType "application/json" `
-  -Body '{"limit":1000,"mode":"full"}'
-```
-
-## GitHub Actions
-
-Создайте файл:
-
-```text
-.github/workflows/build.yml
-```
-
-Содержимое:
-
-```yaml
-name: Build TGFeed
-
-on:
-  push:
-    branches: [ "main" ]
-  pull_request:
-    branches: [ "main" ]
-
-jobs:
-  backend:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: backend
-    steps:
-      - uses: actions/checkout@v4
-      - name: Build backend Docker image
-        run: docker build -t tgfeed-backend-test .
-
-  web:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: web
-    steps:
-      - uses: actions/checkout@v4
-      - name: Build web Docker image
-        run: docker build -t tgfeed-web-test .
-
-  importer:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: telegram-importer
-    steps:
-      - uses: actions/checkout@v4
-      - name: Build importer Docker image
-        run: docker build -t tgfeed-importer-test .
-```
-
-GitHub Actions проверяет сборку, но не должен запускать реальный импорт Telegram. Не добавляйте туда `.env`, Telegram API keys или `.session`.
-
-## GitHub
-
-Первый коммит:
-
-```powershell
-cd D:\TgFeed
-
-git init
-git add .
-git commit -m "Initial TGFeed version"
-```
-
-Добавить удалённый репозиторий:
-
-```powershell
-git remote add origin https://github.com/YOUR_USERNAME/TgFeed.git
-git branch -M main
-git push -u origin main
-```
-
-Если ошиблись с origin:
-
-```powershell
-git remote remove origin
-git remote add origin https://github.com/YOUR_USERNAME/TgFeed.git
-```
-
-Проверить:
-
-```powershell
-git remote -v
-```
-
-## Ограничения
-
-* Проект рассчитан на один Telegram-чат.
-* Видео хранятся локально.
-* Telegram-сессия локальная.
-* Большие видео могут занимать много места.
-* GitHub не предназначен для хранения скачанных видео.
-* Импорт не нужно запускать несколько раз одновременно.
-* Для полноценного продакшена нужен VPS, домен, HTTPS и нормальная защита секретов.
-
-## Возможные улучшения
-
-* Поддержка нескольких Telegram-чатов.
-* Удаление видео через интерфейс.
-* Админ-панель управления пользователями.
-* Смена пароля.
-* Обновление JWT через refresh token.
-* Автоматический импорт по расписанию.
-* Генерация превью.
-* Генерация названий через AI.
-* Поиск по видео.
-* Теги и категории.
-* Деплой на VPS.
-* HTTPS через Caddy или Nginx.
+- Разбить большой `web/src/main.tsx` на компоненты, hooks, API client и типы.
+- Зафиксировать frontend-зависимости вместо `latest`.
+- Реализовать полноценную HTTP Range-отдачу видео, если нужна надежная перемотка больших файлов.
+- Заменить ручную JWT-сборку/парсинг на библиотеку или более строгую реализацию через JSON serializer.
+- Добавить frontend unit/e2e smoke tests.
+- Добавить importer unit tests.
+- Добавить CI для backend, frontend, importer и compose config.
+- Нормализовать tags в отдельную таблицу или PostgreSQL array/jsonb, если поиск/аналитика тегов будут расти.
+- Почистить служебные/старые файлы и убедиться, что `__pycache__`, `.env`, логи и локальные session/data не попадают в git.

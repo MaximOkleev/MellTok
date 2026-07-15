@@ -1,14 +1,15 @@
 package com.tgfeed.controller
 
 import com.tgfeed.dto.TelegramImportRequest
+import com.tgfeed.exception.ExternalServiceException
+import com.tgfeed.model.ImportRun
+import com.tgfeed.repository.ImportRunRepository
 import com.tgfeed.service.AuthService
+import jakarta.validation.Valid
 import org.springframework.beans.factory.annotation.Value
-import org.springframework.http.HttpEntity
-import org.springframework.http.HttpHeaders
-import org.springframework.http.HttpMethod
-import org.springframework.http.MediaType
-import org.springframework.http.ResponseEntity
+import org.springframework.http.*
 import org.springframework.web.bind.annotation.*
+import org.springframework.web.client.RestClientException
 import org.springframework.web.client.RestTemplate
 
 @RestController
@@ -16,59 +17,58 @@ import org.springframework.web.client.RestTemplate
 class AdminController(
     private val authService: AuthService,
     private val restTemplate: RestTemplate,
-    @Value("\${importer.url:http://telegram-importer:8090}") private val importerUrl: String,
-    @Value("\${importer.token:change-this-import-token}") private val importToken: String
+    private val importRuns: ImportRunRepository,
+    @Value("\${importer.url}") private val importerUrl: String,
+    @Value("\${importer.token}") private val importToken: String
 ) {
-
     @GetMapping("/import/telegram/health")
-    fun telegramHealth(
-        @RequestHeader("Authorization", required = false) authorization: String?
-    ): ResponseEntity<Any> {
-        return try {
-            authService.requireAdmin(authorization)
-
-            val response = restTemplate.getForObject(
-                "${importerUrl.trimEnd('/')}/health",
-                Map::class.java
-            ) ?: emptyMap<String, Any>()
-
-            ResponseEntity.ok(response)
-
-        } catch (e: Exception) {
-            ResponseEntity.status(500)
-                .body(mapOf("error" to (e.message ?: "Importer health failed")))
+    fun telegramHealth(@RequestHeader("Authorization", required = false) authorization: String?): Map<*, *> {
+        authService.requireAdmin(authorization)
+        return external("Importer health check failed") {
+            restTemplate.getForObject("${importerUrl.trimEnd('/')}/health", Map::class.java) ?: emptyMap<String, Any>()
         }
     }
 
     @PostMapping(value = ["/telegram/import", "/import/telegram"])
     fun runImport(
         @RequestHeader("Authorization", required = false) authorization: String?,
-        @RequestBody(required = false) request: TelegramImportRequest?
-    ): ResponseEntity<Any> {
-        return try {
-            authService.requireAdmin(authorization)
-
-            val headers = HttpHeaders()
-            headers.contentType = MediaType.APPLICATION_JSON
-            headers.set("X-Import-Token", importToken)
-
-            val body = mapOf(
-                "limit" to (request?.limit ?: 20),
-                "mode" to (request?.mode ?: "incremental")
-            )
-
-            val response = restTemplate.exchange(
+        @Valid @RequestBody(required = false) request: TelegramImportRequest?
+    ): Map<*, *> {
+        authService.requireAdmin(authorization)
+        val mode = request?.mode ?: "incremental"
+        val response = external("Telegram import failed") {
+            restTemplate.exchange(
                 "${importerUrl.trimEnd('/')}/import",
                 HttpMethod.POST,
-                HttpEntity(body, headers),
+                HttpEntity(
+                    mapOf("limit" to (request?.limit ?: 20), "mode" to mode),
+                    HttpHeaders().apply {
+                        contentType = MediaType.APPLICATION_JSON
+                        set("X-Import-Token", importToken)
+                    }
+                ),
                 Map::class.java
-            )
-
-            ResponseEntity.ok(response.body)
-
-        } catch (e: Exception) {
-            ResponseEntity.status(500)
-                .body(mapOf("error" to (e.message ?: "Importer failed")))
+            ).body ?: emptyMap<String, Any>()
         }
+        importRuns.save(
+            ImportRun(
+                mode = mode,
+                downloaded = response.number("downloaded"),
+                registered = response.number("registered", "imported"),
+                skipped = response.number("skipped", "duplicates"),
+                errors = response.number("errors"),
+                previewed = response.number("previewed")
+            )
+        )
+        return response
+    }
+
+    private fun Map<*, *>.number(vararg names: String): Int =
+        names.firstNotNullOfOrNull { (this[it] as? Number)?.toInt() } ?: 0
+
+    private fun <T> external(message: String, block: () -> T): T = try {
+        block()
+    } catch (_: RestClientException) {
+        throw ExternalServiceException(message)
     }
 }

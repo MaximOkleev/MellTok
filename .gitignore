@@ -16,5 +16,8 @@ telegram-importer/sessions/*
 **/.gradle/
 **/node_modules/
 **/dist/
+**/__pycache__/
+**/.kotlin/
+*.pyc
 .idea/
 .vscode/

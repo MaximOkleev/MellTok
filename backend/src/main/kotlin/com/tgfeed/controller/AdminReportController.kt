@@ -1,71 +1,70 @@
 package com.tgfeed.controller
 
 import com.tgfeed.dto.AdminVideoReportDto
+import com.tgfeed.dto.ResolveReportRequest
+import com.tgfeed.exception.NotFoundException
+import com.tgfeed.exception.ValidationException
 import com.tgfeed.model.VideoReportStatus
 import com.tgfeed.repository.VideoReportRepository
 import com.tgfeed.repository.VideoRepository
 import com.tgfeed.service.AuthService
-import org.springframework.http.ResponseEntity
+import jakarta.validation.Valid
 import org.springframework.web.bind.annotation.*
+import java.time.Instant
 
 @RestController
 @RequestMapping("/api/admin/reports")
 class AdminReportController(
     private val authService: AuthService,
-    private val videoReportRepository: VideoReportRepository,
-    private val videoRepository: VideoRepository
+    private val reports: VideoReportRepository,
+    private val videos: VideoRepository
 ) {
     @GetMapping
     fun reports(
-        @RequestHeader("Authorization", required = false) authorization: String?
-    ): ResponseEntity<Any> {
-        return try {
-            authService.requireAdmin(authorization)
-
-            val reports = videoReportRepository.findAllByStatusOrderByCreatedAtDesc(VideoReportStatus.OPEN)
-                .map { report ->
-                    val video = videoRepository.findById(report.videoId).orElse(null)
-
-                    AdminVideoReportDto(
-                        id = report.id,
-                        videoId = report.videoId,
-                        userId = report.userId,
-                        reason = report.reason,
-                        status = report.status.name,
-                        createdAt = report.createdAt.toString(),
-                        videoCaption = video?.caption,
-                        videoPreviewUrl = video?.id?.let { id ->
-                            if (video.previewFileName != null) "/api/videos/$id/preview" else null
-                        },
-                        videoCategory = video?.category,
-                        videoTags = video?.tags
-                    )
-                }
-
-            ResponseEntity.ok(reports)
-        } catch (e: Exception) {
-            ResponseEntity.status(403).body(mapOf("error" to (e.message ?: "Reports load failed")))
+        @RequestHeader("Authorization", required = false) authorization: String?,
+        @RequestParam(defaultValue = "OPEN") status: String
+    ): List<AdminVideoReportDto> {
+        authService.requireAdmin(authorization)
+        val parsed = runCatching { VideoReportStatus.valueOf(status.uppercase()) }
+            .getOrElse { throw ValidationException("Unknown report status") }
+        val rows = reports.findAllByStatusOrderByCreatedAtDesc(parsed)
+        val videoById = videos.findAllById(rows.map { it.videoId }.distinct()).associateBy { it.id }
+        val reasonCounts = rows.groupBy { it.videoId }.mapValues { (_, items) ->
+            items.groupingBy { it.reason }.eachCount().mapValues { it.value.toLong() }
+        }
+        return rows.map { report ->
+            val video = videoById[report.videoId]
+            AdminVideoReportDto(
+                id = report.id,
+                videoId = report.videoId,
+                userId = report.userId,
+                reason = report.reason,
+                status = report.status.name,
+                createdAt = report.createdAt.toString(),
+                videoCaption = video?.caption,
+                videoPreviewUrl = video?.previewFileName?.let { "/api/videos/${video.id}/preview" },
+                videoCategory = video?.category,
+                videoTags = video?.tags,
+                resolution = report.resolution,
+                resolvedAt = report.resolvedAt?.toString(),
+                reasonCounts = reasonCounts[report.videoId].orEmpty()
+            )
         }
     }
 
-    @PostMapping("/{id}/close")
-    fun closeReport(
+    @PostMapping("/{id}/{action:close|reject}")
+    fun resolve(
         @PathVariable id: Long,
-        @RequestHeader("Authorization", required = false) authorization: String?
-    ): ResponseEntity<Any> {
-        return try {
-            authService.requireAdmin(authorization)
-
-            val report = videoReportRepository.findById(id).orElseThrow {
-                IllegalArgumentException("Report not found")
-            }
-
-            report.status = VideoReportStatus.CLOSED
-            videoReportRepository.save(report)
-
-            ResponseEntity.ok(mapOf("status" to "closed"))
-        } catch (e: Exception) {
-            ResponseEntity.status(400).body(mapOf("error" to (e.message ?: "Report close failed")))
-        }
+        @PathVariable action: String,
+        @RequestHeader("Authorization", required = false) authorization: String?,
+        @Valid @RequestBody(required = false) request: ResolveReportRequest?
+    ): Map<String, String> {
+        authService.requireAdmin(authorization)
+        val report = reports.findById(id).orElseThrow { NotFoundException("Report not found") }
+        report.status = if (action == "reject") VideoReportStatus.REJECTED else VideoReportStatus.CLOSED
+        report.resolution = request?.resolution?.trim()?.takeIf { it.isNotBlank() }
+        report.resolvedAt = Instant.now()
+        reports.save(report)
+        return mapOf("status" to report.status.name.lowercase())
     }
 }

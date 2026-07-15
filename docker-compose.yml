@@ -6,7 +6,7 @@ services:
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-tgfeed}
       POSTGRES_USER: ${POSTGRES_USER:-tgfeed}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-tgfeed}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     ports:
       - "5432:5432"
     volumes:
@@ -29,18 +29,26 @@ services:
     environment:
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-tgfeed}
       SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-tgfeed}
-      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-tgfeed}
-      JWT_SECRET: ${JWT_SECRET:-dev-secret-change-me}
-      IMPORT_TOKEN: ${IMPORT_TOKEN:-dev-import-token}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      JWT_SECRET: ${JWT_SECRET:?Set a random JWT_SECRET of at least 32 characters}
+      IMPORT_TOKEN: ${IMPORT_TOKEN:?Set a random IMPORT_TOKEN of at least 24 characters}
       IMPORTER_URL: http://telegram-importer:8090
       VIDEO_DIR: /videos
       FRONTEND_ORIGIN: http://localhost:5173
-      AUTO_IMPORT_ENABLED: ${AUTO_IMPORT_ENABLED:-false}
-      AUTO_IMPORT_DELAY_MS: ${AUTO_IMPORT_DELAY_MS:-600000}
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      MAX_STORAGE_BYTES: ${MAX_STORAGE_BYTES:-0}
+      MAX_UPLOAD_SIZE: ${MAX_UPLOAD_SIZE:-500MB}
     ports:
       - "8080:8080"
     volumes:
       - ./storage/videos:/videos
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/actuator/health | grep -q UP"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
 
   telegram-importer:
     build:
@@ -49,18 +57,23 @@ services:
     container_name: tgfeed-telegram-importer
     restart: unless-stopped
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
     environment:
-      API_ID: ${TG_API_ID:-}
-      API_HASH: ${TG_API_HASH:-}
-      CHAT_USERNAME_OR_ID: ${TG_CHAT_ID:-}
-      IMPORT_TOKEN: ${IMPORT_TOKEN:-dev-import-token}
+      TELEGRAM_API_ID: ${TELEGRAM_API_ID:?Set TELEGRAM_API_ID in .env}
+      TELEGRAM_API_HASH: ${TELEGRAM_API_HASH:?Set TELEGRAM_API_HASH in .env}
+      TELEGRAM_CHAT: ${TELEGRAM_CHAT:?Set TELEGRAM_CHAT in .env}
+      IMPORT_TOKEN: ${IMPORT_TOKEN:?Set a random IMPORT_TOKEN}
       BACKEND_URL: http://backend:8080
       VIDEO_DIR: /videos
       SESSION_DIR: /app/sessions
       DATA_DIR: /app/data
       IMPORT_LIMIT_PER_RUN: ${IMPORT_LIMIT_PER_RUN:-500}
       IMPORT_STOP_AFTER_IMPORTED_HITS: ${IMPORT_STOP_AFTER_IMPORTED_HITS:-80}
+      MAX_VIDEO_SIZE_MB: ${MAX_VIDEO_SIZE_MB:-500}
+      MAX_STORAGE_BYTES: ${MAX_STORAGE_BYTES:-0}
+      AUTO_IMPORT_ENABLED: ${AUTO_IMPORT_ENABLED:-false}
+      AUTO_IMPORT_INTERVAL_SECONDS: ${AUTO_IMPORT_INTERVAL_SECONDS:-3600}
       OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-moondream}
     ports:
@@ -69,6 +82,11 @@ services:
       - ./storage/videos:/videos
       - ./telegram-importer/sessions:/app/sessions
       - ./telegram-importer/data:/app/data
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8090/health', timeout=3)\""]
+      interval: 15s
+      timeout: 5s
+      retries: 10
 
   web:
     build:
@@ -79,7 +97,8 @@ services:
     container_name: tgfeed-web
     restart: unless-stopped
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
     ports:
       - "5173:80"
 

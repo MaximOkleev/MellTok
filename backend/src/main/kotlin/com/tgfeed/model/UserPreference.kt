@@ -3,10 +3,15 @@ package com.tgfeed.model
 import jakarta.persistence.*
 import java.time.Instant
 
+enum class PreferenceType {
+    CATEGORY,
+    TAG
+}
+
 @Entity
 @Table(
     name = "user_preferences",
-    uniqueConstraints = [UniqueConstraint(columnNames = ["user_id", "category"])],
+    uniqueConstraints = [UniqueConstraint(columnNames = ["user_id", "type", "value"])],
     indexes = [
         Index(name = "idx_user_preferences_user", columnList = "user_id"),
         Index(name = "idx_user_preferences_score", columnList = "score")
@@ -20,8 +25,12 @@ class UserPreference(
     @Column(name = "user_id", nullable = false)
     var userId: Long,
 
+    @Enumerated(EnumType.STRING)
     @Column(nullable = false)
-    var category: String,
+    var type: PreferenceType,
+
+    @Column(nullable = false, length = 100)
+    var value: String,
 
     @Column(nullable = false)
     var score: Int = 0,

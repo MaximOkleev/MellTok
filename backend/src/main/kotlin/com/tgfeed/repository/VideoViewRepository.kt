@@ -8,6 +8,9 @@ import org.springframework.data.repository.query.Param
 interface VideoViewRepository : JpaRepository<VideoView, Long> {
     fun existsByUserIdAndVideoId(userId: Long, videoId: Long): Boolean
     fun findByUserIdAndVideoId(userId: Long, videoId: Long): VideoView?
+    fun findAllByUserIdAndVideoIdIn(userId: Long, videoIds: Collection<Long>): List<VideoView>
+    fun deleteAllByUserId(userId: Long)
+    fun deleteAllByVideoId(videoId: Long)
 
     @Query("select v.videoId from VideoView v where v.userId = :userId")
     fun viewedVideoIds(@Param("userId") userId: Long): List<Long>

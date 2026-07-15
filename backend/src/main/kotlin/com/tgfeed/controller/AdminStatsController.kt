@@ -1,13 +1,14 @@
 package com.tgfeed.controller
 
+import com.tgfeed.dto.*
 import com.tgfeed.service.AdminStatsService
 import com.tgfeed.service.AuthService
-import org.springframework.http.ResponseEntity
-import org.springframework.web.bind.annotation.GetMapping
-import org.springframework.web.bind.annotation.RequestHeader
-import org.springframework.web.bind.annotation.RequestMapping
-import org.springframework.web.bind.annotation.RestController
+import jakarta.validation.constraints.Max
+import jakarta.validation.constraints.Min
+import org.springframework.validation.annotation.Validated
+import org.springframework.web.bind.annotation.*
 
+@Validated
 @RestController
 @RequestMapping("/api/admin/stats")
 class AdminStatsController(
@@ -15,14 +16,32 @@ class AdminStatsController(
     private val adminStatsService: AdminStatsService
 ) {
     @GetMapping
-    fun stats(
-        @RequestHeader("Authorization", required = false) authorization: String?
-    ): ResponseEntity<Any> {
-        return try {
-            authService.requireAdmin(authorization)
-            ResponseEntity.ok(adminStatsService.stats())
-        } catch (e: Exception) {
-            ResponseEntity.status(403).body(mapOf("error" to (e.message ?: "Stats load failed")))
-        }
+    fun stats(@RequestHeader("Authorization", required = false) authorization: String?): AdminStatsDto {
+        authService.requireAdmin(authorization)
+        return adminStatsService.stats()
+    }
+
+    @GetMapping("/views-by-day")
+    fun viewsByDay(
+        @RequestHeader("Authorization", required = false) authorization: String?,
+        @RequestParam(defaultValue = "30") @Min(1) @Max(365) days: Int
+    ): List<DailyStatDto> {
+        authService.requireAdmin(authorization)
+        return adminStatsService.viewsByDay(days)
+    }
+
+    @GetMapping("/users-by-day")
+    fun usersByDay(
+        @RequestHeader("Authorization", required = false) authorization: String?,
+        @RequestParam(defaultValue = "30") @Min(1) @Max(365) days: Int
+    ): List<UserDailyStatDto> {
+        authService.requireAdmin(authorization)
+        return adminStatsService.usersByDay(days)
+    }
+
+    @GetMapping("/categories")
+    fun categories(@RequestHeader("Authorization", required = false) authorization: String?): List<CategoryAnalyticsDto> {
+        authService.requireAdmin(authorization)
+        return adminStatsService.categoryAnalytics()
     }
 }

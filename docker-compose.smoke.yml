@@ -1,0 +1,82 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: tgfeed
+      POSTGRES_USER: tgfeed
+      POSTGRES_PASSWORD: ${SMOKE_POSTGRES_PASSWORD:?Set SMOKE_POSTGRES_PASSWORD}
+    volumes:
+      - smoke_postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tgfeed -d tgfeed"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  backend:
+    image: tgfeed-backend
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/tgfeed
+      SPRING_DATASOURCE_USERNAME: tgfeed
+      SPRING_DATASOURCE_PASSWORD: ${SMOKE_POSTGRES_PASSWORD}
+      JWT_SECRET: ${SMOKE_JWT_SECRET:?Set SMOKE_JWT_SECRET}
+      IMPORT_TOKEN: ${SMOKE_IMPORT_TOKEN:?Set SMOKE_IMPORT_TOKEN}
+      IMPORTER_URL: http://telegram-importer:8090
+      VIDEO_DIR: /videos
+      FRONTEND_ORIGIN: http://localhost:15173
+      ADMIN_USERNAME: smoke-admin
+      ADMIN_PASSWORD: ${SMOKE_ADMIN_PASSWORD:?Set SMOKE_ADMIN_PASSWORD}
+    ports:
+      - "18080:8080"
+    volumes:
+      - smoke_videos:/videos
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/actuator/health | grep -q UP"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+      start_period: 20s
+
+  telegram-importer:
+    image: tgfeed-telegram-importer
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      TELEGRAM_API_ID: "123456"
+      TELEGRAM_API_HASH: smoke-only
+      TELEGRAM_CHAT: smoke-only
+      IMPORT_TOKEN: ${SMOKE_IMPORT_TOKEN}
+      BACKEND_URL: http://backend:8080
+      VIDEO_DIR: /videos
+      SESSION_DIR: /app/sessions
+      DATA_DIR: /app/data
+      AUTO_IMPORT_ENABLED: "false"
+    ports:
+      - "18090:8090"
+    volumes:
+      - smoke_videos:/videos
+      - smoke_sessions:/app/sessions
+      - smoke_import_data:/app/data
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8090/health', timeout=3)\""]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  web:
+    image: tgfeed-web
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "15173:80"
+
+volumes:
+  smoke_postgres:
+  smoke_videos:
+  smoke_sessions:
+  smoke_import_data:

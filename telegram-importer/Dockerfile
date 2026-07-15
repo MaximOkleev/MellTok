@@ -28,4 +28,4 @@ COPY . .
 
 RUN mkdir -p /app/sessions /app/data /videos
 
-CMD ["python", "server.py"]
+CMD ["gunicorn", "--bind", "0.0.0.0:8090", "--workers", "1", "--threads", "4", "--timeout", "900", "server:app"]

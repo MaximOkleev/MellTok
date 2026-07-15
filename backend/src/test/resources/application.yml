@@ -1,0 +1,26 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:tgfeed;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH
+    username: sa
+    password: ""
+  flyway:
+    enabled: false
+  jpa:
+    hibernate:
+      ddl-auto: create-drop
+
+jwt:
+  secret: test-only-secret-that-is-at-least-thirty-two-characters
+  ttl-seconds: 3600
+
+admin:
+  username: ""
+  password: ""
+
+importer:
+  token: test-import-token-that-is-not-used-outside-tests
+  url: http://localhost:18090
+
+app:
+  video-dir: ${java.io.tmpdir}/tgfeed-test-videos
+  frontend-origin: http://localhost:5173

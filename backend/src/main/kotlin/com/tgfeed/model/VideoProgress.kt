@@ -29,8 +29,32 @@ class VideoProgress(
     @Column(name = "duration_sec")
     var durationSec: Int? = null,
 
+    @Column(name = "max_position_sec", nullable = false)
+    var maxPositionSec: Int = 0,
+
     @Column(nullable = false)
     var completed: Boolean = false,
+
+    @Column(name = "started_at", nullable = false)
+    var startedAt: Instant = Instant.now(),
+
+    @Column(name = "completed_at")
+    var completedAt: Instant? = null,
+
+    @Column(name = "last_opened_at", nullable = false)
+    var lastOpenedAt: Instant = Instant.now(),
+
+    @Column(name = "rewarded_25", nullable = false)
+    var rewarded25: Boolean = false,
+
+    @Column(name = "rewarded_50", nullable = false)
+    var rewarded50: Boolean = false,
+
+    @Column(name = "rewarded_90", nullable = false)
+    var rewarded90: Boolean = false,
+
+    @Column(name = "quick_exit_penalized", nullable = false)
+    var quickExitPenalized: Boolean = false,
 
     @Column(name = "updated_at", nullable = false)
     var updatedAt: Instant = Instant.now()

@@ -5,7 +5,8 @@ import java.time.Instant
 
 enum class VideoReportStatus {
     OPEN,
-    CLOSED
+    CLOSED,
+    REJECTED
 }
 
 @Entity
@@ -35,5 +36,10 @@ class VideoReport(
     var status: VideoReportStatus = VideoReportStatus.OPEN,
 
     @Column(nullable = false)
-    var createdAt: Instant = Instant.now()
+    var createdAt: Instant = Instant.now(),
+
+    var resolvedAt: Instant? = null,
+
+    @Column(length = 500)
+    var resolution: String? = null
 )

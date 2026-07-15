@@ -10,5 +10,8 @@ data class AdminVideoReportDto(
     val videoCaption: String?,
     val videoPreviewUrl: String?,
     val videoCategory: String?,
-    val videoTags: String?
+    val videoTags: String?,
+    val resolution: String?,
+    val resolvedAt: String?,
+    val reasonCounts: Map<String, Long>
 )
