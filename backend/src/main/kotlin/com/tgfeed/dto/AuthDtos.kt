@@ -31,3 +31,12 @@ data class AuthResponse(
     val role: String,
     val expiresAt: Long
 )
+
+data class OnboardingRequest(
+    @field:Size(min = 3, max = 12)
+    val interests: List<
+        @NotBlank
+        @Size(max = 50)
+        String
+    > = emptyList()
+)

@@ -13,7 +13,9 @@ class UserDataService(
     private val reports: VideoReportRepository,
     private val progress: VideoProgressRepository,
     private val hidden: HiddenVideoRepository,
-    private val preferences: UserPreferenceRepository
+    private val preferences: UserPreferenceRepository,
+    private val impressions: VideoImpressionRepository,
+    private val searchEvents: SearchQueryEventRepository
 ) {
     @Transactional
     fun deleteUserData(userId: Long) {
@@ -25,5 +27,7 @@ class UserDataService(
         progress.deleteAllByUserId(userId)
         hidden.deleteAllByUserId(userId)
         preferences.deleteAllByUserId(userId)
+        impressions.deleteAllByUserId(userId)
+        searchEvents.deleteAllByUserId(userId)
     }
 }

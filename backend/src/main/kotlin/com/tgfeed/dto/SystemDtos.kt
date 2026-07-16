@@ -16,10 +16,20 @@ data class StorageHealthDto(
     val missingFiles: Long
 )
 
+data class ObservabilityStatsDto(
+    val avgImportSeconds: Double,
+    val avgFfmpegSeconds: Double,
+    val avgAiSeconds: Double,
+    val frequentErrors: List<AdminStatItemDto>,
+    val diskFillBytesPerDay: Long,
+    val storageExhaustionDate: String?
+)
+
 data class SystemDiagnosticsDto(
     val backend: DependencyHealthDto,
     val database: DependencyHealthDto,
     val importer: DependencyHealthDto,
     val ollama: DependencyHealthDto,
-    val storage: StorageHealthDto
+    val storage: StorageHealthDto,
+    val observability: ObservabilityStatsDto
 )

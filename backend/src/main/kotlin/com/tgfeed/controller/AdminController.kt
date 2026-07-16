@@ -5,12 +5,14 @@ import com.tgfeed.exception.ExternalServiceException
 import com.tgfeed.model.ImportRun
 import com.tgfeed.repository.ImportRunRepository
 import com.tgfeed.service.AuthService
+import io.micrometer.core.instrument.MeterRegistry
 import jakarta.validation.Valid
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.http.*
 import org.springframework.web.bind.annotation.*
 import org.springframework.web.client.RestClientException
 import org.springframework.web.client.RestTemplate
+import java.util.concurrent.TimeUnit
 
 @RestController
 @RequestMapping("/api/admin")
@@ -18,6 +20,7 @@ class AdminController(
     private val authService: AuthService,
     private val restTemplate: RestTemplate,
     private val importRuns: ImportRunRepository,
+    private val registry: MeterRegistry,
     @Value("\${importer.url}") private val importerUrl: String,
     @Value("\${importer.token}") private val importToken: String
 ) {
@@ -36,19 +39,29 @@ class AdminController(
     ): Map<*, *> {
         authService.requireAdmin(authorization)
         val mode = request?.mode ?: "incremental"
-        val response = external("Telegram import failed") {
-            restTemplate.exchange(
-                "${importerUrl.trimEnd('/')}/import",
-                HttpMethod.POST,
-                HttpEntity(
-                    mapOf("limit" to (request?.limit ?: 20), "mode" to mode),
-                    HttpHeaders().apply {
-                        contentType = MediaType.APPLICATION_JSON
-                        set("X-Import-Token", importToken)
-                    }
-                ),
-                Map::class.java
-            ).body ?: emptyMap<String, Any>()
+        val started = System.nanoTime()
+        val response = try {
+            registry.counter("import_jobs_total", "source", "admin", "mode", mode).increment()
+            external("Telegram import failed") {
+                restTemplate.exchange(
+                    "${importerUrl.trimEnd('/')}/import",
+                    HttpMethod.POST,
+                    HttpEntity(
+                        mapOf("limit" to (request?.limit ?: 20), "mode" to mode),
+                        HttpHeaders().apply {
+                            contentType = MediaType.APPLICATION_JSON
+                            set("X-Import-Token", importToken)
+                        }
+                    ),
+                    Map::class.java
+                ).body ?: emptyMap<String, Any>()
+            }
+        } catch (e: RuntimeException) {
+            registry.counter("import_jobs_failed", "source", "admin", "mode", mode).increment()
+            throw e
+        } finally {
+            registry.timer("import_job_seconds", "source", "admin", "mode", mode)
+                .record(System.nanoTime() - started, TimeUnit.NANOSECONDS)
         }
         importRuns.save(
             ImportRun(

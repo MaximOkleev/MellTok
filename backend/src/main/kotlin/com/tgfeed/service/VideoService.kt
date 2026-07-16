@@ -7,6 +7,7 @@ import com.tgfeed.exception.NotFoundException
 import com.tgfeed.exception.ValidationException
 import com.tgfeed.model.*
 import com.tgfeed.repository.*
+import io.micrometer.core.instrument.MeterRegistry
 import jakarta.persistence.criteria.Predicate
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.data.domain.PageRequest
@@ -24,6 +25,7 @@ import org.springframework.web.multipart.MultipartFile
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
+import java.util.concurrent.TimeUnit
 
 @Service
 class VideoService(
@@ -35,10 +37,13 @@ class VideoService(
     private val favorites: VideoFavoriteRepository,
     private val reports: VideoReportRepository,
     private val hidden: HiddenVideoRepository,
+    private val impressions: VideoImpressionRepository,
+    private val searchEvents: SearchQueryEventRepository,
     private val mapper: VideoMapperService,
     private val preferences: PreferenceService,
     private val files: VideoFileService,
     private val restTemplate: RestTemplate,
+    private val registry: MeterRegistry,
     @Value("\${importer.url:http://telegram-importer:8090}") private val importerUrl: String,
     @Value("\${importer.token:}") private val importToken: String,
     @Value("\${app.quarantine-report-threshold:5}") private val quarantineReportThreshold: Long
@@ -62,31 +67,52 @@ class VideoService(
         val dtos = mapper.toDtos(visible, user).let { items ->
             if (sort.equals("rating", true)) items.sortedByDescending { it.rating } else items
         }
+        searchEvents.save(
+            SearchQueryEvent(
+                userId = user?.id,
+                query = cleanQuery.take(255),
+                category = category?.trim()?.take(50),
+                tag = tag?.trim()?.take(50),
+                resultCount = dtos.size
+            )
+        )
+        recordImpressions(visible, user, "search")
         return VideoPageDto(dtos, safePage, safeSize, result.totalElements, result.hasNext())
     }
 
-    fun feed(limit: Int, user: User?): List<VideoDto> =
-        mapper.toDtos(filterVisible(videos.randomVideos(safeLimit(limit, 50) * 3), user).take(safeLimit(limit, 50)), user)
+    fun feed(limit: Int, user: User?): List<VideoDto> {
+        val selected = filterVisible(videos.randomVideos(safeLimit(limit, 50) * 3), user).take(safeLimit(limit, 50))
+        recordImpressions(selected, user, "feed")
+        return mapper.toDtos(selected, user)
+    }
 
     fun latest(limit: Int, user: User?, afterId: Long? = null): List<VideoDto> {
         val safe = safeLimit(limit, 50)
         val candidates = if (afterId == null) videos.latestVideos(safe * 3) else videos.latestVideosAfter(afterId, safe * 3)
-        return mapper.toDtos(filterVisible(candidates, user).take(safe), user)
+        val selected = filterVisible(candidates, user).take(safe)
+        recordImpressions(selected, user, "latest")
+        return mapper.toDtos(selected, user)
     }
 
     fun popular(limit: Int, user: User?): List<VideoDto> {
         val safe = safeLimit(limit, 50)
-        return mapper.toDtos(filterVisible(videos.popularVideos(safe * 3), user).take(safe), user)
+        val selected = filterVisible(videos.popularVideos(safe * 3), user).take(safe)
+        recordImpressions(selected, user, "popular")
+        return mapper.toDtos(selected, user)
     }
 
     fun byCategory(category: String, limit: Int, user: User?): List<VideoDto> {
         val safe = safeLimit(limit, 50)
-        return mapper.toDtos(filterVisible(videos.videosByCategory(category.trim(), safe * 3), user).take(safe), user)
+        val selected = filterVisible(videos.videosByCategory(category.trim(), safe * 3), user).take(safe)
+        recordImpressions(selected, user, "category")
+        return mapper.toDtos(selected, user)
     }
 
     fun byTag(tag: String, limit: Int, user: User?): List<VideoDto> {
         val safe = safeLimit(limit, 50)
-        return mapper.toDtos(filterVisible(videos.videosByTag(tag.trim(), safe * 3), user).take(safe), user)
+        val selected = filterVisible(videos.videosByTag(tag.trim(), safe * 3), user).take(safe)
+        recordImpressions(selected, user, "tag")
+        return mapper.toDtos(selected, user)
     }
 
     fun favorites(limit: Int, user: User): List<VideoDto> {
@@ -105,6 +131,7 @@ class VideoService(
     )
 
     fun recommended(limit: Int, user: User, excludeIds: Set<Long> = emptySet()): List<VideoDto> {
+        val started = System.nanoTime()
         val safe = safeLimit(limit, 50)
         val candidateLimit = (safe * 4).coerceAtMost(200)
         val preferredCategories = preferences.positive(user.id, PreferenceType.CATEGORY, 5)
@@ -149,7 +176,12 @@ class VideoService(
         takeUnique(explorationPool, explorationCount)
         takeUnique(personalPool + popularPool + explorationPool, safe - selected.size)
 
-        return mapper.toDtos(diversify(selected, safe), user)
+        val diversified = diversify(selected, safe)
+        recordImpressions(diversified, user, "recommended")
+        return mapper.toDtos(diversified, user).also {
+            registry.timer("recommendation_generation_seconds")
+                .record(System.nanoTime() - started, TimeUnit.NANOSECONDS)
+        }
     }
 
     @Transactional
@@ -393,11 +425,17 @@ class VideoService(
 
         return try {
             val endpoint = if (reprocess) "/reprocess-existing" else "/analyze-existing"
-            val response = restTemplate.postForObject(
-                "${importerUrl.trimEnd('/')}$endpoint",
-                HttpEntity(mapOf("videos" to rows.map(::analysisPayload)), importHeaders()),
-                Map::class.java
-            ) ?: emptyMap<Any, Any>()
+            val analysisStarted = System.nanoTime()
+            val response = try {
+                restTemplate.postForObject(
+                    "${importerUrl.trimEnd('/')}$endpoint",
+                    HttpEntity(mapOf("videos" to rows.map(::analysisPayload)), importHeaders()),
+                    Map::class.java
+                ) ?: emptyMap<Any, Any>()
+            } finally {
+                registry.timer("ai_analysis_seconds", "endpoint", endpoint.removePrefix("/"))
+                    .record(System.nanoTime() - analysisStarted, TimeUnit.NANOSECONDS)
+            }
             val items = (response["videos"] as? List<*>).orEmpty()
             val byId = rows.associateBy { it.id }
             items.forEach { raw ->
@@ -461,6 +499,7 @@ class VideoService(
         reports.deleteAllByVideoId(id)
         progress.deleteAllByVideoId(id)
         hidden.deleteAllByVideoId(id)
+        impressions.deleteAllByVideoId(id)
         videos.delete(video)
     }
 
@@ -624,4 +663,12 @@ class VideoService(
         .map { it.trim().lowercase() }.filter { it.isNotBlank() }
 
     private fun safeLimit(limit: Int, max: Int): Int = limit.coerceIn(1, max)
+
+    private fun recordImpressions(rows: List<Video>, user: User?, surface: String) {
+        if (rows.isEmpty()) return
+        impressions.saveAll(rows.mapNotNull { video ->
+            val id = video.id ?: return@mapNotNull null
+            VideoImpression(userId = user?.id, videoId = id, surface = surface.take(40))
+        })
+    }
 }

@@ -6,8 +6,12 @@ import com.tgfeed.model.VideoReportStatus
 import com.tgfeed.model.VideoStatus
 import com.tgfeed.repository.*
 import org.springframework.stereotype.Service
+import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
+import kotlin.math.roundToLong
 
 @Service
 class AdminStatsService(
@@ -18,6 +22,8 @@ class AdminStatsService(
     private val viewEvents: VideoViewEventRepository,
     private val favorites: VideoFavoriteRepository,
     private val reports: VideoReportRepository,
+    private val impressions: VideoImpressionRepository,
+    private val searchEvents: SearchQueryEventRepository,
     private val progress: VideoProgressRepository,
     private val imports: ImportRunRepository,
     private val mapper: VideoMapperService
@@ -82,6 +88,18 @@ class AdminStatsService(
         val completedCount = progress.countByCompletedTrue()
         val quickExitCount = progress.countByQuickExitPenalizedTrue()
         val importTotals = imports.totalsSince(now.minus(1, ChronoUnit.DAYS))
+        val allUsers = users.findAll()
+        val allProgress = progress.findAll()
+        val allViewEvents = viewEvents.findAll()
+        val allLikes = likes.findAll()
+        val allFavorites = favorites.findAll()
+        val allVideos = videos.findAll().filter { it.status != VideoStatus.DELETED }
+        val dayAgo = now.minus(1, ChronoUnit.DAYS)
+        val weekAgo = now.minus(7, ChronoUnit.DAYS)
+        val monthAgo = now.minus(30, ChronoUnit.DAYS)
+        val totalImpressions = impressions.countByShownAtAfter(monthAgo)
+        val totalSearches = searchEvents.countBySearchedAtAfter(monthAgo)
+        val zeroSearches = searchEvents.countBySearchedAtAfterAndResultCount(monthAgo, 0)
 
         fun top(rows: List<com.tgfeed.model.Video>) = rows.mapNotNull { row ->
             topDtos[row.id]?.let {
@@ -115,7 +133,35 @@ class AdminStatsService(
             retention = RetentionStatsDto(
                 averageProgressPercent = progress.averageProgressPercent(),
                 completionRatePercent = if (progressCount == 0L) 0.0 else completedCount * 100.0 / progressCount,
-                quickExitRatePercent = if (progressCount == 0L) 0.0 else quickExitCount * 100.0 / progressCount
+                quickExitRatePercent = if (progressCount == 0L) 0.0 else quickExitCount * 100.0 / progressCount,
+                d1Percent = retentionAt(allUsers, allViewEvents, 1),
+                d7Percent = retentionAt(allUsers, allViewEvents, 7),
+                d30Percent = retentionAt(allUsers, allViewEvents, 30),
+                cohorts = cohortRetention(allUsers, allViewEvents, now)
+            ),
+            activity = ProductActivityDto(
+                dau = viewEvents.activeUsersSince(dayAgo),
+                wau = viewEvents.activeUsersSince(weekAgo),
+                mau = viewEvents.activeUsersSince(monthAgo)
+            ),
+            sessions = sessionStats(allViewEvents),
+            conversions = ProductConversionDto(
+                firstLikeUserPercent = percent(allLikes.map { it.userId }.distinct().size.toLong(), allUsers.size.toLong()),
+                openedFavoritesUserPercent = percent(allFavorites.map { it.userId }.distinct().size.toLong(), allUsers.size.toLong()),
+                impressionToViewPercent = percent(viewEvents.count(), totalImpressions),
+                viewToLikePercent = percent(likes.count(), views.count())
+            ),
+            skips = SkipStatsDto(
+                first1Sec = allProgress.count { it.maxPositionSec in 1..1 }.toLong(),
+                first3Sec = allProgress.count { it.maxPositionSec in 1..3 }.toLong(),
+                first5Sec = allProgress.count { it.maxPositionSec in 1..5 }.toLong()
+            ),
+            funnel = funnelStats(now, allProgress, allLikes.size.toLong(), allFavorites.size.toLong()),
+            categoryWatchTime = categoryWatchTime(allVideos, allProgress),
+            recommendationQuality = recommendationQuality(allUsers, allProgress, allLikes, now),
+            searchAnalytics = SearchAnalyticsDto(
+                emptySearchPercent = percent(zeroSearches, totalSearches),
+                topZeroResultQueries = searchEvents.topZeroResultQueries(monthAgo).take(10).map { AdminStatItemDto(it.name, it.total) }
             ),
             importStats = ImportStatsDto(
                 downloaded = importTotals.downloaded,
@@ -133,8 +179,137 @@ class AdminStatsService(
                 withoutCategory = videos.countWithoutCategory(),
                 withoutTags = videos.countWithoutTags(),
                 quarantined = videos.countByStatus(VideoStatus.QUARANTINED),
-                failedProcessing = videos.findAll().count { it.processingStatus == VideoProcessingStatus.FAILED }.toLong()
+                failedProcessing = allVideos.count { it.processingStatus == VideoProcessingStatus.FAILED }.toLong()
             )
         )
     }
+
+    private fun sessionStats(events: List<com.tgfeed.model.VideoViewEvent>): SessionStatsDto {
+        var sessions = 0L
+        var totalDurationSec = 0L
+        var totalVideos = 0L
+        events.groupBy { it.userId }.values.forEach { userEvents ->
+            val sorted = userEvents.sortedBy { it.watchedAt }
+            var sessionStart: Instant? = null
+            var previous: Instant? = null
+            var videosInSession = 0L
+            fun closeSession() {
+                val start = sessionStart
+                val end = previous
+                if (start != null && end != null) {
+                    sessions += 1
+                    totalDurationSec += Duration.between(start, end).seconds.coerceAtLeast(0)
+                    totalVideos += videosInSession
+                }
+            }
+            sorted.forEach { event ->
+                val prev = previous
+                if (prev == null || Duration.between(prev, event.watchedAt).toMinutes() > 30) {
+                    closeSession()
+                    sessionStart = event.watchedAt
+                    videosInSession = 0
+                }
+                previous = event.watchedAt
+                videosInSession += 1
+            }
+            closeSession()
+        }
+        return SessionStatsDto(
+            sessions = sessions,
+            averageDurationSec = if (sessions == 0L) 0.0 else totalDurationSec.toDouble() / sessions,
+            videosPerSession = if (sessions == 0L) 0.0 else totalVideos.toDouble() / sessions
+        )
+    }
+
+    private fun funnelStats(now: Instant, rows: List<com.tgfeed.model.VideoProgress>, likesCount: Long, favoritesCount: Long): FunnelStatsDto =
+        FunnelStatsDto(
+            shown = impressions.countByShownAtAfter(now.minus(30, ChronoUnit.DAYS)),
+            playbackStarted = rows.count { it.maxPositionSec > 0 }.toLong(),
+            watched25 = rows.count { progressPercent(it) >= 25 }.toLong(),
+            watched50 = rows.count { progressPercent(it) >= 50 }.toLong(),
+            watched90 = rows.count { progressPercent(it) >= 90 }.toLong(),
+            liked = likesCount,
+            favorited = favoritesCount
+        )
+
+    private fun categoryWatchTime(
+        rows: List<com.tgfeed.model.Video>,
+        progressRows: List<com.tgfeed.model.VideoProgress>
+    ): List<CategoryWatchTimeDto> {
+        val byVideo = rows.associateBy { it.id }
+        return progressRows.groupBy { byVideo[it.videoId]?.category?.trim()?.ifBlank { "Без категории" } ?: "Без категории" }
+            .map { (category, items) ->
+                val total = items.sumOf { it.maxPositionSec.toLong() }
+                CategoryWatchTimeDto(
+                    name = category,
+                    averageWatchTimeSec = if (items.isEmpty()) 0.0 else total.toDouble() / items.size,
+                    totalWatchTimeSec = total
+                )
+            }
+            .sortedByDescending { it.totalWatchTimeSec }
+            .take(10)
+    }
+
+    private fun recommendationQuality(
+        users: List<com.tgfeed.model.User>,
+        progressRows: List<com.tgfeed.model.VideoProgress>,
+        likeRows: List<com.tgfeed.model.VideoLike>,
+        now: Instant
+    ): RecommendationQualityDto {
+        val newUserIds = users.filter { it.createdAt >= now.minus(7, ChronoUnit.DAYS) }.map { it.id }.toSet()
+        val returningUserIds = users.map { it.id }.filter { it !in newUserIds }.toSet()
+        fun group(ids: Set<Long>): Pair<Double, Double> {
+            val userProgress = progressRows.filter { it.userId in ids }
+            val userLikes = likeRows.count { it.userId in ids }.toLong()
+            return percent(userLikes, userProgress.size.toLong()) to
+                percent(userProgress.count { progressPercent(it) >= 90 }.toLong(), userProgress.size.toLong())
+        }
+        val (newLike, newComplete) = group(newUserIds)
+        val (oldLike, oldComplete) = group(returningUserIds)
+        return RecommendationQualityDto(newLike, oldLike, newComplete, oldComplete)
+    }
+
+    private fun retentionAt(
+        rows: List<com.tgfeed.model.User>,
+        events: List<com.tgfeed.model.VideoViewEvent>,
+        day: Long
+    ): Double {
+        val now = Instant.now()
+        val eventDatesByUser = events.groupBy { it.userId }
+            .mapValues { (_, items) -> items.map { it.watchedAt.atZone(ZoneOffset.UTC).toLocalDate() }.toSet() }
+        val eligible = rows.filter { it.createdAt <= now.minus(day, ChronoUnit.DAYS) }
+        val retained = eligible.count { user ->
+            val cohortDate = user.createdAt.atZone(ZoneOffset.UTC).toLocalDate()
+            eventDatesByUser[user.id]?.contains(cohortDate.plusDays(day)) == true
+        }
+        return percent(retained.toLong(), eligible.size.toLong())
+    }
+
+    private fun cohortRetention(
+        rows: List<com.tgfeed.model.User>,
+        events: List<com.tgfeed.model.VideoViewEvent>,
+        now: Instant
+    ): List<CohortRetentionDto> {
+        val eventDatesByUser = events.groupBy { it.userId }
+            .mapValues { (_, items) -> items.map { it.watchedAt.atZone(ZoneOffset.UTC).toLocalDate() }.toSet() }
+        val today = LocalDate.now(ZoneOffset.UTC)
+        return rows.groupBy { it.createdAt.atZone(ZoneOffset.UTC).toLocalDate() }
+            .filterKeys { it >= now.minus(30, ChronoUnit.DAYS).atZone(ZoneOffset.UTC).toLocalDate() }
+            .toSortedMap()
+            .map { (date, cohortUsers) ->
+                fun retained(days: Long): Double {
+                    if (date.plusDays(days) > today) return 0.0
+                    val count = cohortUsers.count { eventDatesByUser[it.id]?.contains(date.plusDays(days)) == true }
+                    return percent(count.toLong(), cohortUsers.size.toLong())
+                }
+                CohortRetentionDto(date.toString(), cohortUsers.size.toLong(), retained(1), retained(7), retained(30))
+            }
+            .takeLast(12)
+    }
+
+    private fun progressPercent(row: com.tgfeed.model.VideoProgress): Int =
+        VideoScoring.progressPercent(row.maxPositionSec, row.durationSec) ?: 0
+
+    private fun percent(part: Long, total: Long): Double =
+        if (total <= 0) 0.0 else ((part * 1000.0 / total).roundToLong() / 10.0)
 }

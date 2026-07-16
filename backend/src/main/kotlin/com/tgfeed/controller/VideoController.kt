@@ -3,15 +3,18 @@ package com.tgfeed.controller
 import com.tgfeed.dto.*
 import com.tgfeed.service.AuthService
 import com.tgfeed.service.VideoService
+import io.micrometer.core.instrument.MeterRegistry
 import jakarta.validation.Valid
 import jakarta.validation.constraints.Max
 import jakarta.validation.constraints.Min
 import org.springframework.core.io.FileSystemResource
+import org.springframework.core.io.InputStreamResource
 import org.springframework.core.io.Resource
-import org.springframework.core.io.support.ResourceRegion
 import org.springframework.http.*
 import org.springframework.validation.annotation.Validated
 import org.springframework.web.bind.annotation.*
+import java.io.FilterInputStream
+import java.io.InputStream
 import java.nio.file.Files
 import java.time.Duration
 
@@ -20,7 +23,8 @@ import java.time.Duration
 @RequestMapping("/api/videos")
 class VideoController(
     private val videoService: VideoService,
-    private val authService: AuthService
+    private val authService: AuthService,
+    private val registry: MeterRegistry
 ) {
     @GetMapping("/{id}/preview")
     fun preview(@PathVariable id: Long): ResponseEntity<Resource> {
@@ -56,11 +60,13 @@ class VideoController(
     fun file(@PathVariable id: Long): ResponseEntity<Resource> {
         val file = videoService.file(id)
         val resource = FileSystemResource(file)
+        val bytes = resource.contentLength()
+        recordVideoStream(bytes, ranged = false)
         return ResponseEntity.ok()
             .header(HttpHeaders.CONTENT_DISPOSITION, "inline")
             .header(HttpHeaders.ACCEPT_RANGES, "bytes")
             .contentType(videoMediaType(file.fileName.toString()))
-            .contentLength(resource.contentLength())
+            .contentLength(bytes)
             .body(resource)
     }
 
@@ -68,10 +74,9 @@ class VideoController(
     fun fileRange(
         @PathVariable id: Long,
         @RequestHeader(HttpHeaders.RANGE) rangeHeader: String
-    ): ResponseEntity<ResourceRegion> {
+    ): ResponseEntity<Resource> {
         val file = videoService.file(id)
-        val resource = FileSystemResource(file)
-        val contentLength = resource.contentLength()
+        val contentLength = Files.size(file)
         val mediaType = videoMediaType(file.fileName.toString())
 
         val range = try {
@@ -80,21 +85,31 @@ class VideoController(
             null
         } ?: return rangeNotSatisfiable(contentLength, mediaType)
 
-        val region = try {
-            range.toResourceRegion(resource)
+        val start = try {
+            range.getRangeStart(contentLength)
         } catch (_: IllegalArgumentException) {
             return rangeNotSatisfiable(contentLength, mediaType)
         }
-        val start = region.position
-        val end = start + region.count - 1
+        val end = try {
+            range.getRangeEnd(contentLength)
+        } catch (_: IllegalArgumentException) {
+            return rangeNotSatisfiable(contentLength, mediaType)
+        }
+        if (start >= contentLength || end < start) return rangeNotSatisfiable(contentLength, mediaType)
+
+        val count = end - start + 1
+        recordVideoStream(count, ranged = true)
+        val input = Files.newInputStream(file)
+        input.skipNBytes(start)
+        val resource = InputStreamResource(LimitedInputStream(input, count))
 
         return ResponseEntity.status(HttpStatus.PARTIAL_CONTENT)
             .header(HttpHeaders.CONTENT_DISPOSITION, "inline")
             .header(HttpHeaders.ACCEPT_RANGES, "bytes")
             .header(HttpHeaders.CONTENT_RANGE, "bytes $start-$end/$contentLength")
             .contentType(mediaType)
-            .contentLength(region.count)
-            .body(region)
+            .contentLength(count)
+            .body(resource)
     }
 
     @GetMapping("/feed")
@@ -210,10 +225,32 @@ class VideoController(
         }
     }
 
-    private fun rangeNotSatisfiable(contentLength: Long, mediaType: MediaType): ResponseEntity<ResourceRegion> =
+    private fun rangeNotSatisfiable(contentLength: Long, mediaType: MediaType): ResponseEntity<Resource> =
         ResponseEntity.status(HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE)
             .header(HttpHeaders.ACCEPT_RANGES, "bytes")
             .header(HttpHeaders.CONTENT_RANGE, "bytes */$contentLength")
             .contentType(mediaType)
             .build()
+
+    private fun recordVideoStream(bytes: Long, ranged: Boolean) {
+        val range = if (ranged) "true" else "false"
+        registry.counter("video_stream_requests", "range", range).increment()
+        registry.counter("video_stream_bytes", "range", range).increment(bytes.coerceAtLeast(0).toDouble())
+    }
+
+    private class LimitedInputStream(source: InputStream, private var remaining: Long) : FilterInputStream(source) {
+        override fun read(): Int {
+            if (remaining <= 0) return -1
+            val value = super.read()
+            if (value != -1) remaining--
+            return value
+        }
+
+        override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+            if (remaining <= 0) return -1
+            val read = super.read(buffer, offset, minOf(length.toLong(), remaining).toInt())
+            if (read > 0) remaining -= read.toLong()
+            return read
+        }
+    }
 }

@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 
 import requests
+from prometheus_client import Counter, Histogram
 from telethon.tl.types import MessageMediaDocument
 
 from common import (
@@ -40,6 +41,11 @@ ALLOWED_CATEGORIES = (
     "Животные", "Транспорт", "Спорт", "Музыка", "Другое",
 )
 FALLBACK_TAGS = "видео"
+
+IMPORT_JOBS = Counter("import_jobs_total", "Telegram import jobs", ["mode"])
+IMPORT_FAILED = Counter("import_jobs_failed", "Failed Telegram import jobs", ["mode"])
+FFMPEG_SECONDS = Histogram("ffmpeg_processing_seconds", "FFmpeg processing time", ["operation"])
+AI_SECONDS = Histogram("ai_analysis_seconds", "AI analysis time", ["operation"])
 
 CATEGORY_RULES = {
     "Места": ("улица", "город", "парк", "станция", "платформа", "вокзал", "building", "street"),
@@ -102,6 +108,7 @@ def sha256(path: Path) -> str:
 
 
 def probe_duration(path: Path) -> int | None:
+    started = time.monotonic()
     try:
         result = subprocess.run(
             ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", str(path)],
@@ -113,6 +120,8 @@ def probe_duration(path: Path) -> int | None:
         return max(1, round(float(result.stdout.strip())))
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
+    finally:
+        FFMPEG_SECONDS.labels("probe_duration").observe(time.monotonic() - started)
 
 
 def make_preview(video_path: Path, identity: int | str) -> str | None:
@@ -123,6 +132,7 @@ def make_preview(video_path: Path, identity: int | str) -> str | None:
     if preview_path.is_file() and preview_path.stat().st_size > 0:
         return preview_name
     temporary = VIDEO_DIR / f".{preview_name}.tmp.jpg"
+    started = time.monotonic()
     try:
         result = subprocess.run(
             ["ffmpeg", "-y", "-ss", "00:00:01", "-i", str(video_path), "-frames:v", "1", "-q:v", "3", str(temporary)],
@@ -139,6 +149,8 @@ def make_preview(video_path: Path, identity: int | str) -> str | None:
         temporary.unlink(missing_ok=True)
         logger.exception("preview generation failed", extra={"operation": "preview", "message_id": identity})
         return None
+    finally:
+        FFMPEG_SECONDS.labels("preview").observe(time.monotonic() - started)
 
 
 def make_thumbnail_sheet(video_path: Path, identity: int | str, duration: int | None = None) -> str | None:
@@ -151,6 +163,7 @@ def make_thumbnail_sheet(video_path: Path, identity: int | str, duration: int | 
     actual_duration = duration or probe_duration(video_path) or 30
     interval = max(1, actual_duration / 10)
     temporary = VIDEO_DIR / f".{sheet_name}.tmp.jpg"
+    started = time.monotonic()
     try:
         result = subprocess.run(
             [
@@ -173,9 +186,12 @@ def make_thumbnail_sheet(video_path: Path, identity: int | str, duration: int | 
         temporary.unlink(missing_ok=True)
         logger.exception("thumbnail sheet generation failed", extra={"operation": "thumbnail_sheet", "message_id": identity})
         return None
+    finally:
+        FFMPEG_SECONDS.labels("thumbnail_sheet").observe(time.monotonic() - started)
 
 
 def describe_preview(preview_path: Path) -> str:
+    started = time.monotonic()
     try:
         image = base64.b64encode(preview_path.read_bytes()).decode("ascii")
         response = requests.post(
@@ -193,6 +209,8 @@ def describe_preview(preview_path: Path) -> str:
     except (OSError, ValueError, requests.RequestException):
         logger.warning("AI description unavailable", extra={"operation": "ai"}, exc_info=True)
         return ""
+    finally:
+        AI_SECONDS.labels("describe_preview").observe(time.monotonic() - started)
 
 
 def classify(description: str, identity: int | str):
@@ -350,6 +368,8 @@ def cleanup_temporary_files(max_age_seconds: int = 86400) -> int:
 
 async def run_import(limit=None, mode="incremental", retry_failed=False, report_metrics=False):
     max_limit = min(max(1, int(limit or IMPORT_LIMIT_PER_RUN)), IMPORT_LIMIT_PER_RUN)
+    metrics_mode = "retry" if retry_failed else mode
+    IMPORT_JOBS.labels(metrics_mode).inc()
     conn = db()
     if not acquire_import_lock(conn):
         conn.close()
@@ -396,6 +416,8 @@ async def run_import(limit=None, mode="incremental", retry_failed=False, report_
         }
         if report_metrics:
             report_run(result)
+        if result["errors"] > 0:
+            IMPORT_FAILED.labels(result["mode"]).inc(result["errors"])
         return result
     finally:
         release_import_lock(conn)

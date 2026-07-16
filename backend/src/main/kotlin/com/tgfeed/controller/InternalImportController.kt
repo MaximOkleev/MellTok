@@ -7,17 +7,20 @@ import com.tgfeed.exception.ForbiddenException
 import com.tgfeed.model.ImportRun
 import com.tgfeed.repository.ImportRunRepository
 import com.tgfeed.service.VideoService
+import io.micrometer.core.instrument.MeterRegistry
 import jakarta.validation.Valid
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.web.bind.annotation.*
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
 
 @RestController
 @RequestMapping("/internal")
 class InternalImportController(
     private val videoService: VideoService,
     private val importRuns: ImportRunRepository,
+    private val registry: MeterRegistry,
     @Value("\${importer.token}") private val importToken: String
 ) {
     @PostMapping
@@ -26,7 +29,12 @@ class InternalImportController(
         @Valid @RequestBody request: ImportVideoRequest
     ): ImportVideoResponse {
         verify(token)
-        val result = videoService.importVideo(request)
+        val started = System.nanoTime()
+        val result = try {
+            videoService.importVideo(request)
+        } finally {
+            registry.timer("import_video_seconds").record(System.nanoTime() - started, TimeUnit.NANOSECONDS)
+        }
         return ImportVideoResponse(saved = result.first, video = result.second)
     }
 
@@ -36,6 +44,10 @@ class InternalImportController(
         @Valid @RequestBody request: ImportRunReportRequest
     ): Map<String, Any> {
         verify(token)
+        registry.counter("import_jobs_total", "source", "importer", "mode", request.mode.take(30)).increment()
+        if (request.errors > 0) {
+            registry.counter("import_jobs_failed", "source", "importer", "mode", request.mode.take(30)).increment(request.errors.toDouble())
+        }
         val saved = importRuns.save(
             ImportRun(
                 mode = request.mode.take(30),

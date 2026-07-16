@@ -35,6 +35,9 @@ class UserPreference(
     @Column(nullable = false)
     var score: Int = 0,
 
+    @Column(name = "decay_period_days", nullable = false)
+    var decayPeriodDays: Double = 21.0,
+
     @Column(nullable = false)
     var updatedAt: Instant = Instant.now()
 )

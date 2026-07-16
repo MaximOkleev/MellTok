@@ -28,6 +28,7 @@ import javax.crypto.spec.SecretKeySpec
 class AuthService(
     private val userRepository: UserRepository,
     private val userDataService: UserDataService,
+    private val preferenceService: PreferenceService,
     @Value("\${jwt.secret}") private val jwtSecret: String,
     @Value("\${jwt.ttl-seconds:86400}") private val tokenTtlSeconds: Long,
     @Value("\${admin.username:}") private val adminUsername: String,
@@ -115,6 +116,13 @@ class AuthService(
     }
 
     fun optionalUser(authHeader: String?): User? = if (authHeader.isNullOrBlank()) null else requireUser(authHeader)
+
+    @Transactional
+    fun onboarding(authHeader: String?, interests: List<String>): Map<String, Any> {
+        val user = requireUser(authHeader)
+        val seeded = preferenceService.seedOnboarding(user, interests)
+        return mapOf("ok" to true, "seeded" to seeded)
+    }
 
     @Transactional
     fun changePassword(authHeader: String?, oldPassword: String, newPassword: String): AuthResponse {

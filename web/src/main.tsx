@@ -61,6 +61,39 @@ type AdminStats = {
     averageProgressPercent: number
     completionRatePercent: number
     quickExitRatePercent: number
+    d1Percent?: number
+    d7Percent?: number
+    d30Percent?: number
+    cohorts?: { cohortDate: string; users: number; d1Percent: number; d7Percent: number; d30Percent: number }[]
+  }
+  activity?: { dau: number; wau: number; mau: number }
+  sessions?: { sessions: number; averageDurationSec: number; videosPerSession: number }
+  conversions?: {
+    firstLikeUserPercent: number
+    openedFavoritesUserPercent: number
+    impressionToViewPercent: number
+    viewToLikePercent: number
+  }
+  skips?: { first1Sec: number; first3Sec: number; first5Sec: number }
+  funnel?: {
+    shown: number
+    playbackStarted: number
+    watched25: number
+    watched50: number
+    watched90: number
+    liked: number
+    favorited: number
+  }
+  categoryWatchTime?: { name: string; averageWatchTimeSec: number; totalWatchTimeSec: number }[]
+  recommendationQuality?: {
+    newUserViewToLikePercent: number
+    returningUserViewToLikePercent: number
+    newUserCompletionPercent: number
+    returningUserCompletionPercent: number
+  }
+  searchAnalytics?: {
+    emptySearchPercent: number
+    topZeroResultQueries: StatItem[]
   }
   importStats?: {
     downloaded: number
@@ -132,6 +165,14 @@ type SystemDiagnostics = {
     databaseVideoCount: number
     orphanFiles: number
     missingFiles: number
+  }
+  observability: {
+    avgImportSeconds: number
+    avgFfmpegSeconds: number
+    avgAiSeconds: number
+    frequentErrors: StatItem[]
+    diskFillBytesPerDay: number
+    storageExhaustionDate: string | null
   }
 }
 
@@ -420,7 +461,17 @@ function App() {
   const [telegramStatus, setTelegramStatus] = useState<TelegramImportResult | null>(null)
   const [telegramStatusText, setTelegramStatusText] = useState('')
   const [playbackRate, setPlaybackRate] = useState(1)
+  const [shortsMode, setShortsMode] = useState(false)
+  const [shortsPausedByUser, setShortsPausedByUser] = useState(false)
+  const [showOnboarding, setShowOnboarding] = useState(false)
+  const [onboardingStep, setOnboardingStep] = useState<'topics' | 'cards'>('topics')
+  const [selectedInterests, setSelectedInterests] = useState<string[]>([])
+  const [onboardingCardIndex, setOnboardingCardIndex] = useState(0)
   const videoRef = useRef<HTMLVideoElement | null>(null)
+  const shortsVideoRefs = useRef<Map<number, HTMLVideoElement>>(new Map())
+  const shortsWheelAtRef = useRef(0)
+  const shortsTouchStartRef = useRef<number | null>(null)
+  const suppressShortsPauseRef = useRef(false)
   const selectedVideoRef = useRef<Video | null>(null)
   const authTokenRef = useRef<string | undefined>(auth?.token)
   const feedModeRef = useRef<FeedMode>(feedMode)
@@ -430,6 +481,7 @@ function App() {
   const viewTimerRef = useRef<number | null>(null)
 
   const quickCategories = ['Мемы', 'Люди', 'Места', 'Быт', 'Еда', 'Игры', 'Животные', 'Транспорт', 'Спорт', 'Музыка', 'Другое']
+  const onboardingInterests = ['Мемы', 'Игры', 'Животные', 'Музыка', 'Спорт', 'Еда', 'Транспорт', 'Путешествия', 'Люди', 'Места', 'Быт', 'Другое']
 
   const quickTags = [
     'мемы',
@@ -458,6 +510,30 @@ function App() {
       () => videos.find((video) => video.id === selectedId) ?? videos[0] ?? null,
       [videos, selectedId]
   )
+
+  const selectedIndex = useMemo(
+      () => selectedVideo ? videos.findIndex((video) => video.id === selectedVideo.id) : -1,
+      [videos, selectedVideo?.id]
+  )
+
+  const shortsPreloadCount = useMemo(() => {
+    const connection = (navigator as Navigator & {
+      connection?: { saveData?: boolean; effectiveType?: string }
+    }).connection
+    if (connection?.saveData) return 1
+    if (connection?.effectiveType && /(^slow-2g$|^2g$|^3g$)/i.test(connection.effectiveType)) return 1
+    return 2
+  }, [])
+
+  const shortsWindow = useMemo(() => {
+    if (selectedIndex < 0) return []
+    const start = Math.max(0, selectedIndex - 1)
+    const end = Math.min(videos.length, selectedIndex + shortsPreloadCount + 1)
+    return videos.slice(start, end)
+  }, [videos, selectedIndex, shortsPreloadCount])
+
+  const onboardingCards = useMemo(() => videos.slice(0, 15), [videos])
+  const onboardingVideo = onboardingCards[onboardingCardIndex] ?? null
 
   const filteredUsers = useMemo(
       () =>
@@ -513,7 +589,15 @@ function App() {
       if (event.code === 'Space') {
         event.preventDefault()
         const player = videoRef.current
-        if (player) void (player.paused ? player.play() : Promise.resolve(player.pause()))
+        if (player) {
+          if (player.paused) {
+            if (shortsMode) setShortsPausedByUser(false)
+            void player.play()
+          } else {
+            if (shortsMode) setShortsPausedByUser(true)
+            player.pause()
+          }
+        }
       } else if (event.key === 'ArrowRight') {
         event.preventDefault()
         seekVideo(10)
@@ -575,6 +659,33 @@ function App() {
   useEffect(() => () => {
     if (viewTimerRef.current != null) window.clearTimeout(viewTimerRef.current)
   }, [])
+
+  useEffect(() => {
+    if (!shortsMode || !selectedVideo) return
+
+    shortsVideoRefs.current.forEach((player, videoId) => {
+      if (videoId === selectedVideo.id) {
+        player.playbackRate = playbackRate
+        if (shortsPausedByUser) {
+          player.pause()
+        } else {
+          void player.play().then(() => scheduleView(player)).catch(() => undefined)
+        }
+      } else {
+        player.pause()
+      }
+    })
+  }, [shortsMode, selectedVideo?.id, playbackRate, shortsPausedByUser])
+
+  useEffect(() => {
+    if (!shortsMode) return
+
+    shortsWindow.forEach((video) => {
+      if (!video.previewUrl) return
+      const image = new Image()
+      image.src = mediaUrl(video.previewUrl)
+    })
+  }, [shortsMode, shortsWindow])
 
   async function loadVideoCollection(
       endpoint: string,
@@ -764,6 +875,7 @@ function App() {
     clearViewTimer()
     if (!player || !currentVideo) return
 
+    if (shortsMode) suppressShortsPauseRef.current = true
     player.pause()
     void saveVideoProgress(currentVideo.id, player.currentTime, player.duration, true)
   }
@@ -780,6 +892,33 @@ function App() {
     const current = videos.findIndex((video) => video.id === selectedVideoRef.current?.id)
     const next = current + offset
     if (next >= 0 && next < videos.length) selectVideo(videos[next].id)
+  }
+
+  function moveShort(offset: number): void {
+    if (!shortsMode) return
+    setShortsPausedByUser(false)
+    moveSelection(offset)
+  }
+
+  function handleShortsWheel(event: React.WheelEvent<HTMLDivElement>): void {
+    if (Math.abs(event.deltaY) < 28) return
+    event.preventDefault()
+    const now = Date.now()
+    if (now - shortsWheelAtRef.current < 520) return
+    shortsWheelAtRef.current = now
+    moveShort(event.deltaY > 0 ? 1 : -1)
+  }
+
+  function handleShortsTouchStart(event: React.TouchEvent<HTMLDivElement>): void {
+    shortsTouchStartRef.current = event.touches[0]?.clientY ?? null
+  }
+
+  function handleShortsTouchEnd(event: React.TouchEvent<HTMLDivElement>): void {
+    const start = shortsTouchStartRef.current
+    shortsTouchStartRef.current = null
+    const end = event.changedTouches[0]?.clientY
+    if (start == null || end == null || Math.abs(start - end) < 48) return
+    moveShort(start > end ? 1 : -1)
   }
 
   function seekVideo(seconds: number): void {
@@ -870,6 +1009,12 @@ function App() {
           'Пока недостаточно данных для персональной ленты.',
           nextAuth.token
       )
+      if (mode === 'register') {
+        setSelectedInterests([])
+        setOnboardingStep('topics')
+        setOnboardingCardIndex(0)
+        setShowOnboarding(true)
+      }
       setMessage(mode === 'register' ? 'Регистрация выполнена.' : 'Вход выполнен.')
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Ошибка авторизации')
@@ -1107,6 +1252,80 @@ function App() {
       await loadStats(auth.token)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Не удалось отправить жалобу')
+    }
+  }
+
+  function toggleOnboardingInterest(interest: string): void {
+    setSelectedInterests((current) =>
+        current.includes(interest)
+            ? current.filter((item) => item !== interest)
+            : [...current, interest]
+    )
+  }
+
+  async function submitOnboardingInterests(): Promise<void> {
+    if (!auth?.token || selectedInterests.length < 3) return
+
+    setBusy(true)
+    setError('')
+    setMessage('')
+
+    try {
+      const response = await api('/api/auth/onboarding', {
+        method: 'POST',
+        body: JSON.stringify({ interests: selectedInterests })
+      }, auth.token)
+
+      if (!response.ok) throw new Error(await readError(response))
+
+      setOnboardingStep('cards')
+      setOnboardingCardIndex(0)
+      await loadRecommended()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Не удалось сохранить интересы')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function finishOnboarding(): Promise<void> {
+    setShowOnboarding(false)
+    setOnboardingStep('topics')
+    setOnboardingCardIndex(0)
+    if (auth?.token) await loadRecommended()
+    setMessage('Готово. Персональная лента уже подстроилась под первые сигналы.')
+  }
+
+  async function rateOnboardingVideo(action: 'like' | 'dislike' | 'skip'): Promise<void> {
+    if (!auth?.token || !onboardingVideo) {
+      await finishOnboarding()
+      return
+    }
+
+    setBusy(true)
+    setError('')
+
+    try {
+      if (action === 'like') {
+        const response = await api(`/api/videos/${onboardingVideo.id}/like`, { method: 'POST' }, auth.token)
+        if (!response.ok) throw new Error(await readError(response))
+        const updated = (await response.json()) as Video
+        setVideos((current) => current.map((video) => video.id === updated.id ? { ...video, ...updated } : video))
+      } else if (action === 'dislike') {
+        const response = await api(`/api/videos/${onboardingVideo.id}/not-interested`, { method: 'POST' }, auth.token)
+        if (!response.ok) throw new Error(await readError(response))
+      }
+
+      const nextIndex = onboardingCardIndex + 1
+      if (nextIndex >= Math.min(15, onboardingCards.length)) {
+        await finishOnboarding()
+      } else {
+        setOnboardingCardIndex(nextIndex)
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Не удалось сохранить реакцию')
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -1960,6 +2179,14 @@ function App() {
               >
                 Избранное
               </button>
+              <button
+                  className={shortsMode ? 'active' : ''}
+                  type="button"
+                  onClick={() => setShortsMode((current) => !current)}
+                  disabled={videos.length === 0}
+              >
+                Shorts
+              </button>
             </nav>
 
             {(message || error) && (
@@ -1969,7 +2196,135 @@ function App() {
             )}
           </section>
 
-          <section className="panel panel-right">
+          <section className={`panel panel-right ${shortsMode ? 'panel-shorts' : ''}`}>
+            {shortsMode ? (
+                <div
+                    className="shorts-stage"
+                    onWheel={handleShortsWheel}
+                    onTouchStart={handleShortsTouchStart}
+                    onTouchEnd={handleShortsTouchEnd}
+                >
+                  {selectedVideo ? (
+                      <>
+                        <div className="shorts-stack">
+                          {shortsWindow.map((video) => {
+                            const isActive = video.id === selectedVideo.id
+                            return (
+                                <article
+                                    key={video.id}
+                                    className={`shorts-item ${isActive ? 'active' : ''}`}
+                                    aria-hidden={!isActive}
+                                >
+                                  <video
+                                      ref={(node) => {
+                                        if (node) shortsVideoRefs.current.set(video.id, node)
+                                        else shortsVideoRefs.current.delete(video.id)
+                                        if (isActive) videoRef.current = node
+                                      }}
+                                      src={mediaUrl(video.url)}
+                                      poster={video.previewUrl ? mediaUrl(video.previewUrl) : undefined}
+                                      className="shorts-video"
+                                      controls={isActive}
+                                      muted={!isActive}
+                                      playsInline
+                                      preload={isActive ? 'auto' : 'metadata'}
+                                      tabIndex={isActive ? 0 : -1}
+                                      onClick={(event) => {
+                                        if (!isActive) return
+                                        const player = event.currentTarget
+                                        if (player.paused) {
+                                          setShortsPausedByUser(false)
+                                          void player.play()
+                                        } else {
+                                          setShortsPausedByUser(true)
+                                          player.pause()
+                                        }
+                                      }}
+                                      onLoadedMetadata={(event) => {
+                                        const duration = Math.round(event.currentTarget.duration || 0)
+                                        event.currentTarget.playbackRate = playbackRate
+                                        if (duration > 0) {
+                                          setLocalDurations((current) => ({ ...current, [video.id]: duration }))
+                                        }
+                                      }}
+                                      onPlay={(event) => {
+                                        if (!isActive) return
+                                        setShortsPausedByUser(false)
+                                        scheduleView(event.currentTarget)
+                                      }}
+                                      onTimeUpdate={(event) => {
+                                        if (!isActive) return
+                                        const player = event.currentTarget
+                                        const duration = Number.isFinite(player.duration) && player.duration > 0
+                                            ? player.duration
+                                            : video.durationSec
+                                        if (player.currentTime > 0) {
+                                          void saveVideoProgress(video.id, player.currentTime, duration, false)
+                                        }
+                                      }}
+                                      onPause={(event) => {
+                                        if (!isActive) return
+                                        if (suppressShortsPauseRef.current) {
+                                          suppressShortsPauseRef.current = false
+                                        } else if (!event.currentTarget.ended) {
+                                          setShortsPausedByUser(true)
+                                        }
+                                        clearViewTimer()
+                                        void saveVideoProgress(video.id, event.currentTarget.currentTime, event.currentTarget.duration, true)
+                                      }}
+                                      onEnded={(event) => {
+                                        if (!isActive) return
+                                        clearViewTimer()
+                                        sendView(video.id)
+                                        void saveVideoProgress(video.id, event.currentTarget.duration, event.currentTarget.duration, true)
+                                        moveShort(1)
+                                      }}
+                                  />
+                                </article>
+                            )
+                          })}
+                        </div>
+
+                        <div className="shorts-side-actions">
+                          <button type="button" onClick={() => void likeSelected()} disabled={!selectedVideo} title="Лайк">
+                            ♥<span>{selectedVideo.likes}</span>
+                          </button>
+                          <button type="button" onClick={() => void favoriteSelected()} disabled={!selectedVideo} title="В избранное">
+                            ★<span>{selectedVideo.favoriteByMe ? 'Да' : 'Сохр.'}</span>
+                          </button>
+                          <button type="button" onClick={() => setShowReportDialog(true)} disabled={!selectedVideo} title="Пожаловаться">
+                            !<span>Жалоба</span>
+                          </button>
+                          <button type="button" onClick={() => void notInterestedSelected()} disabled={!selectedVideo} title="Не интересно">
+                            −<span>Скрыть</span>
+                          </button>
+                        </div>
+
+                        <div className="shorts-bottom">
+                          <strong>{smartTitle(selectedVideo)}</strong>
+                          <p>{selectedVideo.caption || 'Без описания'}</p>
+                          <div className="shorts-meta-line">
+                            <span>{selectedVideo.category || 'Без категории'}</span>
+                            {(selectedVideo.tags || '').split(',').map((tag) => tag.trim()).filter(Boolean).slice(0, 5).map((tag) => (
+                                <span key={tag}>#{tag}</span>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="shorts-position">
+                          {selectedIndex + 1} / {videos.length}
+                        </div>
+                      </>
+                  ) : (
+                      <div className="empty-state">
+                        <img src={avatar} alt="" />
+                        <h2>Пока пусто</h2>
+                        <p>После импорта здесь появится первое видео из случайной ленты.</p>
+                      </div>
+                  )}
+                </div>
+            ) : (
+                <>
             <div className="preview-card">
               {selectedVideo ? (
                   <>
@@ -2244,8 +2599,116 @@ function App() {
                 )}
               </div>
             </div>
+                </>
+            )}
           </section>
         </div>
+        {showOnboarding && (
+            <div className="modal-backdrop" onClick={() => setShowOnboarding(false)}>
+              <div className="onboarding-modal" onClick={(event) => event.stopPropagation()}>
+                {onboardingStep === 'topics' ? (
+                    <>
+                      <div className="users-modal-head">
+                        <div>
+                          <h2>Выберите интересы</h2>
+                          <p>Минимум три темы для первой персональной ленты</p>
+                        </div>
+
+                        <button className="btn btn-ghost" type="button" onClick={() => setShowOnboarding(false)}>
+                          Позже
+                        </button>
+                      </div>
+
+                      <div className="onboarding-topic-grid">
+                        {onboardingInterests.map((interest) => (
+                            <button
+                                key={interest}
+                                type="button"
+                                className={selectedInterests.includes(interest) ? 'active' : ''}
+                                onClick={() => toggleOnboardingInterest(interest)}
+                            >
+                              {interest}
+                            </button>
+                        ))}
+                      </div>
+
+                      <div className="onboarding-footer">
+                        <span>{selectedInterests.length} / 3 выбрано</span>
+                        <button
+                            className="btn btn-primary"
+                            type="button"
+                            onClick={() => void submitOnboardingInterests()}
+                            disabled={busy || selectedInterests.length < 3}
+                        >
+                          Продолжить
+                        </button>
+                      </div>
+                    </>
+                ) : (
+                    <>
+                      <div className="users-modal-head">
+                        <div>
+                          <h2>Быстрая настройка</h2>
+                          <p>{Math.min(onboardingCardIndex + 1, onboardingCards.length)} / {Math.min(15, onboardingCards.length)} карточек</p>
+                        </div>
+
+                        <button className="btn btn-ghost" type="button" onClick={() => void finishOnboarding()}>
+                          Готово
+                        </button>
+                      </div>
+
+                      {onboardingVideo ? (
+                          <div className="onboarding-card">
+                            <video
+                                key={onboardingVideo.id}
+                                className="onboarding-card-video"
+                                src={mediaUrl(onboardingVideo.url)}
+                                poster={onboardingVideo.previewUrl ? mediaUrl(onboardingVideo.previewUrl) : undefined}
+                                controls
+                                playsInline
+                                preload="auto"
+                                autoPlay
+                                onLoadedMetadata={(event) => {
+                                  const duration = Math.round(event.currentTarget.duration || 0)
+                                  if (duration > 0) {
+                                    setLocalDurations((current) => ({ ...current, [onboardingVideo.id]: duration }))
+                                  }
+                                }}
+                                onError={() => setError('Видео в onboarding недоступно')}
+                            />
+
+                            <div className="onboarding-card-copy">
+                              <strong>{smartTitle(onboardingVideo)}</strong>
+                              <span>{onboardingVideo.category || 'Без категории'} · {onboardingVideo.tags || 'Без тегов'}</span>
+                            </div>
+
+                            <div className="onboarding-card-actions">
+                              <button className="btn btn-secondary" type="button" onClick={() => void rateOnboardingVideo('dislike')} disabled={busy}>
+                                Не нравится
+                              </button>
+                              <button className="btn btn-ghost" type="button" onClick={() => void rateOnboardingVideo('skip')} disabled={busy}>
+                                Пропустить
+                              </button>
+                              <button className="btn btn-primary" type="button" onClick={() => void rateOnboardingVideo('like')} disabled={busy}>
+                                Нравится
+                              </button>
+                            </div>
+                          </div>
+                      ) : (
+                          <div className="empty-state">
+                            <img src={avatar} alt="" />
+                            <h2>Карточек пока нет</h2>
+                            <p>Интересы уже сохранены, лента начнёт подстраиваться сразу.</p>
+                            <button className="btn btn-primary" type="button" onClick={() => void finishOnboarding()}>
+                              Открыть ленту
+                            </button>
+                          </div>
+                      )}
+                    </>
+                )}
+              </div>
+            </div>
+        )}
         {auth?.role === 'ADMIN' && showUsers && (
             <div className="modal-backdrop" onClick={() => setShowUsers(false)}>
               <div className="users-modal" onClick={(event) => event.stopPropagation()}>
@@ -2494,10 +2957,6 @@ function App() {
 
                   <button type="button" onClick={() => void loadReports()}>
                     Жалобы
-                  </button>
-
-                  <button type="button" onClick={() => void loadUsers()}>
-                    Пользователи
                   </button>
 
                   <button
@@ -2922,12 +3381,36 @@ function App() {
                       <div className="content-stats-grid stats-grid-extra">
                         <div><span>Свободно</span><strong>{formatBytes(systemDiagnostics?.storage.usableBytes)}</strong></div>
                         <div><span>Объём диска</span><strong>{formatBytes(systemDiagnostics?.storage.totalBytes)}</strong></div>
+                        <div><span>Лимит хранилища</span><strong>{formatBytes(systemDiagnostics?.storage.configuredMaxBytes || systemDiagnostics?.storage.totalBytes)}</strong></div>
                         <div><span>Файлов</span><strong>{systemDiagnostics?.storage.fileCount ?? '—'}</strong></div>
                         <div><span>Видео в БД</span><strong>{systemDiagnostics?.storage.databaseVideoCount ?? '—'}</strong></div>
                         <div><span>Файлы без БД</span><strong>{systemDiagnostics?.storage.orphanFiles ?? '—'}</strong></div>
                         <div><span>Записи без файлов</span><strong>{systemDiagnostics?.storage.missingFiles ?? '—'}</strong></div>
                       </div>
                       <div className="content-hint">{systemDiagnostics?.storage.directory || 'Каталог хранилища ещё не проверен.'}</div>
+
+                      <div className="content-section-title">
+                        <strong>Наблюдаемость</strong>
+                        <span>Prometheus: /actuator/prometheus</span>
+                      </div>
+                      <div className="content-stats-grid stats-grid-extra">
+                        <div><span>Средний импорт</span><strong>{formatStatDuration(systemDiagnostics?.observability.avgImportSeconds)}</strong></div>
+                        <div><span>Средний FFmpeg</span><strong>{formatStatDuration(systemDiagnostics?.observability.avgFfmpegSeconds)}</strong></div>
+                        <div><span>Средний AI</span><strong>{formatStatDuration(systemDiagnostics?.observability.avgAiSeconds)}</strong></div>
+                        <div><span>Прирост диска / день</span><strong>{formatBytes(systemDiagnostics?.observability.diskFillBytesPerDay)}</strong></div>
+                        <div><span>Диск закончится</span><strong>{systemDiagnostics?.observability.storageExhaustionDate ?? 'Нет данных'}</strong></div>
+                        <div><span>HTTP ошибок</span><strong>{systemDiagnostics?.observability.frequentErrors.reduce((sum, item) => sum + item.total, 0) ?? '—'}</strong></div>
+                      </div>
+                      <div className="top-stat-box">
+                        <strong>Частые ошибки</strong>
+                        {(systemDiagnostics?.observability.frequentErrors ?? []).map((item) => (
+                            <div key={item.name} className="analytics-row">
+                              <span>{item.name}</span>
+                              <b>{item.total}</b>
+                            </div>
+                        ))}
+                        {(systemDiagnostics?.observability.frequentErrors ?? []).length === 0 && <p>Пока нет ошибок.</p>}
+                      </div>
                     </div>
                 )}
 
@@ -3014,6 +3497,89 @@ function App() {
                         <div><span>Ошибки импорта</span><strong>{stats?.importStats?.errors ?? '—'}</strong></div>
                         <div><span>Без превью</span><strong>{stats?.problems?.withoutPreview ?? '—'}</strong></div>
                         <div><span>В карантине</span><strong>{stats?.problems?.quarantined ?? '—'}</strong></div>
+                      </div>
+
+                      <div className="content-section-title">
+                        <strong>Продуктовые метрики</strong>
+                        <span>За последние 30 дней, где применимо</span>
+                      </div>
+
+                      <div className="content-stats-grid stats-grid-extra">
+                        <div><span>DAU</span><strong>{stats?.activity?.dau ?? '—'}</strong></div>
+                        <div><span>WAU</span><strong>{stats?.activity?.wau ?? '—'}</strong></div>
+                        <div><span>MAU</span><strong>{stats?.activity?.mau ?? '—'}</strong></div>
+                        <div><span>Средняя сессия</span><strong>{formatStatDuration(stats?.sessions?.averageDurationSec)}</strong></div>
+                        <div><span>Видео / сессия</span><strong>{formatAverage(stats?.sessions?.videosPerSession)}</strong></div>
+                        <div><span>Сессии</span><strong>{stats?.sessions?.sessions ?? '—'}</strong></div>
+                      </div>
+
+                      <div className="content-stats-grid stats-grid-extra">
+                        <div><span>Retention D1</span><strong>{formatAverage(stats?.retention?.d1Percent)}%</strong></div>
+                        <div><span>Retention D7</span><strong>{formatAverage(stats?.retention?.d7Percent)}%</strong></div>
+                        <div><span>Retention D30</span><strong>{formatAverage(stats?.retention?.d30Percent)}%</strong></div>
+                        <div><span>Первый лайк</span><strong>{formatAverage(stats?.conversions?.firstLikeUserPercent)}%</strong></div>
+                        <div><span>Открыли избранное</span><strong>{formatAverage(stats?.conversions?.openedFavoritesUserPercent)}%</strong></div>
+                        <div><span>Показ → просмотр</span><strong>{formatAverage(stats?.conversions?.impressionToViewPercent)}%</strong></div>
+                      </div>
+
+                      <div className="content-stats-grid stats-grid-extra">
+                        <div><span>Просмотр → лайк</span><strong>{formatAverage(stats?.conversions?.viewToLikePercent)}%</strong></div>
+                        <div><span>Пропуск ≤1с</span><strong>{stats?.skips?.first1Sec ?? '—'}</strong></div>
+                        <div><span>Пропуск ≤3с</span><strong>{stats?.skips?.first3Sec ?? '—'}</strong></div>
+                        <div><span>Пропуск ≤5с</span><strong>{stats?.skips?.first5Sec ?? '—'}</strong></div>
+                        <div><span>Пустые поиски</span><strong>{formatAverage(stats?.searchAnalytics?.emptySearchPercent)}%</strong></div>
+                        <div><span>Новые: просмотр → лайк</span><strong>{formatAverage(stats?.recommendationQuality?.newUserViewToLikePercent)}%</strong></div>
+                      </div>
+
+                      <div className="top-stats-grid">
+                        <div className="top-stat-box">
+                          <strong>Воронка видео</strong>
+                          {[
+                            ['Показано', stats?.funnel?.shown],
+                            ['Старт воспроизведения', stats?.funnel?.playbackStarted],
+                            ['Просмотрено 25%', stats?.funnel?.watched25],
+                            ['Просмотрено 50%', stats?.funnel?.watched50],
+                            ['Просмотрено 90%', stats?.funnel?.watched90],
+                            ['Лайк', stats?.funnel?.liked],
+                            ['Избранное', stats?.funnel?.favorited]
+                          ].map(([name, total]) => (
+                              <div key={name} className="analytics-row">
+                                <span>{name}</span>
+                                <b>{total ?? '—'}</b>
+                              </div>
+                          ))}
+                        </div>
+
+                        <div className="top-stat-box">
+                          <strong>Поиск без результатов</strong>
+                          {(stats?.searchAnalytics?.topZeroResultQueries ?? []).map((item) => (
+                              <div key={item.name} className="analytics-row">
+                                <span>{item.name || 'Пустой запрос'}</span>
+                                <b>{item.total}</b>
+                              </div>
+                          ))}
+                          {(stats?.searchAnalytics?.topZeroResultQueries ?? []).length === 0 && <p>Пока нет данных.</p>}
+                        </div>
+                      </div>
+
+                      <div className="top-stats-grid">
+                        <div className="top-stat-box">
+                          <strong>Watch time по категориям</strong>
+                          {(stats?.categoryWatchTime ?? []).map((item) => (
+                              <div key={item.name} className="analytics-row">
+                                <span>{item.name}</span>
+                                <b>{formatStatDuration(item.averageWatchTimeSec)}</b>
+                              </div>
+                          ))}
+                          {(stats?.categoryWatchTime ?? []).length === 0 && <p>Пока нет данных.</p>}
+                        </div>
+
+                        <div className="top-stat-box">
+                          <strong>Качество рекомендаций</strong>
+                          <div className="analytics-row"><span>Новые: досмотры 90%</span><b>{formatAverage(stats?.recommendationQuality?.newUserCompletionPercent)}%</b></div>
+                          <div className="analytics-row"><span>Старые: просмотр → лайк</span><b>{formatAverage(stats?.recommendationQuality?.returningUserViewToLikePercent)}%</b></div>
+                          <div className="analytics-row"><span>Старые: досмотры 90%</span><b>{formatAverage(stats?.recommendationQuality?.returningUserCompletionPercent)}%</b></div>
+                        </div>
                       </div>
 
                       <div className="top-stats-grid">

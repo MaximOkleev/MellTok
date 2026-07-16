@@ -5,6 +5,7 @@ import threading
 import time
 
 from flask import Flask, jsonify, request
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
 from common import (
     AUTO_IMPORT_ENABLED,
@@ -30,7 +31,7 @@ def authorized() -> bool:
 
 @app.before_request
 def protect_internal_endpoints():
-    if request.path != "/health" and not authorized():
+    if request.path not in {"/health", "/metrics"} and not authorized():
         return jsonify({"status": "error", "error": "unauthorized"}), 401
 
 
@@ -62,6 +63,11 @@ def health():
         "autoImportEnabled": AUTO_IMPORT_ENABLED,
         "configError": config_error,
     })
+
+
+@app.get("/metrics")
+def metrics():
+    return app.response_class(generate_latest(), mimetype=CONTENT_TYPE_LATEST)
 
 
 def import_body():

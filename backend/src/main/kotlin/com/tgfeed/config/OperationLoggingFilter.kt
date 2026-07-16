@@ -1,14 +1,19 @@
 package com.tgfeed.config
 
+import io.micrometer.core.instrument.MeterRegistry
 import jakarta.servlet.FilterChain
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletResponse
 import org.slf4j.LoggerFactory
+import org.slf4j.MDC
 import org.springframework.stereotype.Component
 import org.springframework.web.filter.OncePerRequestFilter
+import java.util.UUID
 
 @Component
-class OperationLoggingFilter : OncePerRequestFilter() {
+class OperationLoggingFilter(
+    private val registry: MeterRegistry
+) : OncePerRequestFilter() {
     private val log = LoggerFactory.getLogger(javaClass)
 
     override fun doFilterInternal(
@@ -17,21 +22,36 @@ class OperationLoggingFilter : OncePerRequestFilter() {
         filterChain: FilterChain
     ) {
         val started = System.nanoTime()
+        val correlationId = request.getHeader("X-Correlation-ID")?.takeIf { it.isNotBlank() }
+            ?: UUID.randomUUID().toString()
+        MDC.put("correlationId", correlationId)
+        response.setHeader("X-Correlation-ID", correlationId)
         try {
             filterChain.doFilter(request, response)
         } finally {
             val durationMs = (System.nanoTime() - started) / 1_000_000
             val videoId = Regex("/videos/(\\d+)").find(request.requestURI)?.groupValues?.get(1)
+            val userId = request.getAttribute("userId") ?: "anonymous"
+            MDC.put("userId", userId.toString())
+            if (response.status >= 400) {
+                registry.counter(
+                    "http_errors_total",
+                    "method", request.method,
+                    "status", response.status.toString()
+                ).increment()
+            }
             log.info(
-                "operation=http_request method={} endpoint={} status={} durationMs={} client={} userId={} videoId={}",
+                "operation=http_request method={} endpoint={} status={} durationMs={} client={} userId={} videoId={} correlationId={}",
                 request.method,
                 request.requestURI,
                 response.status,
                 durationMs,
                 request.remoteAddr,
-                request.getAttribute("userId") ?: "anonymous",
-                videoId ?: "none"
+                userId,
+                videoId ?: "none",
+                correlationId
             )
+            MDC.clear()
         }
     }
 }

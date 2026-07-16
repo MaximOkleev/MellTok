@@ -21,4 +21,10 @@ class AuthController(private val authService: AuthService) {
         @RequestHeader("Authorization", required = false) authorization: String?,
         @Valid @RequestBody request: ChangePasswordRequest
     ): AuthResponse = authService.changePassword(authorization, request.oldPassword, request.newPassword)
+
+    @PostMapping("/onboarding")
+    fun onboarding(
+        @RequestHeader("Authorization", required = false) authorization: String?,
+        @Valid @RequestBody request: OnboardingRequest
+    ): Map<String, Any> = authService.onboarding(authorization, request.interests)
 }
