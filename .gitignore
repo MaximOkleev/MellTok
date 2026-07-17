@@ -1,17 +1,42 @@
 .env
+.env.*
+!.env.example
+!**/.env.example
+
+# Local secrets and credentials
+*.key
+*.pem
+*.crt
+*.p12
+*.pfx
+*.jks
+*.keystore
+
+# Telegram sessions and importer runtime state
 *.session
 *.session-journal
 *.session-wal
 *.session-shm
+telegram-importer/session/
+telegram-importer/sessions/
 
+# Runtime media and importer data
 storage/videos/*
 !storage/videos/.gitkeep
 
 telegram-importer/data/*
 !telegram-importer/data/.gitkeep
-telegram-importer/sessions/*
-!telegram-importer/sessions/.gitkeep
 
+# Local databases and backups
+*.sqlite
+*.sqlite3
+*.db
+*.db-journal
+*.dump
+*.bak
+*.backup
+
+# Build outputs and dependency caches
 **/build/
 **/.gradle/
 **/node_modules/
@@ -19,5 +44,20 @@ telegram-importer/sessions/*
 **/__pycache__/
 **/.kotlin/
 *.pyc
+
+# Logs and temporary files
+*.log
+*.tmp
+*.temp
+*.pid
+backend-openapi.log
+backend-openapi.pid
+
+# IDE and OS files
 .idea/
 .vscode/
+.DS_Store
+Thumbs.db
+
+# Accidental local scratch files
+-Headers

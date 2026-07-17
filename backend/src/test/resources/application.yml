@@ -9,6 +9,12 @@ spring:
     hibernate:
       ddl-auto: create-drop
 
+springdoc:
+  api-docs:
+    path: /api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+
 jwt:
   secret: test-only-secret-that-is-at-least-thirty-two-characters
   ttl-seconds: 3600
