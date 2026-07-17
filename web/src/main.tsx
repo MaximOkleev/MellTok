@@ -35,6 +35,7 @@ type TopVideoStat = {
   favorites?: number
   reports?: number
   rating?: number
+  qualityScore?: number
   category: string | null
   tags: string | null
 }
@@ -56,6 +57,7 @@ type AdminStats = {
   topByLikes?: TopVideoStat[]
   topByRating?: TopVideoStat[]
   topByFavorites?: TopVideoStat[]
+  topByQuality?: TopVideoStat[]
   controversialVideos?: TopVideoStat[]
   retention?: {
     averageProgressPercent: number
@@ -131,6 +133,7 @@ type Video = {
   likedByMe?: boolean
   viewedByMe?: boolean
   favoriteByMe?: boolean
+  qualityScore?: number
   progressSec?: number | null
   progressPercent?: number | null
   category?: string | null
@@ -217,7 +220,33 @@ type TelegramImportResult = {
   type?: string
 }
 
+type UndoToast = {
+  id: number
+  message: string
+  actionLabel: string
+  onUndo: () => Promise<void> | void
+}
+
+type ApiInit = RequestInit & {
+  retries?: number
+  retryUnsafe?: boolean
+}
+
+type NetworkStatus = {
+  online: boolean
+  retrying: boolean
+  message: string
+}
+
+type ProgressQueueItem = {
+  videoId: number
+  positionSec: number
+  durationSec: number | null
+  updatedAt: number
+}
+
 const STORAGE_KEY = 'tgfeed_auth'
+const PROGRESS_QUEUE_KEY = 'tgfeed_progress_queue'
 
 function readAuth(): Auth | null {
   try {
@@ -253,8 +282,46 @@ async function readError(response: Response): Promise<string> {
   }
 }
 
-function api(path: string, init: RequestInit = {}, token?: string): Promise<Response> {
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms))
+}
+
+function queuedProgress(): ProgressQueueItem[] {
+  try {
+    return JSON.parse(localStorage.getItem(PROGRESS_QUEUE_KEY) || '[]') as ProgressQueueItem[]
+  } catch {
+    return []
+  }
+}
+
+function writeQueuedProgress(items: ProgressQueueItem[]): void {
+  localStorage.setItem(PROGRESS_QUEUE_KEY, JSON.stringify(items.slice(-200)))
+}
+
+function emitNetworkStatus(status: Partial<NetworkStatus>): void {
+  window.dispatchEvent(new CustomEvent('tgfeed:network-status', { detail: status }))
+}
+
+function queueProgress(item: ProgressQueueItem): void {
+  const existing = queuedProgress().filter((row) => row.videoId !== item.videoId)
+  writeQueuedProgress([...existing, item])
+  emitNetworkStatus({ online: navigator.onLine, retrying: false, message: 'Соединение потеряно. Прогресс сохранён локально.' })
+}
+
+function isRetryableStatus(status: number): boolean {
+  return status === 408 || status === 429 || status >= 500
+}
+
+function shouldRetryRequest(method: string, init: ApiInit): boolean {
+  if (init.keepalive) return false
+  if (init.retryUnsafe) return true
+  return method === 'GET' || method === 'HEAD'
+}
+
+async function api(path: string, init: ApiInit = {}, token?: string): Promise<Response> {
   const headers = new Headers(init.headers)
+  const method = (init.method || 'GET').toUpperCase()
+  const retries = init.retries ?? (shouldRetryRequest(method, init) ? 2 : 0)
 
   if (init.body !== undefined && !(init.body instanceof FormData) && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json')
@@ -262,7 +329,37 @@ function api(path: string, init: RequestInit = {}, token?: string): Promise<Resp
 
   if (token) headers.set('Authorization', `Bearer ${token}`)
 
-  return fetch(path, { ...init, headers })
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      if (!navigator.onLine) throw new TypeError('offline')
+      const response = await fetch(path, { ...init, headers })
+      if (attempt < retries && isRetryableStatus(response.status)) {
+        emitNetworkStatus({ online: true, retrying: true, message: 'Повторная попытка...' })
+        await sleep(Math.min(5000, 500 * 2 ** attempt))
+        continue
+      }
+      emitNetworkStatus({ online: true, retrying: false, message: '' })
+      return response
+    } catch (err) {
+      if ((err as Error).name === 'AbortError') throw err
+      if (attempt >= retries) {
+        emitNetworkStatus({
+          online: navigator.onLine,
+          retrying: false,
+          message: navigator.onLine ? 'Видео временно недоступно' : 'Соединение потеряно'
+        })
+        throw err
+      }
+      emitNetworkStatus({
+        online: navigator.onLine,
+        retrying: true,
+        message: navigator.onLine ? 'Повторная попытка...' : 'Соединение потеряно. Повторная попытка...'
+      })
+      await sleep(Math.min(5000, 500 * 2 ** attempt))
+    }
+  }
+
+  throw new TypeError('Network request failed')
 }
 
 function formatDuration(value: number | null): string {
@@ -297,11 +394,13 @@ function formatBytes(value: number | null | undefined): string {
   return `${size.toFixed(unit === 0 ? 0 : 1)} ${units[unit]}`
 }
 
-function topVideoMeta(video: TopVideoStat, mode: 'views' | 'likes' | 'rating' | 'favorites' | 'reports'): string {
+function topVideoMeta(video: TopVideoStat, mode: 'views' | 'likes' | 'rating' | 'favorites' | 'quality' | 'reports'): string {
   if (mode === 'views') return `${video.views} просмотров · ${video.likes} лайков`
   if (mode === 'likes') return `${video.likes} лайков · ${video.views} просмотров`
   if (mode === 'favorites') return `${video.favorites ?? 0} в избранном · рейтинг ${video.rating ?? 0}`
   if (mode === 'reports') return `${video.reports ?? 0} жалоб · рейтинг ${video.rating ?? 0}`
+  if (mode === 'rating') return `рейтинг ${video.rating ?? 0} · качество ${formatAverage(video.qualityScore, 1)}`
+  if (mode === 'quality') return `качество ${formatAverage(video.qualityScore, 1)} · ${video.views} просмотров`
   return `рейтинг ${video.rating ?? 0} · ${video.views} просмотров`
 }
 
@@ -421,6 +520,13 @@ function App() {
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
+  const [undoToast, setUndoToast] = useState<UndoToast | null>(null)
+  const [networkStatus, setNetworkStatus] = useState<NetworkStatus>(() => ({
+    online: navigator.onLine,
+    retrying: false,
+    message: navigator.onLine ? '' : 'Соединение потеряно'
+  }))
+  const [queuedProgressCount, setQueuedProgressCount] = useState(() => queuedProgress().length)
   const [localDurations, setLocalDurations] = useState<Record<number, number>>({})
   const [search, setSearch] = useState('')
   const [searchCategory, setSearchCategory] = useState('')
@@ -475,10 +581,16 @@ function App() {
   const selectedVideoRef = useRef<Video | null>(null)
   const authTokenRef = useRef<string | undefined>(auth?.token)
   const feedModeRef = useRef<FeedMode>(feedMode)
+  const shortsModeRef = useRef(false)
   const progressSaveAtRef = useRef<Map<number, number>>(new Map())
   const progressPayloadRef = useRef<Map<number, string>>(new Map())
   const viewedSentRef = useRef<Set<number>>(new Set())
   const viewTimerRef = useRef<number | null>(null)
+  const undoToastTimerRef = useRef<number | null>(null)
+  const optimisticActionIdsRef = useRef<Set<string>>(new Set())
+  const feedAbortRef = useRef<AbortController | null>(null)
+  const progressSyncingRef = useRef(false)
+  const pausedByVisibilityRef = useRef(false)
 
   const quickCategories = ['Мемы', 'Люди', 'Места', 'Быт', 'Еда', 'Игры', 'Животные', 'Транспорт', 'Спорт', 'Музыка', 'Другое']
   const onboardingInterests = ['Мемы', 'Игры', 'Животные', 'Музыка', 'Спорт', 'Еда', 'Транспорт', 'Путешествия', 'Люди', 'Места', 'Быт', 'Другое']
@@ -546,6 +658,7 @@ function App() {
   selectedVideoRef.current = selectedVideo
   authTokenRef.current = auth?.token
   feedModeRef.current = feedMode
+  shortsModeRef.current = shortsMode
 
   useEffect(() => {
     void loadFeed()
@@ -580,6 +693,34 @@ function App() {
   useEffect(() => {
     localStorage.setItem('tgfeed_auto_next', String(autoNext))
   }, [autoNext])
+
+  useEffect(() => () => {
+    if (undoToastTimerRef.current != null) window.clearTimeout(undoToastTimerRef.current)
+  }, [])
+
+  useEffect(() => {
+    const handleOnline = (): void => {
+      setNetworkStatus({ online: true, retrying: true, message: 'Повторная попытка...' })
+      void syncQueuedProgress()
+    }
+    const handleOffline = (): void => {
+      setNetworkStatus({ online: false, retrying: false, message: 'Соединение потеряно' })
+    }
+    const handleNetworkStatus = (event: Event): void => {
+      const detail = (event as CustomEvent<Partial<NetworkStatus>>).detail
+      setNetworkStatus((current) => ({ ...current, ...detail }))
+    }
+
+    window.addEventListener('online', handleOnline)
+    window.addEventListener('offline', handleOffline)
+    window.addEventListener('tgfeed:network-status', handleNetworkStatus)
+    if (navigator.onLine) void syncQueuedProgress()
+    return () => {
+      window.removeEventListener('online', handleOnline)
+      window.removeEventListener('offline', handleOffline)
+      window.removeEventListener('tgfeed:network-status', handleNetworkStatus)
+    }
+  }, [])
 
   useEffect(() => {
     const handleKey = (event: KeyboardEvent): void => {
@@ -644,7 +785,18 @@ function App() {
     }
 
     const handleVisibilityChange = (): void => {
-      if (document.visibilityState === 'hidden') flushProgress()
+      const player = videoRef.current
+      if (document.visibilityState === 'hidden') {
+        clearViewTimer()
+        if (player && !player.paused) {
+          pausedByVisibilityRef.current = true
+          if (shortsModeRef.current) suppressShortsPauseRef.current = true
+          player.pause()
+        }
+        flushProgress()
+      } else {
+        pausedByVisibilityRef.current = false
+      }
     }
 
     window.addEventListener('beforeunload', flushProgress)
@@ -658,6 +810,7 @@ function App() {
 
   useEffect(() => () => {
     if (viewTimerRef.current != null) window.clearTimeout(viewTimerRef.current)
+    feedAbortRef.current?.abort()
   }, [])
 
   useEffect(() => {
@@ -666,6 +819,10 @@ function App() {
     shortsVideoRefs.current.forEach((player, videoId) => {
       if (videoId === selectedVideo.id) {
         player.playbackRate = playbackRate
+        if (document.visibilityState === 'hidden') {
+          player.pause()
+          return
+        }
         if (shortsPausedByUser) {
           player.pause()
         } else {
@@ -694,6 +851,9 @@ function App() {
       tokenOverride?: string | null
   ): Promise<void> {
     flushCurrentVideo()
+    feedAbortRef.current?.abort()
+    const controller = new AbortController()
+    feedAbortRef.current = controller
 
     setBusy(true)
     setError('')
@@ -701,7 +861,7 @@ function App() {
 
     try {
       const token = tokenOverride === null ? undefined : tokenOverride ?? auth?.token
-      const response = await api(endpoint, {}, token)
+      const response = await api(endpoint, { signal: controller.signal }, token)
       if (!response.ok) throw new Error(await readError(response))
 
       const data = (await response.json()) as Video[] | VideoPage
@@ -724,9 +884,13 @@ function App() {
         setMessage(emptyMessage)
       }
     } catch (err) {
+      if ((err as Error).name === 'AbortError') return
       setError(err instanceof Error ? err.message : 'Не удалось загрузить видео')
     } finally {
-      setBusy(false)
+      if (feedAbortRef.current === controller) {
+        feedAbortRef.current = null
+        setBusy(false)
+      }
     }
   }
 
@@ -775,6 +939,46 @@ function App() {
     }
   }
 
+  async function syncQueuedProgress(): Promise<void> {
+    const token = authTokenRef.current
+    if (!token || progressSyncingRef.current || !navigator.onLine) return
+    let queue = queuedProgress()
+    if (queue.length === 0) {
+      setQueuedProgressCount(0)
+      setNetworkStatus((current) => current.online ? { ...current, retrying: false, message: '' } : current)
+      return
+    }
+
+    progressSyncingRef.current = true
+    setQueuedProgressCount(queue.length)
+    setNetworkStatus({ online: true, retrying: true, message: 'Повторная попытка...' })
+    try {
+      for (const item of queue) {
+        const response = await api(`/api/videos/${item.videoId}/progress`, {
+          method: 'POST',
+          body: JSON.stringify({ positionSec: item.positionSec, durationSec: item.durationSec }),
+          retries: 2,
+          retryUnsafe: true
+        }, token)
+        if (!response.ok) throw new Error(await readError(response))
+        queue = queue.filter((row) => row.videoId !== item.videoId)
+        writeQueuedProgress(queue)
+        setQueuedProgressCount(queue.length)
+      }
+      setNetworkStatus({ online: true, retrying: false, message: 'Прогресс синхронизирован' })
+      window.setTimeout(() => {
+        setNetworkStatus((current) =>
+            current.message === 'Прогресс синхронизирован' ? { ...current, message: '' } : current
+        )
+      }, 2200)
+    } catch {
+      setNetworkStatus({ online: navigator.onLine, retrying: false, message: navigator.onLine ? 'Видео временно недоступно' : 'Соединение потеряно' })
+    } finally {
+      progressSyncingRef.current = false
+      setQueuedProgressCount(queuedProgress().length)
+    }
+  }
+
   async function saveVideoProgress(
       videoId: number,
       position: number,
@@ -798,10 +1002,19 @@ function App() {
     progressSaveAtRef.current.set(videoId, now)
     progressPayloadRef.current.set(videoId, payloadKey)
 
+    const queueItem = { videoId, positionSec, durationSec, updatedAt: now }
+    if (!navigator.onLine) {
+      queueProgress(queueItem)
+      setQueuedProgressCount(queuedProgress().length)
+      return
+    }
+
     try {
       const response = await api(`/api/videos/${videoId}/progress`, {
         method: 'POST',
-        body: JSON.stringify({ positionSec, durationSec })
+        body: JSON.stringify({ positionSec, durationSec }),
+        retries: 1,
+        retryUnsafe: true
       }, token)
 
       if (!response.ok) throw new Error(await readError(response))
@@ -820,8 +1033,10 @@ function App() {
       })
     } catch (err) {
       progressPayloadRef.current.delete(videoId)
+      queueProgress(queueItem)
+      setQueuedProgressCount(queuedProgress().length)
       if (force) {
-        setError(err instanceof Error ? err.message : 'Не удалось сохранить прогресс')
+        setMessage('Продолжить с места остановки можно будет после восстановления сети.')
       }
     }
   }
@@ -834,6 +1049,7 @@ function App() {
 
   function sendView(videoId: number): void {
     const token = authTokenRef.current
+    if (document.visibilityState === 'hidden') return
     if (!token || viewedSentRef.current.has(videoId)) return
 
     viewedSentRef.current.add(videoId)
@@ -854,6 +1070,7 @@ function App() {
 
   function scheduleView(player: HTMLVideoElement): void {
     const video = selectedVideoRef.current
+    if (document.visibilityState === 'hidden') return
     if (!video || !authTokenRef.current || viewedSentRef.current.has(video.id)) return
 
     clearViewTimer()
@@ -864,7 +1081,9 @@ function App() {
 
     viewTimerRef.current = window.setTimeout(() => {
       viewTimerRef.current = null
-      if (!player.paused && selectedVideoRef.current?.id === video.id) sendView(video.id)
+      if (document.visibilityState === 'visible' && !player.paused && selectedVideoRef.current?.id === video.id) {
+        sendView(video.id)
+      }
     }, thresholdMs)
   }
 
@@ -1139,31 +1358,43 @@ function App() {
     }
 
     const id = selectedVideo.id
-
-    if (!selectedVideo.likedByMe) {
-      setVideos((current) =>
-          current.map((video) =>
-              video.id === id ? { ...video, likes: video.likes + 1, likedByMe: true } : video
-          )
-      )
+    const actionKey = `like:${id}`
+    if (optimisticActionIdsRef.current.has(actionKey)) return
+    if (selectedVideo.likedByMe) {
+      const index = videos.findIndex((video) => video.id === id)
+      const next = videos[index + 1] ?? videos[0]
+      if (next) selectVideo(next.id)
+      return
     }
 
-    try {
-      if (!selectedVideo.likedByMe) {
-        const response = await api(`/api/videos/${id}/like`, { method: 'POST' }, auth.token)
-        if (!response.ok) throw new Error(await readError(response))
-
-        const updated = (await response.json()) as Video
-        setVideos((current) =>
-            current.map((video) => (video.id === id ? { ...video, ...updated } : video))
+    const previousVideo = selectedVideo
+    optimisticActionIdsRef.current.add(actionKey)
+    setError('')
+    setVideos((current) =>
+        current.map((video) =>
+            video.id === id ? { ...video, likes: video.likes + 1, likedByMe: true } : video
         )
-      }
+    )
+
+    try {
+      const response = await api(`/api/videos/${id}/like`, { method: 'POST' }, auth.token)
+      if (!response.ok) throw new Error(await readError(response))
+
+      const updated = (await response.json()) as Video
+      setVideos((current) =>
+          current.map((video) => (video.id === id ? { ...video, ...updated } : video))
+      )
 
       const index = videos.findIndex((video) => video.id === id)
       const next = videos[index + 1] ?? videos[0]
       if (next) selectVideo(next.id)
     } catch (err) {
+      setVideos((current) =>
+          current.map((video) => video.id === id ? previousVideo : video)
+      )
       setError(err instanceof Error ? err.message : 'Не удалось поставить лайк')
+    } finally {
+      optimisticActionIdsRef.current.delete(actionKey)
     }
   }
 
@@ -1177,7 +1408,12 @@ function App() {
 
     const id = selectedVideo.id
     const nextFavorite = !selectedVideo.favoriteByMe
+    const previousVideo = selectedVideo
+    const actionKey = `favorite:${id}`
+    if (optimisticActionIdsRef.current.has(actionKey)) return
 
+    optimisticActionIdsRef.current.add(actionKey)
+    setError('')
     setVideos((current) =>
         current.map((video) =>
             video.id === id ? { ...video, favoriteByMe: nextFavorite } : video
@@ -1192,9 +1428,31 @@ function App() {
       setVideos((current) =>
           current.map((video) => (video.id === id ? { ...video, ...updated } : video))
       )
+      if (!nextFavorite) {
+        showUndo('Видео удалено из избранного', async () => {
+          if (!authTokenRef.current) throw new Error('Сессия истекла.')
+          const undoResponse = await api(`/api/videos/${id}/favorite`, { method: 'POST' }, authTokenRef.current)
+          if (!undoResponse.ok) throw new Error(await readError(undoResponse))
+          const restored = (await undoResponse.json()) as Video
+          setVideos((current) =>
+              current.some((video) => video.id === id)
+                  ? current.map((video) => video.id === id ? { ...video, ...restored } : video)
+                  : [restored, ...current]
+          )
+          setSelectedId(id)
+          setMessage('Видео возвращено в избранное.')
+        })
+      } else if (previousVideo.favoriteByMe !== updated.favoriteByMe) {
+        setMessage('Видео добавлено в избранное.')
+      }
       await loadStats(auth.token)
     } catch (err) {
+      setVideos((current) =>
+          current.map((video) => video.id === id ? previousVideo : video)
+      )
       setError(err instanceof Error ? err.message : 'Не удалось изменить избранное')
+    } finally {
+      optimisticActionIdsRef.current.delete(actionKey)
     }
   }
 
@@ -1207,7 +1465,20 @@ function App() {
     }
 
     const id = selectedVideo.id
+    const hiddenVideo = selectedVideo
+    const actionKey = `hide:${id}`
+    if (optimisticActionIdsRef.current.has(actionKey)) return
+    const previousVideos = videos
+    const previousSelectedId = selectedId
+    const nextVideos = videos.filter((video) => video.id !== id)
+    const nextVideo = nextVideos[0]
 
+    optimisticActionIdsRef.current.add(actionKey)
+    setError('')
+    if (nextVideo) selectVideo(nextVideo.id)
+    else setSelectedId(null)
+    setVideos(nextVideos)
+    setSelectedVideos((current) => current.filter((videoId) => videoId !== id))
     try {
       const response = await api(`/api/videos/${id}/not-interested`, {
         method: 'POST'
@@ -1215,15 +1486,55 @@ function App() {
 
       if (!response.ok) throw new Error(await readError(response))
 
-      const nextVideos = videos.filter((video) => video.id !== id)
-      const nextVideo = nextVideos[0]
-      if (nextVideo) selectVideo(nextVideo.id)
-      else setSelectedId(null)
-      setVideos(nextVideos)
-      setSelectedVideos((current) => current.filter((videoId) => videoId !== id))
-      setMessage('Ок, похожее будет показываться реже.')
+      showUndo('Видео скрыто как неинтересное', async () => {
+        if (!authTokenRef.current) throw new Error('Сессия истекла.')
+        const undoResponse = await api(`/api/videos/${id}/not-interested`, { method: 'DELETE' }, authTokenRef.current)
+        if (!undoResponse.ok) throw new Error(await readError(undoResponse))
+        setVideos((current) => current.some((video) => video.id === id) ? current : [hiddenVideo, ...current])
+        setSelectedId(id)
+        setMessage('Видео снова будет появляться в ленте.')
+      })
     } catch (err) {
+      setVideos(previousVideos)
+      setSelectedId(previousSelectedId)
       setError(err instanceof Error ? err.message : 'Не удалось скрыть видео')
+    } finally {
+      optimisticActionIdsRef.current.delete(actionKey)
+    }
+  }
+
+  async function removeSelectedFromHistory(): Promise<void> {
+    if (!selectedVideo || !auth?.token) return
+    if (feedMode !== 'history' && feedMode !== 'continue') return
+
+    const removedVideo = selectedVideo
+    const id = removedVideo.id
+    const actionKey = `history:${id}`
+    if (optimisticActionIdsRef.current.has(actionKey)) return
+    const previousVideos = videos
+    const previousSelectedId = selectedId
+    const nextVideos = videos.filter((video) => video.id !== id)
+
+    optimisticActionIdsRef.current.add(actionKey)
+    setError('')
+    setVideos(nextVideos)
+    setSelectedVideos((current) => current.filter((videoId) => videoId !== id))
+    setSelectedId(nextVideos[0]?.id ?? null)
+    try {
+      const response = await api(`/api/videos/${id}/history`, { method: 'DELETE' }, auth.token)
+      if (!response.ok) throw new Error(await readError(response))
+
+      showUndo('Видео удалено из истории', () => {
+        setVideos((current) => current.some((video) => video.id === id) ? current : [removedVideo, ...current])
+        setSelectedId(id)
+        setMessage('Видео возвращено в текущий список.')
+      })
+    } catch (err) {
+      setVideos(previousVideos)
+      setSelectedId(previousSelectedId)
+      setError(err instanceof Error ? err.message : 'Не удалось удалить видео из истории')
+    } finally {
+      optimisticActionIdsRef.current.delete(actionKey)
     }
   }
 
@@ -1911,6 +2222,29 @@ function App() {
     )
   }
 
+  function showUndo(message: string, onUndo: UndoToast['onUndo'], actionLabel = 'Отменить'): void {
+    if (undoToastTimerRef.current != null) window.clearTimeout(undoToastTimerRef.current)
+    const id = Date.now()
+    setUndoToast({ id, message, actionLabel, onUndo })
+    setMessage('')
+    setError('')
+    undoToastTimerRef.current = window.setTimeout(() => {
+      setUndoToast((current) => current?.id === id ? null : current)
+    }, 7000)
+  }
+
+  async function runUndo(): Promise<void> {
+    const toast = undoToast
+    if (!toast) return
+    if (undoToastTimerRef.current != null) window.clearTimeout(undoToastTimerRef.current)
+    setUndoToast(null)
+    try {
+      await toast.onUndo()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Не удалось отменить действие')
+    }
+  }
+
   async function bulkDeleteVideos(): Promise<void> {
     if (!auth?.token || auth.role !== 'ADMIN' || selectedVideos.length === 0) return
 
@@ -1960,6 +2294,15 @@ function App() {
     setBusy(true)
     setError('')
     setMessage('')
+    const snapshot = videos
+        .filter((video) => selectedVideos.includes(video.id))
+        .map((video) => ({
+          id: video.id,
+          caption: video.caption,
+          category: video.category,
+          tags: video.tags,
+          status: video.status
+        }))
 
     try {
       const response = await api('/api/admin/videos/bulk-meta', {
@@ -1982,7 +2325,30 @@ function App() {
       await loadFeed()
       await loadStats(auth.token)
       setShowBulk(false)
-      setMessage('Выбранные видео обновлены.')
+      showUndo('Выбранные видео обновлены', async () => {
+        if (!authTokenRef.current) throw new Error('Сессия истекла.')
+        await Promise.all(snapshot.map(async (video) => {
+          const response = await api(`/api/admin/videos/${video.id}`, {
+            method: 'PATCH',
+            body: JSON.stringify({
+              caption: video.caption,
+              category: video.category,
+              tags: video.tags
+            })
+          }, authTokenRef.current)
+          if (!response.ok) throw new Error(await readError(response))
+          if (video.status) {
+            const statusResponse = await api(`/api/admin/videos/${video.id}/status`, {
+              method: 'PATCH',
+              body: JSON.stringify({ status: video.status })
+            }, authTokenRef.current)
+            if (!statusResponse.ok) throw new Error(await readError(statusResponse))
+          }
+        }))
+        await loadAdminVideos()
+        await loadStats(authTokenRef.current)
+        setMessage('Массовое изменение отменено.')
+      })
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Не удалось обновить выбранные видео')
     } finally {
@@ -2194,6 +2560,22 @@ function App() {
                   {error || message}
                 </div>
             )}
+
+            {undoToast && (
+                <div className="undo-toast" role="status">
+                  <span>{undoToast.message}</span>
+                  <button type="button" onClick={() => void runUndo()}>
+                    {undoToast.actionLabel}
+                  </button>
+                </div>
+            )}
+
+            {(networkStatus.message || queuedProgressCount > 0) && (
+                <div className={`network-banner ${networkStatus.online ? '' : 'offline'}`} role="status">
+                  <strong>{networkStatus.message || 'Прогресс ждёт синхронизации'}</strong>
+                  {queuedProgressCount > 0 && <span>{queuedProgressCount} сохранено локально</span>}
+                </div>
+            )}
           </section>
 
           <section className={`panel panel-right ${shortsMode ? 'panel-shorts' : ''}`}>
@@ -2249,11 +2631,16 @@ function App() {
                                       }}
                                       onPlay={(event) => {
                                         if (!isActive) return
+                                        if (document.visibilityState === 'hidden') {
+                                          event.currentTarget.pause()
+                                          return
+                                        }
                                         setShortsPausedByUser(false)
                                         scheduleView(event.currentTarget)
                                       }}
                                       onTimeUpdate={(event) => {
                                         if (!isActive) return
+                                        if (document.visibilityState === 'hidden') return
                                         const player = event.currentTarget
                                         const duration = Number.isFinite(player.duration) && player.duration > 0
                                             ? player.duration
@@ -2266,14 +2653,19 @@ function App() {
                                         if (!isActive) return
                                         if (suppressShortsPauseRef.current) {
                                           suppressShortsPauseRef.current = false
+                                        } else if (pausedByVisibilityRef.current) {
+                                          clearViewTimer()
                                         } else if (!event.currentTarget.ended) {
                                           setShortsPausedByUser(true)
                                         }
                                         clearViewTimer()
-                                        void saveVideoProgress(video.id, event.currentTarget.currentTime, event.currentTarget.duration, true)
+                                        if (document.visibilityState === 'visible') {
+                                          void saveVideoProgress(video.id, event.currentTarget.currentTime, event.currentTarget.duration, true)
+                                        }
                                       }}
                                       onEnded={(event) => {
                                         if (!isActive) return
+                                        if (document.visibilityState === 'hidden') return
                                         clearViewTimer()
                                         sendView(video.id)
                                         void saveVideoProgress(video.id, event.currentTarget.duration, event.currentTarget.duration, true)
@@ -2344,7 +2736,7 @@ function App() {
                         onCanPlay={() => setVideoLoading(false)}
                         onError={() => {
                           setVideoLoading(false)
-                          setVideoError('Видео недоступно')
+                          setVideoError('Видео временно недоступно')
                         }}
                         onLoadedMetadata={(event: React.SyntheticEvent<HTMLVideoElement>) => {
                           const duration = Math.round(event.currentTarget.duration || 0)
@@ -2373,9 +2765,14 @@ function App() {
                           }
                         }}
                         onPlay={(event: React.SyntheticEvent<HTMLVideoElement>) => {
+                          if (document.visibilityState === 'hidden') {
+                            event.currentTarget.pause()
+                            return
+                          }
                           scheduleView(event.currentTarget)
                         }}
                         onTimeUpdate={(event: React.SyntheticEvent<HTMLVideoElement>) => {
+                          if (document.visibilityState === 'hidden') return
                           const player = event.currentTarget
                           const duration = Number.isFinite(player.duration) && player.duration > 0
                               ? player.duration
@@ -2399,14 +2796,17 @@ function App() {
                         }}
                         onPause={(event: React.SyntheticEvent<HTMLVideoElement>) => {
                           clearViewTimer()
-                          void saveVideoProgress(
-                              selectedVideo.id,
-                              event.currentTarget.currentTime,
-                              event.currentTarget.duration,
-                              true
-                          )
+                          if (document.visibilityState === 'visible') {
+                            void saveVideoProgress(
+                                selectedVideo.id,
+                                event.currentTarget.currentTime,
+                                event.currentTarget.duration,
+                                true
+                            )
+                          }
                         }}
                         onEnded={(event: React.SyntheticEvent<HTMLVideoElement>) => {
+                          if (document.visibilityState === 'hidden') return
                           clearViewTimer()
                           sendView(selectedVideo.id)
                           void saveVideoProgress(
@@ -2473,6 +2873,10 @@ function App() {
                 </span>
                 )}
 
+                {selectedVideo?.progressSec != null && selectedVideo.progressSec >= 5 && (
+                    <span className="resume-note">Продолжить с места остановки: {formatDuration(selectedVideo.progressSec)}</span>
+                )}
+
                 {selectedVideo && (
                     <WatchProgress
                         percent={selectedVideo.progressPercent}
@@ -2493,6 +2897,12 @@ function App() {
                 <button className="btn btn-ghost btn-not-interested" type="button" onClick={() => void notInterestedSelected()} disabled={!selectedVideo}>
                   Не интересно
                 </button>
+
+                {(feedMode === 'history' || feedMode === 'continue') && (
+                    <button className="btn btn-ghost" type="button" onClick={() => void removeSelectedFromHistory()} disabled={!selectedVideo}>
+                      Убрать из истории
+                    </button>
+                )}
 
                 <button className="btn btn-ghost" type="button" onClick={() => setShowReportDialog(true)} disabled={!selectedVideo}>
                   Пожаловаться
@@ -3753,6 +4163,37 @@ function App() {
                       </div>
 
                       <div className="top-videos-grid top-videos-grid-wide">
+                        <div className="top-video-box">
+                          <strong>Топ по качеству</strong>
+
+                          {(stats?.topByQuality ?? []).map((video) => (
+                              <button
+                                  key={video.id}
+                                  type="button"
+                                  className="top-video-row"
+                                  onClick={() => {
+                                    setShowBulk(false)
+                                    setSelectedId(video.id)
+                                  }}
+                              >
+                                {video.previewUrl ? (
+                                    <img src={mediaUrl(video.previewUrl)} alt="" />
+                                ) : (
+                                    <div className="top-video-empty">—</div>
+                                )}
+
+                                <div>
+                                  <span>{clip(video.caption || `Видео #${video.id}`, 48)}</span>
+                                  <small>{topVideoMeta(video, 'quality')}</small>
+                                </div>
+                              </button>
+                          ))}
+
+                          {(stats?.topByQuality ?? []).length === 0 && (
+                              <p>Пока нет данных.</p>
+                          )}
+                        </div>
+
                         <div className="top-video-box top-video-box-danger">
                           <strong>Спорные видео</strong>
 

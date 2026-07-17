@@ -11,6 +11,7 @@ interface VideoViewRepository : JpaRepository<VideoView, Long> {
     fun findAllByUserIdAndVideoIdIn(userId: Long, videoIds: Collection<Long>): List<VideoView>
     fun deleteAllByUserId(userId: Long)
     fun deleteAllByVideoId(videoId: Long)
+    fun deleteByUserIdAndVideoId(userId: Long, videoId: Long)
 
     @Query("select v.videoId from VideoView v where v.userId = :userId")
     fun viewedVideoIds(@Param("userId") userId: Long): List<Long>

@@ -14,6 +14,7 @@ data class AdminTopVideoDto(
     val favorites: Long = 0,
     val reports: Long = 0,
     val rating: Long = 0,
+    val qualityScore: Double = 0.0,
     val category: String?,
     val tags: String?,
     val status: String = "ACTIVE"
@@ -149,6 +150,7 @@ data class AdminStatsDto(
     val topByLikes: List<AdminTopVideoDto>,
     val topByRating: List<AdminTopVideoDto>,
     val topByFavorites: List<AdminTopVideoDto>,
+    val topByQuality: List<AdminTopVideoDto>,
     val controversialVideos: List<AdminTopVideoDto>,
     val retention: RetentionStatsDto,
     val activity: ProductActivityDto,

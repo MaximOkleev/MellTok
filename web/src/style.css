@@ -195,6 +195,70 @@ input {
   color: #fecaca;
 }
 
+.undo-toast {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, .78);
+  border: 1px solid rgba(147, 197, 253, .28);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, .22);
+}
+
+.undo-toast span {
+  min-width: 0;
+  color: rgba(255, 255, 255, .88);
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1.35;
+}
+
+.undo-toast button {
+  flex: 0 0 auto;
+  height: 30px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 10px;
+  background: rgba(96, 165, 250, .22);
+  color: #bfdbfe;
+  font-weight: 900;
+  cursor: pointer;
+}
+
+.network-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px;
+  border-radius: 12px;
+  background: rgba(37, 99, 235, .14);
+  border: 1px solid rgba(96, 165, 250, .28);
+  color: #bfdbfe;
+}
+
+.network-banner.offline {
+  background: rgba(239, 68, 68, .14);
+  border-color: rgba(248, 113, 113, .35);
+  color: #fecaca;
+}
+
+.network-banner strong,
+.network-banner span {
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.network-banner span {
+  color: rgba(255, 255, 255, .68);
+}
+
+.resume-note {
+  color: #bfdbfe !important;
+  font-weight: 850;
+}
+
 .admin-chip {
   display: flex;
   justify-content: space-between;

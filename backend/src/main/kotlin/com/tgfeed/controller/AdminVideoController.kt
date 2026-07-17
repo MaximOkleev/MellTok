@@ -3,6 +3,7 @@ package com.tgfeed.controller
 import com.tgfeed.dto.*
 import com.tgfeed.service.AuthService
 import com.tgfeed.service.VideoService
+import io.swagger.v3.oas.annotations.Operation
 import jakarta.validation.Valid
 import jakarta.validation.constraints.Max
 import jakarta.validation.constraints.Min
@@ -18,6 +19,7 @@ class AdminVideoController(
     private val authService: AuthService,
     private val videoService: VideoService
 ) {
+    @Operation(summary = "Получить список видео для администрирования", operationId = "getAdminVideos")
     @GetMapping
     fun videos(
         @RequestHeader("Authorization", required = false) authorization: String?,
@@ -27,6 +29,7 @@ class AdminVideoController(
         @RequestParam(defaultValue = "50") @Min(1) @Max(100) size: Int
     ): VideoPageDto = videoService.adminVideos(status, issue, page, size, authService.requireAdmin(authorization))
 
+    @Operation(summary = "Обновить метаданные видео", operationId = "updateVideoMetadata")
     @PatchMapping("/{id}")
     fun updateVideo(
         @PathVariable id: Long,
@@ -34,6 +37,7 @@ class AdminVideoController(
         @Valid @RequestBody request: UpdateVideoMetaRequest
     ): VideoDto = videoService.updateMeta(id, request, authService.requireAdmin(authorization))
 
+    @Operation(summary = "Обновить статус видео", operationId = "updateVideoStatus")
     @PatchMapping("/{id}/status")
     fun updateStatus(
         @PathVariable id: Long,
@@ -41,6 +45,7 @@ class AdminVideoController(
         @Valid @RequestBody request: UpdateVideoStatusRequest
     ): VideoDto = videoService.updateStatus(id, request.status, authService.requireAdmin(authorization))
 
+    @Operation(summary = "Загрузить видео вручную", operationId = "uploadVideo")
     @PostMapping(value = ["/upload"], consumes = [MediaType.MULTIPART_FORM_DATA_VALUE])
     fun upload(
         @RequestHeader("Authorization", required = false) authorization: String?,
@@ -50,12 +55,14 @@ class AdminVideoController(
         @RequestParam(required = false) tags: String?
     ): VideoDto = videoService.upload(file, caption, category, tags, authService.requireAdmin(authorization))
 
+    @Operation(summary = "Повторно обработать видео", operationId = "reprocessVideo")
     @PostMapping("/{id}/reprocess")
     fun reprocess(
         @PathVariable id: Long,
         @RequestHeader("Authorization", required = false) authorization: String?
     ): Map<String, Any> = videoService.reprocess(id, authService.requireAdmin(authorization))
 
+    @Operation(summary = "Получить причины жалоб на видео", operationId = "getVideoReportReasons")
     @GetMapping("/{id}/report-reasons")
     fun reportReasons(
         @PathVariable id: Long,
@@ -65,6 +72,7 @@ class AdminVideoController(
         return videoService.reportReasonCounts(id)
     }
 
+    @Operation(summary = "Удалить видео", operationId = "deleteVideo")
     @DeleteMapping("/{id}")
     fun deleteVideo(
         @PathVariable id: Long,
@@ -75,6 +83,7 @@ class AdminVideoController(
         return mapOf("status" to "deleted")
     }
 
+    @Operation(summary = "Массово удалить видео", operationId = "bulkDeleteVideos")
     @PostMapping("/bulk-delete")
     fun bulkDelete(
         @RequestHeader("Authorization", required = false) authorization: String?,
@@ -84,6 +93,7 @@ class AdminVideoController(
         return mapOf("status" to "deleted", "deleted" to videoService.deleteVideos(request.ids))
     }
 
+    @Operation(summary = "Массово обновить метаданные видео", operationId = "bulkUpdateVideoMetadata")
     @PatchMapping("/bulk-meta")
     fun bulkMeta(
         @RequestHeader("Authorization", required = false) authorization: String?,
@@ -100,6 +110,7 @@ class AdminVideoController(
         return mapOf("status" to "updated", "updated" to updated)
     }
 
+    @Operation(summary = "Запустить AI-анализ видео", operationId = "analyzeVideosWithAi")
     @PostMapping("/ai-analyze")
     fun aiAnalyze(
         @RequestHeader("Authorization", required = false) authorization: String?,

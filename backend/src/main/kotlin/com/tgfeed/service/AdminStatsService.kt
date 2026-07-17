@@ -90,10 +90,11 @@ class AdminStatsService(
         val importTotals = imports.totalsSince(now.minus(1, ChronoUnit.DAYS))
         val allUsers = users.findAll()
         val allProgress = progress.findAll()
-        val allViewEvents = viewEvents.findAll()
+        val allViewEvents = viewEvents.findAll().filter { !it.suspicious }
         val allLikes = likes.findAll()
         val allFavorites = favorites.findAll()
         val allVideos = videos.findAll().filter { it.status != VideoStatus.DELETED }
+        val qualityDtos = mapper.toDtos(allVideos, null).associateBy { it.id }
         val dayAgo = now.minus(1, ChronoUnit.DAYS)
         val weekAgo = now.minus(7, ChronoUnit.DAYS)
         val monthAgo = now.minus(30, ChronoUnit.DAYS)
@@ -106,10 +107,19 @@ class AdminStatsService(
                 AdminTopVideoDto(
                     id = it.id, caption = it.caption, previewUrl = it.previewUrl,
                     views = it.views, likes = it.likes, favorites = it.favoritesCount,
-                    reports = it.reportsCount, rating = it.rating, category = it.category,
+                    reports = it.reportsCount, rating = it.rating, qualityScore = it.qualityScore, category = it.category,
                     tags = it.tags, status = it.status
                 )
             }
+        }
+
+        fun topQuality() = qualityDtos.values.sortedByDescending { it.qualityScore }.take(10).map {
+            AdminTopVideoDto(
+                id = it.id, caption = it.caption, previewUrl = it.previewUrl,
+                views = it.views, likes = it.likes, favorites = it.favoritesCount,
+                reports = it.reportsCount, rating = it.rating, qualityScore = it.qualityScore,
+                category = it.category, tags = it.tags, status = it.status
+            )
         }
 
         return AdminStatsDto(
@@ -129,6 +139,7 @@ class AdminStatsService(
             topByLikes = top(videos.topByLikes(5)),
             topByRating = top(videos.topByRating(10)),
             topByFavorites = top(videos.topByFavorites(10)),
+            topByQuality = topQuality(),
             controversialVideos = top(videos.controversialVideos(10)),
             retention = RetentionStatsDto(
                 averageProgressPercent = progress.averageProgressPercent(),
@@ -148,7 +159,7 @@ class AdminStatsService(
             conversions = ProductConversionDto(
                 firstLikeUserPercent = percent(allLikes.map { it.userId }.distinct().size.toLong(), allUsers.size.toLong()),
                 openedFavoritesUserPercent = percent(allFavorites.map { it.userId }.distinct().size.toLong(), allUsers.size.toLong()),
-                impressionToViewPercent = percent(viewEvents.count(), totalImpressions),
+                impressionToViewPercent = percent(viewEvents.countBySuspiciousFalse(), totalImpressions),
                 viewToLikePercent = percent(likes.count(), views.count())
             ),
             skips = SkipStatsDto(

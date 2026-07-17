@@ -29,6 +29,81 @@ jobs:
       - name: Build web Docker image
         run: docker build -t tgfeed-web-test .
 
+  openapi-client:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: tgfeed
+          POSTGRES_USER: tgfeed
+          POSTGRES_PASSWORD: tgfeed-ci-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U tgfeed -d tgfeed"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install pnpm
+        run: corepack enable && corepack prepare pnpm@latest --activate
+
+      - name: Make Gradle wrapper executable
+        run: chmod +x backend/gradlew
+
+      - name: Start backend
+        working-directory: backend
+        env:
+          SPRING_DATASOURCE_URL: jdbc:postgresql://localhost:5432/tgfeed
+          SPRING_DATASOURCE_USERNAME: tgfeed
+          SPRING_DATASOURCE_PASSWORD: tgfeed-ci-password
+          JWT_SECRET: ci-jwt-secret-that-is-at-least-thirty-two-characters
+          IMPORT_TOKEN: ci-import-token-that-is-long-enough
+          ADMIN_USERNAME: ""
+          ADMIN_PASSWORD: ""
+          VIDEO_DIR: /tmp/tgfeed-ci-videos
+        run: |
+          ./gradlew bootRun --no-daemon --console=plain > ../backend-openapi.log 2>&1 &
+          echo $! > ../backend-openapi.pid
+
+      - name: Wait for backend
+        run: |
+          for i in {1..60}; do
+            if curl -fsS http://localhost:8080/actuator/health >/dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          cat backend-openapi.log
+          exit 1
+
+      - name: Check generated OpenAPI client is current
+        working-directory: web
+        env:
+          OPENAPI_URL: http://localhost:8080/api-docs
+        run: |
+          pnpm install --frozen-lockfile=false
+          pnpm check:api-client
+
+      - name: Stop backend
+        if: always()
+        run: |
+          if [ -f backend-openapi.pid ]; then
+            kill "$(cat backend-openapi.pid)" || true
+          fi
+
   importer:
     runs-on: ubuntu-latest
     defaults:

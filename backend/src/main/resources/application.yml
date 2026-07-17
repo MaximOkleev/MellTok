@@ -35,6 +35,12 @@ management:
     health:
       show-details: never
 
+springdoc:
+  api-docs:
+    path: /api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+
 jwt:
   secret: ${JWT_SECRET:}
   ttl-seconds: ${JWT_TTL_SECONDS:86400}

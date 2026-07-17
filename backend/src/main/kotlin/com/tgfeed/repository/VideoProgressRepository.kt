@@ -11,6 +11,7 @@ interface VideoProgressRepository : JpaRepository<VideoProgress, Long> {
     fun findAllByVideoIdIn(videoIds: Collection<Long>): List<VideoProgress>
     fun deleteAllByUserId(userId: Long)
     fun deleteAllByVideoId(videoId: Long)
+    fun deleteByUserIdAndVideoId(userId: Long, videoId: Long)
 
     @Query(
         """

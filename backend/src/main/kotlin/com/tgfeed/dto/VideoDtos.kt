@@ -22,6 +22,7 @@ data class VideoDto(
     val favoritesCount: Long = 0,
     val reportsCount: Long = 0,
     val rating: Long = 0,
+    val qualityScore: Double = 0.0,
     val likedByMe: Boolean = false,
     val viewedByMe: Boolean = false,
     val favoriteByMe: Boolean = false,

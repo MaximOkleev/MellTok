@@ -16,4 +16,7 @@ interface VideoImpressionRepository : JpaRepository<VideoImpression, Long> {
 
     @Query("select count(distinct i.videoId) from VideoImpression i where i.shownAt >= :since")
     fun videosShownSince(@Param("since") since: Instant): Long
+
+    @Query("select i.videoId as videoId, count(i) as total from VideoImpression i where i.videoId in :videoIds group by i.videoId")
+    fun countsByVideoIds(@Param("videoIds") videoIds: Collection<Long>): List<VideoCountProjection>
 }

@@ -8,6 +8,7 @@ import com.tgfeed.model.ImportRun
 import com.tgfeed.repository.ImportRunRepository
 import com.tgfeed.service.VideoService
 import io.micrometer.core.instrument.MeterRegistry
+import io.swagger.v3.oas.annotations.Operation
 import jakarta.validation.Valid
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.web.bind.annotation.*
@@ -23,6 +24,7 @@ class InternalImportController(
     private val registry: MeterRegistry,
     @Value("\${importer.token}") private val importToken: String
 ) {
+    @Operation(summary = "Импортировать видео из внешнего importer", operationId = "importVideo")
     @PostMapping
     fun importVideo(
         @RequestHeader("X-Import-Token", required = false) token: String?,
@@ -38,6 +40,7 @@ class InternalImportController(
         return ImportVideoResponse(saved = result.first, video = result.second)
     }
 
+    @Operation(summary = "Сохранить отчёт о запуске importer", operationId = "saveImportRun")
     @PostMapping("/import-runs")
     fun importRun(
         @RequestHeader("X-Import-Token", required = false) token: String?,

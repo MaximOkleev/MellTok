@@ -6,6 +6,7 @@ import com.tgfeed.model.ImportRun
 import com.tgfeed.repository.ImportRunRepository
 import com.tgfeed.service.AuthService
 import io.micrometer.core.instrument.MeterRegistry
+import io.swagger.v3.oas.annotations.Operation
 import jakarta.validation.Valid
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.http.*
@@ -24,6 +25,7 @@ class AdminController(
     @Value("\${importer.url}") private val importerUrl: String,
     @Value("\${importer.token}") private val importToken: String
 ) {
+    @Operation(summary = "Проверить состояние Telegram importer", operationId = "getTelegramImporterHealth")
     @GetMapping("/import/telegram/health")
     fun telegramHealth(@RequestHeader("Authorization", required = false) authorization: String?): Map<*, *> {
         authService.requireAdmin(authorization)
@@ -32,6 +34,7 @@ class AdminController(
         }
     }
 
+    @Operation(summary = "Запустить импорт из Telegram", operationId = "runTelegramImport")
     @PostMapping(value = ["/telegram/import", "/import/telegram"])
     fun runImport(
         @RequestHeader("Authorization", required = false) authorization: String?,

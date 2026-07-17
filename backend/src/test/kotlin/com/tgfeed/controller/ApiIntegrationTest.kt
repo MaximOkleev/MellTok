@@ -2,6 +2,8 @@ package com.tgfeed.controller
 
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.tgfeed.repository.UserRepository
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
@@ -35,6 +37,31 @@ class ApiIntegrationTest @Autowired constructor(
         mvc.get("/api/admin/stats") {
             header("Authorization", "Bearer $token")
         }.andExpect { status { isForbidden() } }
+    }
+
+    @Test
+    fun `openapi exposes bearer authorization and protected endpoints require it`() {
+        val docs = mvc.get("/api-docs").andExpect { status { isOk() } }.andReturn()
+        val openApi = objectMapper.readTree(docs.response.contentAsString)
+
+        val bearerAuth = openApi["components"]["securitySchemes"]["bearerAuth"]
+        assertEquals("http", bearerAuth["type"].asText())
+        assertEquals("bearer", bearerAuth["scheme"].asText())
+        assertEquals("JWT", bearerAuth["bearerFormat"].asText())
+        assertTrue(openApi["security"].any { it.has("bearerAuth") })
+        assertTrue(openApi["paths"]["/api/videos/favorites"]["get"]["security"].any { it.has("bearerAuth") })
+
+        mvc.get("/api/videos/favorites").andExpect { status { isUnauthorized() } }
+
+        val registration = mvc.post("/api/auth/register") {
+            contentType = MediaType.APPLICATION_JSON
+            content = """{"username":"swagger-user","password":"strong-pass-1"}"""
+        }.andExpect { status { isOk() } }.andReturn()
+        val token = objectMapper.readTree(registration.response.contentAsString)["token"].asText()
+
+        mvc.get("/api/videos/favorites") {
+            header("Authorization", "Bearer $token")
+        }.andExpect { status { isOk() } }
     }
 
     @Test

@@ -3,6 +3,7 @@ package com.tgfeed.controller
 import com.tgfeed.dto.*
 import com.tgfeed.service.AdminStatsService
 import com.tgfeed.service.AuthService
+import io.swagger.v3.oas.annotations.Operation
 import jakarta.validation.constraints.Max
 import jakarta.validation.constraints.Min
 import org.springframework.validation.annotation.Validated
@@ -15,12 +16,14 @@ class AdminStatsController(
     private val authService: AuthService,
     private val adminStatsService: AdminStatsService
 ) {
+    @Operation(summary = "Получить сводную админскую статистику", operationId = "getAdminStats")
     @GetMapping
     fun stats(@RequestHeader("Authorization", required = false) authorization: String?): AdminStatsDto {
         authService.requireAdmin(authorization)
         return adminStatsService.stats()
     }
 
+    @Operation(summary = "Получить просмотры по дням", operationId = "getViewsByDay")
     @GetMapping("/views-by-day")
     fun viewsByDay(
         @RequestHeader("Authorization", required = false) authorization: String?,
@@ -30,6 +33,7 @@ class AdminStatsController(
         return adminStatsService.viewsByDay(days)
     }
 
+    @Operation(summary = "Получить пользователей по дням", operationId = "getUsersByDay")
     @GetMapping("/users-by-day")
     fun usersByDay(
         @RequestHeader("Authorization", required = false) authorization: String?,
@@ -39,6 +43,7 @@ class AdminStatsController(
         return adminStatsService.usersByDay(days)
     }
 
+    @Operation(summary = "Получить аналитику по категориям", operationId = "getCategoryAnalytics")
     @GetMapping("/categories")
     fun categories(@RequestHeader("Authorization", required = false) authorization: String?): List<CategoryAnalyticsDto> {
         authService.requireAdmin(authorization)

@@ -14,7 +14,8 @@ data class VideoDtoContext(
     val favoriteIds: Set<Long> = emptySet(),
     val progressByVideoId: Map<Long, VideoProgress> = emptyMap(),
     val favoriteCounts: Map<Long, Long> = emptyMap(),
-    val reportCounts: Map<Long, Long> = emptyMap()
+    val reportCounts: Map<Long, Long> = emptyMap(),
+    val qualityScores: Map<Long, Double> = emptyMap()
 )
 
 @Service
@@ -23,7 +24,8 @@ class VideoMapperService(
     private val views: VideoViewRepository,
     private val favorites: VideoFavoriteRepository,
     private val progress: VideoProgressRepository,
-    private val reports: VideoReportRepository
+    private val reports: VideoReportRepository,
+    private val quality: VideoQualityService
 ) {
     fun toDtos(videos: List<Video>, user: User?): List<VideoDto> {
         if (videos.isEmpty()) return emptyList()
@@ -34,7 +36,8 @@ class VideoMapperService(
             favoriteIds = user?.let { favorites.findAllByUserIdAndVideoIdIn(it.id, ids).map { row -> row.videoId }.toSet() }.orEmpty(),
             progressByVideoId = user?.let { progress.findAllByUserIdAndVideoIdIn(it.id, ids).associateBy { row -> row.videoId } }.orEmpty(),
             favoriteCounts = favorites.countsByVideoIds(ids).associate { it.videoId to it.total },
-            reportCounts = reports.countsByVideoIdsAndStatus(ids, VideoReportStatus.OPEN).associate { it.videoId to it.total }
+            reportCounts = reports.countsByVideoIdsAndStatus(ids, VideoReportStatus.OPEN).associate { it.videoId to it.total },
+            qualityScores = quality.scores(videos).mapValues { it.value.qualityScore }
         )
         return videos.map { toDto(it, context) }
     }
@@ -60,6 +63,7 @@ class VideoMapperService(
             favoritesCount = favoritesCount,
             reportsCount = reportsCount,
             rating = VideoScoring.rating(video.views, video.likes, favoritesCount, reportsCount),
+            qualityScore = context.qualityScores[id] ?: 0.0,
             likedByMe = id in context.likedIds,
             viewedByMe = id in context.viewedIds,
             favoriteByMe = id in context.favoriteIds,

@@ -1,6 +1,7 @@
 package com.tgfeed.controller
 
 import com.tgfeed.exception.*
+import io.swagger.v3.oas.annotations.media.Schema
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.validation.ConstraintViolationException
 import org.slf4j.LoggerFactory
@@ -14,10 +15,17 @@ import org.springframework.web.bind.annotation.RestControllerAdvice
 import java.time.Instant
 
 data class ApiErrorResponse(
+    @field:Schema(example = "404")
     val status: Int,
+    @field:Schema(example = "NOT_FOUND")
+    val code: String,
+    @field:Schema(example = "NOT_FOUND")
     val error: String,
+    @field:Schema(example = "Video not found")
     val message: String,
+    @field:Schema(example = "/api/videos/42")
     val path: String,
+    @field:Schema(example = "2026-07-17T12:00:00Z")
     val timestamp: Instant = Instant.now()
 )
 
@@ -36,6 +44,10 @@ class ApiExceptionHandler {
 
     @ExceptionHandler(ConflictException::class, DataIntegrityViolationException::class)
     fun conflict(e: Exception, request: HttpServletRequest) = response(HttpStatus.CONFLICT, e, request)
+
+    @ExceptionHandler(TooManyRequestsException::class)
+    fun tooManyRequests(e: TooManyRequestsException, request: HttpServletRequest) =
+        response(HttpStatus.TOO_MANY_REQUESTS, e, request)
 
     @ExceptionHandler(
         ValidationException::class,
@@ -70,6 +82,7 @@ class ApiExceptionHandler {
     ): ResponseEntity<ApiErrorResponse> = ResponseEntity.status(status).body(
         ApiErrorResponse(
             status = status.value(),
+            code = status.name,
             error = status.name,
             message = safeMessage,
             path = request.requestURI

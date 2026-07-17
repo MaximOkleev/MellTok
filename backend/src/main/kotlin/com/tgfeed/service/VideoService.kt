@@ -41,6 +41,8 @@ class VideoService(
     private val searchEvents: SearchQueryEventRepository,
     private val mapper: VideoMapperService,
     private val preferences: PreferenceService,
+    private val quality: VideoQualityService,
+    private val abuse: AbuseProtectionService,
     private val files: VideoFileService,
     private val restTemplate: RestTemplate,
     private val registry: MeterRegistry,
@@ -159,8 +161,17 @@ class VideoService(
             .filter { video -> videoTags(video).none { it in blockedTags } }
             .toList()
 
-        val personalPool = eligible(personalized)
-        val popularPool = eligible(popular)
+        fun qualitySorted(source: List<Video>): List<Video> {
+            val scores = quality.scores(source).mapValues { it.value.qualityScore }
+            return source.sortedWith(
+                compareByDescending<Video> { scores[it.id] ?: 0.0 }
+                    .thenByDescending { it.views + it.likes * 3 }
+                    .thenByDescending { it.createdAt }
+            )
+        }
+
+        val personalPool = qualitySorted(eligible(personalized))
+        val popularPool = qualitySorted(eligible(popular))
         val explorationPool = eligible(exploration)
         val selected = mutableListOf<Video>()
         fun takeUnique(pool: List<Video>, count: Int) {
@@ -311,6 +322,7 @@ class VideoService(
 
     @Transactional
     fun like(videoId: Long, user: User): VideoDto {
+        abuse.requireAllowed(user.id, "like")
         val video = requireActiveVideo(videoId)
         val id = requireNotNull(video.id)
         if (!likes.existsByUserIdAndVideoId(user.id, id)) {
@@ -323,6 +335,7 @@ class VideoService(
 
     @Transactional
     fun favorite(videoId: Long, user: User): VideoDto {
+        abuse.requireAllowed(user.id, "favorite")
         val video = requireActiveVideo(videoId)
         val id = requireNotNull(video.id)
         val added = !favorites.existsByUserIdAndVideoId(user.id, id)
@@ -338,6 +351,7 @@ class VideoService(
 
     @Transactional
     fun notInterested(videoId: Long, user: User): Map<String, Any> {
+        abuse.requireAllowed(user.id, "hide")
         val video = requireActiveVideo(videoId)
         val id = requireNotNull(video.id)
         if (!hidden.existsByUserIdAndVideoId(user.id, id)) {
@@ -348,7 +362,22 @@ class VideoService(
     }
 
     @Transactional
+    fun undoNotInterested(videoId: Long, user: User): Map<String, Any> {
+        hidden.deleteByUserIdAndVideoId(user.id, videoId)
+        return mapOf("status" to "visible", "videoId" to videoId)
+    }
+
+    @Transactional
+    fun removeFromHistory(videoId: Long, user: User): Map<String, Any> {
+        views.deleteByUserIdAndVideoId(user.id, videoId)
+        viewEvents.deleteAllByUserIdAndVideoId(user.id, videoId)
+        progress.deleteByUserIdAndVideoId(user.id, videoId)
+        return mapOf("status" to "removed", "videoId" to videoId)
+    }
+
+    @Transactional
     fun report(videoId: Long, user: User, reason: String): Map<String, Any> {
+        abuse.requireAllowed(user.id, "report")
         val video = requireActiveVideo(videoId)
         val id = requireNotNull(video.id)
         if (reports.existsByUserIdAndVideoIdAndStatus(user.id, id, VideoReportStatus.OPEN)) {
@@ -368,6 +397,7 @@ class VideoService(
 
     @Transactional
     fun saveProgress(videoId: Long, user: User, request: VideoProgressRequest): VideoDto {
+        abuse.requireAllowed(user.id, "progress")
         val video = requireActiveVideo(videoId)
         val id = requireNotNull(video.id)
         val duration = request.durationSec?.takeIf { it > 0 } ?: video.durationSec
@@ -402,6 +432,11 @@ class VideoService(
     fun view(videoId: Long, user: User): VideoDto {
         val video = requireActiveVideo(videoId)
         val id = requireNotNull(video.id)
+        val row = progress.findByUserIdAndVideoId(user.id, id)
+        val decision = abuse.classifyView(user.id, id, video.durationSec, row)
+        viewEvents.save(VideoViewEvent(userId = user.id, videoId = id, suspicious = decision.suspicious))
+        if (decision.suspicious) return mapper.toDto(video, user)
+
         val existing = views.findByUserIdAndVideoId(user.id, id)
         val repeat = existing != null
         if (existing == null) {
@@ -411,7 +446,6 @@ class VideoService(
             existing.createdAt = Instant.now()
             views.save(existing)
         }
-        viewEvents.save(VideoViewEvent(userId = user.id, videoId = id))
         preferences.view(user, video, repeat)
         return mapper.toDto(videos.save(video), user)
     }

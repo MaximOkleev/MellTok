@@ -3,16 +3,19 @@ package com.tgfeed.controller
 import com.tgfeed.dto.AdminUserDto
 import com.tgfeed.dto.UpdateUserRoleRequest
 import com.tgfeed.service.AuthService
+import io.swagger.v3.oas.annotations.Operation
 import jakarta.validation.Valid
 import org.springframework.web.bind.annotation.*
 
 @RestController
 @RequestMapping("/api/admin/users")
 class AdminUserController(private val authService: AuthService) {
+    @Operation(summary = "Получить пользователей", operationId = "getAdminUsers")
     @GetMapping
     fun users(@RequestHeader("Authorization", required = false) authorization: String?): List<AdminUserDto> =
         authService.listUsers(authorization)
 
+    @Operation(summary = "Обновить роль пользователя", operationId = "updateUserRole")
     @PatchMapping("/{id}/role")
     fun updateRole(
         @PathVariable id: Long,
@@ -20,6 +23,7 @@ class AdminUserController(private val authService: AuthService) {
         @Valid @RequestBody request: UpdateUserRoleRequest
     ): AdminUserDto = authService.updateUserRole(authorization, id, request.role)
 
+    @Operation(summary = "Удалить пользователя", operationId = "deleteUser")
     @DeleteMapping("/{id}")
     fun deleteUser(
         @PathVariable id: Long,

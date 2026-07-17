@@ -24,5 +24,8 @@ class VideoViewEvent(
     var videoId: Long,
 
     @Column(name = "watched_at", nullable = false)
-    var watchedAt: Instant = Instant.now()
+    var watchedAt: Instant = Instant.now(),
+
+    @Column(nullable = false)
+    var suspicious: Boolean = false
 )

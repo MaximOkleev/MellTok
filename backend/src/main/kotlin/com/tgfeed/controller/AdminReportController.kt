@@ -8,6 +8,7 @@ import com.tgfeed.model.VideoReportStatus
 import com.tgfeed.repository.VideoReportRepository
 import com.tgfeed.repository.VideoRepository
 import com.tgfeed.service.AuthService
+import io.swagger.v3.oas.annotations.Operation
 import jakarta.validation.Valid
 import org.springframework.web.bind.annotation.*
 import java.time.Instant
@@ -19,6 +20,7 @@ class AdminReportController(
     private val reports: VideoReportRepository,
     private val videos: VideoRepository
 ) {
+    @Operation(summary = "Получить жалобы на видео", operationId = "getVideoReports")
     @GetMapping
     fun reports(
         @RequestHeader("Authorization", required = false) authorization: String?,
@@ -52,6 +54,7 @@ class AdminReportController(
         }
     }
 
+    @Operation(summary = "Закрыть или отклонить жалобу", operationId = "resolveVideoReport")
     @PostMapping("/{id}/{action:close|reject}")
     fun resolve(
         @PathVariable id: Long,

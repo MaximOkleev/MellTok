@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "vite --host 0.0.0.0",
     "build": "tsc && vite build",
+    "generate:api": "node scripts/generate-api-client.mjs",
+    "check:api-client": "node scripts/generate-api-client.mjs && git diff --exit-code -- src/generated/api-client.ts",
     "preview": "vite preview --host 0.0.0.0"
   },
   "dependencies": {
