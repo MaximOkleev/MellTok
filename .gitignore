@@ -54,6 +54,7 @@ backend-openapi.log
 backend-openapi.pid
 
 # IDE and OS files
+.agents/
 .idea/
 .vscode/
 .DS_Store
