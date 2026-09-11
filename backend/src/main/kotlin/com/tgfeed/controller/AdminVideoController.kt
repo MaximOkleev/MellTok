@@ -4,6 +4,7 @@ import com.tgfeed.dto.*
 import com.tgfeed.service.AuthService
 import com.tgfeed.service.VideoService
 import io.swagger.v3.oas.annotations.Operation
+import io.swagger.v3.oas.annotations.tags.Tag
 import jakarta.validation.Valid
 import jakarta.validation.constraints.Max
 import jakarta.validation.constraints.Min
@@ -13,6 +14,7 @@ import org.springframework.web.bind.annotation.*
 import org.springframework.web.multipart.MultipartFile
 
 @Validated
+@Tag(name = "Administration")
 @RestController
 @RequestMapping("/api/admin/videos")
 class AdminVideoController(

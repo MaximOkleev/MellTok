@@ -49,7 +49,7 @@ class AbuseProtectionService {
         val watched = progress?.maxPositionSec ?: 0
         val minimumWatchSec = when {
             durationSec == null -> 5
-            durationSec <= 15 -> 3
+            durationSec <= 15 -> durationSec.coerceIn(1, 3)
             durationSec <= 60 -> 5
             else -> 8
         }

@@ -5,7 +5,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$headers = if ($BearerToken) @{ Authorization = "Bearer $BearerToken" } else { @{} }
+$headers = if ($BearerToken) { @{ Authorization = "Bearer $BearerToken" } } else { @{} }
 $checks = @(
     @{ Name = 'feed'; Url = "$BaseUrl/api/videos/feed?limit=20"; Headers = $headers },
     @{ Name = 'popular'; Url = "$BaseUrl/api/videos/popular?limit=20"; Headers = $headers },

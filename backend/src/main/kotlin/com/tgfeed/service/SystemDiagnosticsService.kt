@@ -60,7 +60,7 @@ class SystemDiagnosticsService(
         val fileStore = Files.getFileStore(files.baseDir)
         registry.gauge("storage_free_bytes", fileStore.usableSpace.toDouble())
         val records = videos.storageRecords()
-        val referenced = records.flatMap { listOfNotNull(it.storedFileName, it.previewFileName) }.toSet()
+        val referenced = records.flatMap { listOfNotNull(it.storedFileName, it.previewFileName, it.thumbnailSheetFileName) }.toSet()
         val physical = Files.list(files.baseDir).use { stream ->
             stream.filter { Files.isRegularFile(it) && !it.fileName.toString().startsWith('.') }
                 .map { it.fileName.toString() }.toList().toSet()
@@ -125,7 +125,7 @@ class SystemDiagnosticsService(
         val days = ChronoUnit.DAYS.between(oldestImport, Instant.now()).coerceAtLeast(1)
         val records = videos.storageRecords()
         val bytes = records.sumOf { record ->
-            listOfNotNull(record.storedFileName, record.previewFileName).sumOf { name ->
+            listOfNotNull(record.storedFileName, record.previewFileName, record.thumbnailSheetFileName).sumOf { name ->
                 runCatching { Files.size(files.resolveExisting(name)) }.getOrDefault(0L)
             }
         }

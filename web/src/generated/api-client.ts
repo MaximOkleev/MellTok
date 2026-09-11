@@ -1,6 +1,7 @@
 /* eslint-disable */
 // Auto-generated placeholder for the TGFeed API client.
 // Start the backend and run: pnpm generate:api
+import { apiErrorFromResponse } from '../api/errors'
 
 export type RequestOptions = {
   token?: string
@@ -31,17 +32,27 @@ export class ApiClient {
 
   async request<T>(method: string, path: string, options: RequestOptions = {}): Promise<T> {
     const headers = new Headers(options.headers)
-    if (options.body !== undefined && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json')
+    if (options.body !== undefined && !(options.body instanceof FormData) && !headers.has('Content-Type')) {
+      headers.set('Content-Type', 'application/json')
+    }
     if (options.token) headers.set('Authorization', `Bearer ${options.token}`)
 
     const response = await fetch(`${this.baseUrl}${path}`, {
       method,
       headers,
       signal: options.signal,
-      body: options.body === undefined ? undefined : JSON.stringify(options.body)
+      body: options.body === undefined
+        ? undefined
+        : options.body instanceof FormData
+          ? options.body
+          : JSON.stringify(options.body)
     })
 
-    if (!response.ok) throw new Error(await response.text() || `${response.status} ${response.statusText}`)
+    if (!response.ok) {
+      const error = await apiErrorFromResponse(response)
+      if (error.status === 401) window.dispatchEvent(new CustomEvent('tgfeed:auth-expired', { detail: error }))
+      throw error
+    }
     if (response.status === 204) return undefined as T
     return response.json() as Promise<T>
   }

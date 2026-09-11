@@ -9,6 +9,7 @@ import com.tgfeed.repository.ImportRunRepository
 import com.tgfeed.service.VideoService
 import io.micrometer.core.instrument.MeterRegistry
 import io.swagger.v3.oas.annotations.Operation
+import io.swagger.v3.oas.annotations.tags.Tag
 import jakarta.validation.Valid
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.web.bind.annotation.*
@@ -16,6 +17,7 @@ import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
+@Tag(name = "Administration")
 @RestController
 @RequestMapping("/internal")
 class InternalImportController(

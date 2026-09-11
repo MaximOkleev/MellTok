@@ -38,17 +38,21 @@ class VideoFileService(
         val fileName = "upload_${UUID.randomUUID()}.$extension"
         val destination = safeResolve(fileName)
         val temporary = safeResolve(".$fileName.part")
-        file.inputStream.use { Files.copy(it, temporary, StandardCopyOption.REPLACE_EXISTING) }
         try {
+            file.inputStream.use { Files.copy(it, temporary, StandardCopyOption.REPLACE_EXISTING) }
             ensureCapacity(0)
+            try {
+                Files.move(temporary, destination, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+                Files.move(temporary, destination, StandardCopyOption.REPLACE_EXISTING)
+            }
         } catch (e: Exception) {
-            Files.deleteIfExists(temporary)
+            try {
+                Files.deleteIfExists(temporary)
+            } catch (cleanupError: Exception) {
+                e.addSuppressed(cleanupError)
+            }
             throw e
-        }
-        try {
-            Files.move(temporary, destination, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-        } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
-            Files.move(temporary, destination, StandardCopyOption.REPLACE_EXISTING)
         }
         return fileName to destination
     }
@@ -67,20 +71,36 @@ class VideoFileService(
     }
 
     fun stageDelete(fileNames: Collection<String?>): StagedFiles {
-        val moves = fileNames.filterNotNull().distinct().mapNotNull { name ->
-            val source = safeResolve(name)
-            if (!Files.exists(source)) return@mapNotNull null
-            val target = trashDir.resolve("${UUID.randomUUID()}_${source.fileName}").normalize()
-            Files.move(source, target, StandardCopyOption.REPLACE_EXISTING)
-            source to target
+        val sources = fileNames.filterNotNull().map(::safeResolve).distinct()
+        val moves = mutableListOf<Pair<Path, Path>>()
+        try {
+            sources.forEach { source ->
+                if (!Files.exists(source)) return@forEach
+                val target = trashDir.resolve("${UUID.randomUUID()}_${source.fileName}").normalize()
+                Files.move(source, target, StandardCopyOption.REPLACE_EXISTING)
+                moves += source to target
+            }
+        } catch (e: Exception) {
+            try {
+                restore(StagedFiles(moves))
+            } catch (restoreError: Exception) {
+                e.addSuppressed(restoreError)
+            }
+            throw e
         }
         return StagedFiles(moves)
     }
 
     fun restore(staged: StagedFiles) {
+        var failure: Exception? = null
         staged.moves.asReversed().forEach { (source, target) ->
-            if (Files.exists(target)) Files.move(target, source, StandardCopyOption.REPLACE_EXISTING)
+            try {
+                if (Files.exists(target)) Files.move(target, source, StandardCopyOption.REPLACE_EXISTING)
+            } catch (e: Exception) {
+                if (failure == null) failure = e else failure.addSuppressed(e)
+            }
         }
+        failure?.let { throw it }
     }
 
     fun commit(staged: StagedFiles) = staged.moves.forEach { (_, target) -> Files.deleteIfExists(target) }

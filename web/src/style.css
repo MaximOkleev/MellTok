@@ -1817,6 +1817,29 @@ button.top-video-row small {
   cursor: not-allowed;
 }
 
+.shorts-side-actions button.is-liked,
+.preview-actions .btn.is-liked {
+  color: #fff;
+  background: #b52350;
+  border-color: #ff91b1;
+  box-shadow: 0 0 0 2px rgba(255, 100, 148, .22);
+}
+
+.shorts-back {
+  margin-right: 10px;
+  padding: 5px 8px;
+  border: 1px solid rgba(255,255,255,.3);
+  border-radius: 8px;
+  background: transparent;
+  color: #fff;
+  cursor: pointer;
+}
+
+.shorts-back:disabled {
+  opacity: .45;
+  cursor: not-allowed;
+}
+
 .shorts-bottom {
   position: absolute;
   left: 24px;

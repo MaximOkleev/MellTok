@@ -2,6 +2,50 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import './style.css'
 import avatar from './assets/avatar.svg'
+import { apiUrl } from './api/client'
+import { acknowledgeProgress, enqueueProgress, readProgressQueue, type ProgressQueueItem } from './api/progress-queue'
+import { isApiError } from './api/errors'
+import {
+  analyzeVideosWithAi,
+  bulkDeleteVideos as bulkDeleteVideosRequest,
+  bulkUpdateVideoMetadata,
+  deleteUser as deleteUserRequest,
+  deleteVideo as deleteVideoRequest,
+  getAdminStats,
+  getAdminUsers,
+  getAdminVideos,
+  getSystemDiagnostics,
+  getTelegramImporterHealth,
+  reprocessVideo,
+  runTelegramImport,
+  updateUserRole as updateUserRoleRequest,
+  uploadVideo as uploadVideoRequest,
+  updateVideoMetadata,
+  updateVideoStatus
+} from './api/admin-api'
+import { changeUserPassword, loginUser, registerUser, saveOnboardingInterests } from './api/auth-api'
+import { apiErrorFromResponse, getUserErrorMessage } from './api/errors'
+import { getRecommendedVideos } from './api/recommendation-api'
+import { getVideoReports, reportVideo, resolveVideoReport } from './api/report-api'
+import { searchVideos } from './api/search-api'
+import { nextShortsBatch } from './api/shorts-pagination'
+import { playbackRates, readPlayerSettings, savePlayerSettings } from './api/player-settings'
+import {
+  getFavoriteVideos,
+  getContinueWatchingVideos,
+  getLatestVideos,
+  getPopularVideos,
+  getVideoFeed,
+  getVideoById,
+  getWatchHistory,
+  getVideosByCategory,
+  getVideosByTag,
+  recordVideoView,
+  removeVideoFromHistory,
+  saveVideoProgress as saveVideoProgressRequest,
+  toggleVideoFavorite,
+  toggleVideoLike
+} from './api/video-api'
 
 type Role = 'ADMIN' | 'USER'
 
@@ -238,15 +282,9 @@ type NetworkStatus = {
   message: string
 }
 
-type ProgressQueueItem = {
-  videoId: number
-  positionSec: number
-  durationSec: number | null
-  updatedAt: number
-}
+type VideoCollectionSource = string | ((options: { token?: string; signal?: AbortSignal }) => Promise<Video[] | VideoPage>)
 
 const STORAGE_KEY = 'tgfeed_auth'
-const PROGRESS_QUEUE_KEY = 'tgfeed_progress_queue'
 
 function readAuth(): Auth | null {
   try {
@@ -271,41 +309,19 @@ function saveAuth(auth: Auth | null): void {
 }
 
 async function readError(response: Response): Promise<string> {
-  const text = await response.text()
-  if (!text) return `${response.status} ${response.statusText}`
-
-  try {
-    const json = JSON.parse(text) as { error?: string; message?: string }
-    return json.error || json.message || text
-  } catch {
-    return text
-  }
+  return getUserErrorMessage(await apiErrorFromResponse(response))
 }
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => window.setTimeout(resolve, ms))
 }
 
-function queuedProgress(): ProgressQueueItem[] {
-  try {
-    return JSON.parse(localStorage.getItem(PROGRESS_QUEUE_KEY) || '[]') as ProgressQueueItem[]
-  } catch {
-    return []
-  }
-}
-
-function writeQueuedProgress(items: ProgressQueueItem[]): void {
-  localStorage.setItem(PROGRESS_QUEUE_KEY, JSON.stringify(items.slice(-200)))
+function queuedProgress(token = readAuth()?.token): ProgressQueueItem[] {
+  return readProgressQueue(localStorage, token)
 }
 
 function emitNetworkStatus(status: Partial<NetworkStatus>): void {
   window.dispatchEvent(new CustomEvent('tgfeed:network-status', { detail: status }))
-}
-
-function queueProgress(item: ProgressQueueItem): void {
-  const existing = queuedProgress().filter((row) => row.videoId !== item.videoId)
-  writeQueuedProgress([...existing, item])
-  emitNetworkStatus({ online: navigator.onLine, retrying: false, message: 'Соединение потеряно. Прогресс сохранён локально.' })
 }
 
 function isRetryableStatus(status: number): boolean {
@@ -332,7 +348,7 @@ async function api(path: string, init: ApiInit = {}, token?: string): Promise<Re
   for (let attempt = 0; attempt <= retries; attempt++) {
     try {
       if (!navigator.onLine) throw new TypeError('offline')
-      const response = await fetch(path, { ...init, headers })
+      const response = await fetch(apiUrl(path), { ...init, headers })
       if (attempt < retries && isRetryableStatus(response.status)) {
         emitNetworkStatus({ online: true, retrying: true, message: 'Повторная попытка...' })
         await sleep(Math.min(5000, 500 * 2 ** attempt))
@@ -419,26 +435,8 @@ function smartTitle(video: Video): string {
   return `Видео #${video.telegramMessageId ?? video.id}`
 }
 
-const API_BASE =
-    import.meta.env.VITE_API_URL ||
-    `${window.location.protocol}//${window.location.hostname}:8080`
-
 function mediaUrl(source: string): string {
-  if (!source) return ''
-
-  if (/^https?:\/\//i.test(source)) {
-    return source
-  }
-
-  if (source.startsWith('/api/')) {
-    return `${API_BASE}${source}`
-  }
-
-  if (source.startsWith('/')) {
-    return `${API_BASE}${source}`
-  }
-
-  return `${API_BASE}/${source}`
+  return source ? apiUrl(source) : ''
 }
 
 function WatchProgress({
@@ -566,9 +564,17 @@ function App() {
   const [aiLastUpdated, setAiLastUpdated] = useState(0)
   const [telegramStatus, setTelegramStatus] = useState<TelegramImportResult | null>(null)
   const [telegramStatusText, setTelegramStatusText] = useState('')
-  const [playbackRate, setPlaybackRate] = useState(1)
+  const [initialPlayerSettings] = useState(() => readPlayerSettings(localStorage))
+  const playerSettingsRef = useRef(initialPlayerSettings)
+  const [playbackRate, setPlaybackRate] = useState(initialPlayerSettings.rate)
   const [shortsMode, setShortsMode] = useState(false)
   const [shortsPausedByUser, setShortsPausedByUser] = useState(false)
+  const [shortsLoading, setShortsLoading] = useState(false)
+  const [shortsHasMore, setShortsHasMore] = useState(true)
+  const [shortsLoadError, setShortsLoadError] = useState('')
+  const shortsPageRef = useRef(0)
+  const shortsRequestRef = useRef<AbortController | null>(null)
+  const shortsAdvanceFromRef = useRef<number | null>(null)
   const [showOnboarding, setShowOnboarding] = useState(false)
   const [onboardingStep, setOnboardingStep] = useState<'topics' | 'cards'>('topics')
   const [selectedInterests, setSelectedInterests] = useState<string[]>([])
@@ -616,7 +622,6 @@ function App() {
     'Неподходящее видео',
     'Проблема со звуком'
   ]
-  const playbackRates = [0.5, 0.75, 1, 1.25, 1.5, 2]
 
   const selectedVideo = useMemo(
       () => videos.find((video) => video.id === selectedId) ?? videos[0] ?? null,
@@ -657,12 +662,32 @@ function App() {
 
   selectedVideoRef.current = selectedVideo
   authTokenRef.current = auth?.token
+
+  useEffect(() => {
+    const handleAuthExpired = () => {
+      authTokenRef.current = undefined
+      saveAuth(null)
+      setAuth(null)
+      setError('Сессия истекла. Войдите снова.')
+    }
+
+    window.addEventListener('tgfeed:auth-expired', handleAuthExpired)
+    return () => window.removeEventListener('tgfeed:auth-expired', handleAuthExpired)
+  }, [])
   feedModeRef.current = feedMode
   shortsModeRef.current = shortsMode
 
   useEffect(() => {
     void loadFeed()
   }, [])
+
+  useEffect(() => {
+    viewedSentRef.current.clear()
+    progressPayloadRef.current.clear()
+    progressSaveAtRef.current.clear()
+    setQueuedProgressCount(queuedProgress(auth?.token).length)
+    if (auth?.token && navigator.onLine) void syncQueuedProgress()
+  }, [auth?.token])
 
   useEffect(() => {
     if (auth?.role === 'ADMIN') {
@@ -724,16 +749,29 @@ function App() {
 
   useEffect(() => {
     const handleKey = (event: KeyboardEvent): void => {
+      if (showReportDialog) {
+        if (event.key === 'Escape') {
+          event.preventDefault()
+          setShowReportDialog(false)
+        }
+        return
+      }
       const target = event.target as HTMLElement | null
       if (target?.closest('input, textarea, select, button, [contenteditable="true"]')) return
       const key = event.key.toLowerCase()
+      if (event.repeat && (event.code === 'Space' || key === 'm' || key === 'f' || key === 'l')) {
+        event.preventDefault()
+        return
+      }
       if (event.code === 'Space') {
         event.preventDefault()
         const player = videoRef.current
         if (player) {
           if (player.paused) {
             if (shortsMode) setShortsPausedByUser(false)
-            void player.play()
+            void player.play().catch(() => {
+              if (shortsMode) setShortsPausedByUser(true)
+            })
           } else {
             if (shortsMode) setShortsPausedByUser(true)
             player.pause()
@@ -763,7 +801,7 @@ function App() {
     }
     window.addEventListener('keydown', handleKey)
     return () => window.removeEventListener('keydown', handleKey)
-  }, [videos, selectedVideo?.id, auth?.token])
+  }, [videos, selectedVideo?.id, auth?.token, shortsMode, showReportDialog])
 
   useEffect(() => {
     const flushProgress = (): void => {
@@ -811,7 +849,23 @@ function App() {
   useEffect(() => () => {
     if (viewTimerRef.current != null) window.clearTimeout(viewTimerRef.current)
     feedAbortRef.current?.abort()
+    shortsRequestRef.current?.abort()
   }, [])
+
+  useEffect(() => {
+    if (!shortsMode) {
+      shortsAdvanceFromRef.current = null
+      return
+    }
+    if (!busy && !shortsLoading && shortsHasMore && !shortsLoadError &&
+        selectedIndex >= 0 && selectedIndex >= videos.length - 3) {
+      void loadMoreShorts()
+    }
+  }, [shortsMode, selectedIndex, videos.length, busy, shortsLoading, shortsHasMore, shortsLoadError])
+
+  useEffect(() => {
+    resetShortsPagination()
+  }, [auth?.token])
 
   useEffect(() => {
     if (!shortsMode || !selectedVideo) return
@@ -819,6 +873,8 @@ function App() {
     shortsVideoRefs.current.forEach((player, videoId) => {
       if (videoId === selectedVideo.id) {
         player.playbackRate = playbackRate
+        player.volume = playerSettingsRef.current.volume
+        player.muted = playerSettingsRef.current.muted
         if (document.visibilityState === 'hidden') {
           player.pause()
           return
@@ -845,12 +901,13 @@ function App() {
   }, [shortsMode, shortsWindow])
 
   async function loadVideoCollection(
-      endpoint: string,
+      source: VideoCollectionSource,
       nextMode: FeedMode,
       emptyMessage: string,
       tokenOverride?: string | null
   ): Promise<void> {
     flushCurrentVideo()
+    resetShortsPagination()
     feedAbortRef.current?.abort()
     const controller = new AbortController()
     feedAbortRef.current = controller
@@ -861,10 +918,13 @@ function App() {
 
     try {
       const token = tokenOverride === null ? undefined : tokenOverride ?? auth?.token
-      const response = await api(endpoint, { signal: controller.signal }, token)
-      if (!response.ok) throw new Error(await readError(response))
-
-      const data = (await response.json()) as Video[] | VideoPage
+      const data = typeof source === 'string'
+          ? await (async () => {
+            const response = await api(source, { signal: controller.signal }, token)
+            if (!response.ok) throw new Error(await readError(response))
+            return (await response.json()) as Video[] | VideoPage
+          })()
+          : await source({ token, signal: controller.signal })
       const nextVideos = Array.isArray(data) ? data : data.items ?? []
 
       setVideos(nextVideos)
@@ -885,7 +945,7 @@ function App() {
       }
     } catch (err) {
       if ((err as Error).name === 'AbortError') return
-      setError(err instanceof Error ? err.message : 'Не удалось загрузить видео')
+      setError(getUserErrorMessage(err, 'Не удалось загрузить видео'))
     } finally {
       if (feedAbortRef.current === controller) {
         feedAbortRef.current = null
@@ -894,20 +954,68 @@ function App() {
     }
   }
 
+  function resetShortsPagination(): void {
+    shortsRequestRef.current?.abort()
+    shortsRequestRef.current = null
+    shortsPageRef.current = 0
+    shortsAdvanceFromRef.current = null
+    setShortsLoading(false)
+    setShortsHasMore(true)
+    setShortsLoadError('')
+  }
+
+  async function loadMoreShorts(): Promise<void> {
+    if (shortsRequestRef.current || !shortsHasMore || busy) return
+    const controller = new AbortController()
+    shortsRequestRef.current = controller
+    const token = authTokenRef.current
+    const knownIds = new Set(videos.map((video) => video.id))
+    setShortsLoading(true)
+    setShortsLoadError('')
+    try {
+      // Walk the public catalogue instead of repeatedly requesting a random batch.
+      // Existing items remain in place and are never appended a second time.
+      const batch = await nextShortsBatch(shortsPageRef.current, knownIds,
+          (page) => searchVideos({ page, size: 20, sort: 'oldest' }, { token, signal: controller.signal }),
+          controller.signal)
+      if (controller.signal.aborted || shortsRequestRef.current !== controller || authTokenRef.current !== token) return
+      shortsPageRef.current = batch.nextPage
+      const fresh = batch.items
+      setShortsHasMore(batch.hasMore)
+      setVideos((current) => [...current, ...fresh.filter((item) => !current.some((video) => video.id === item.id))])
+      const advanceFrom = shortsAdvanceFromRef.current
+      if (fresh.length && shortsModeRef.current && advanceFrom != null && selectedVideoRef.current?.id === advanceFrom) {
+        setShortsPausedByUser(false)
+        setSelectedId(fresh[0].id)
+      }
+      shortsAdvanceFromRef.current = null
+    } catch (err) {
+      if (!controller.signal.aborted && shortsRequestRef.current === controller) {
+        setShortsLoadError(getUserErrorMessage(err, 'Не удалось загрузить следующие видео'))
+      }
+    } finally {
+      if (shortsRequestRef.current === controller) {
+        shortsRequestRef.current = null
+        setShortsLoading(false)
+      }
+    }
+  }
+
   async function loadFeed(tokenOverride?: string | null): Promise<void> {
     const hasSearch = Boolean(search.trim() || searchCategory || searchTag || searchSort !== 'relevance')
-    const params = new URLSearchParams({
-      q: search.trim(),
-      category: searchCategory,
-      tag: searchTag.trim(),
-      sort: searchSort,
-      page: '0',
-      size: '20'
-    })
-    const endpoint = hasSearch ? `/api/videos/search?${params}` : '/api/videos/feed?limit=20'
+    const source: VideoCollectionSource = hasSearch
+        ? (options) => searchVideos({
+          q: search.trim(),
+          category: searchCategory,
+          tag: searchTag.trim(),
+          sort: searchSort,
+          page: 0,
+          size: 20
+        }, options)
+        : (options) => getVideoFeed(20, options)
 
     await loadVideoCollection(
-        endpoint,
+        source,
         'feed',
         auth?.role === 'ADMIN'
             ? 'Лента пока пустая. Откройте «Контент-центр» и запустите импорт.'
@@ -922,18 +1030,19 @@ function App() {
     setError('')
     try {
       const nextPage = searchPage + 1
-      const params = new URLSearchParams({
-        q: search.trim(), category: searchCategory, tag: searchTag.trim(),
-        sort: searchSort, page: String(nextPage), size: '20'
-      })
-      const response = await api(`/api/videos/search?${params}`, {}, auth?.token)
-      if (!response.ok) throw new Error(await readError(response))
-      const data = (await response.json()) as VideoPage
+      const data = await searchVideos({
+        q: search.trim(),
+        category: searchCategory,
+        tag: searchTag.trim(),
+        sort: searchSort,
+        page: nextPage,
+        size: 20
+      }, { token: auth?.token })
       setVideos((current) => [...current, ...data.items.filter((item) => !current.some((video) => video.id === item.id))])
       setSearchPage(data.page)
       setSearchHasMore(data.hasMore)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Не удалось загрузить следующую страницу')
+      setError(getUserErrorMessage(err, 'Не удалось загрузить следующую страницу'))
     } finally {
       setBusy(false)
     }
@@ -942,7 +1051,7 @@ function App() {
   async function syncQueuedProgress(): Promise<void> {
     const token = authTokenRef.current
     if (!token || progressSyncingRef.current || !navigator.onLine) return
-    let queue = queuedProgress()
+    const queue = queuedProgress(token)
     if (queue.length === 0) {
       setQueuedProgressCount(0)
       setNetworkStatus((current) => current.online ? { ...current, retrying: false, message: '' } : current)
@@ -954,16 +1063,18 @@ function App() {
     setNetworkStatus({ online: true, retrying: true, message: 'Повторная попытка...' })
     try {
       for (const item of queue) {
-        const response = await api(`/api/videos/${item.videoId}/progress`, {
-          method: 'POST',
-          body: JSON.stringify({ positionSec: item.positionSec, durationSec: item.durationSec }),
-          retries: 2,
-          retryUnsafe: true
-        }, token)
-        if (!response.ok) throw new Error(await readError(response))
-        queue = queue.filter((row) => row.videoId !== item.videoId)
-        writeQueuedProgress(queue)
-        setQueuedProgressCount(queue.length)
+        if (authTokenRef.current !== token) return
+        const current = queuedProgress(token).find((row) => row.videoId === item.videoId)
+        if (current?.revision !== item.revision) continue
+        try {
+          await saveVideoProgressRequest(item.videoId, token, item.positionSec, item.durationSec)
+        } catch (err) {
+          // Deleted/unavailable videos must not block every later queue item.
+          if (!isApiError(err) || ![400, 403, 404].includes(err.status)) throw err
+        }
+        acknowledgeProgress(localStorage, token, item)
+        if (authTokenRef.current !== token) return
+        setQueuedProgressCount(queuedProgress(token).length)
       }
       setNetworkStatus({ online: true, retrying: false, message: 'Прогресс синхронизирован' })
       window.setTimeout(() => {
@@ -976,6 +1087,7 @@ function App() {
     } finally {
       progressSyncingRef.current = false
       setQueuedProgressCount(queuedProgress().length)
+      if (authTokenRef.current && authTokenRef.current !== token) void syncQueuedProgress()
     }
   }
 
@@ -1002,25 +1114,22 @@ function App() {
     progressSaveAtRef.current.set(videoId, now)
     progressPayloadRef.current.set(videoId, payloadKey)
 
-    const queueItem = { videoId, positionSec, durationSec, updatedAt: now }
+    const queueItem = { videoId, positionSec, durationSec, updatedAt: now, revision: `${now}-${Math.random()}` }
+    enqueueProgress(localStorage, token, queueItem)
     if (!navigator.onLine) {
-      queueProgress(queueItem)
-      setQueuedProgressCount(queuedProgress().length)
+      setNetworkStatus({ online: false, retrying: false, message: 'Соединение потеряно. Прогресс сохранён локально.' })
+      setQueuedProgressCount(queuedProgress(token).length)
       return
     }
 
     try {
-      const response = await api(`/api/videos/${videoId}/progress`, {
-        method: 'POST',
-        body: JSON.stringify({ positionSec, durationSec }),
-        retries: 1,
-        retryUnsafe: true
-      }, token)
-
-      if (!response.ok) throw new Error(await readError(response))
-
-      const updated = (await response.json()) as Video
+      const updated = await saveVideoProgressRequest(videoId, token, positionSec, durationSec)
+      acknowledgeProgress(localStorage, token, queueItem)
       if (authTokenRef.current !== token) return
+      const knownDuration = updated.durationSec ?? durationSec
+      const minimumWatch = knownDuration == null ? 5 : knownDuration <= 15 ? Math.min(3, knownDuration) : knownDuration <= 60 ? 5 : 8
+      if (positionSec >= minimumWatch) sendView(videoId)
+      setQueuedProgressCount(queuedProgress(token).length)
 
       setVideos((current) => {
         if (feedModeRef.current === 'continue' && (updated.progressPercent ?? 0) >= 90) {
@@ -1032,9 +1141,12 @@ function App() {
         )
       })
     } catch (err) {
+      if (isApiError(err) && [400, 403, 404].includes(err.status)) {
+        acknowledgeProgress(localStorage, token, queueItem)
+      }
+      if (authTokenRef.current !== token) return
       progressPayloadRef.current.delete(videoId)
-      queueProgress(queueItem)
-      setQueuedProgressCount(queuedProgress().length)
+      setQueuedProgressCount(queuedProgress(token).length)
       if (force) {
         setMessage('Продолжить с места остановки можно будет после восстановления сети.')
       }
@@ -1054,10 +1166,8 @@ function App() {
 
     viewedSentRef.current.add(videoId)
 
-    void api(`/api/videos/${videoId}/view`, { method: 'POST' }, token)
-        .then(async (response) => {
-          if (!response.ok) throw new Error(await readError(response))
-          const updated = (await response.json()) as Video
+    void recordVideoView(videoId, token)
+        .then((updated) => {
           if (authTokenRef.current !== token) return
           setVideos((current) =>
               current.map((video) => video.id === videoId ? { ...video, ...updated } : video)
@@ -1077,12 +1187,12 @@ function App() {
     const duration = Number.isFinite(player.duration) && player.duration > 0
         ? player.duration
         : video.durationSec
-    const thresholdMs = Math.max(500, Math.min(3000, (duration ?? 30) * 100))
+    const thresholdMs = (duration == null ? 5 : duration <= 15 ? Math.min(3, duration) : duration <= 60 ? 5 : 8) * 1000
 
     viewTimerRef.current = window.setTimeout(() => {
       viewTimerRef.current = null
       if (document.visibilityState === 'visible' && !player.paused && selectedVideoRef.current?.id === video.id) {
-        sendView(video.id)
+        void saveVideoProgress(video.id, player.currentTime, player.duration, true)
       }
     }, thresholdMs)
   }
@@ -1103,6 +1213,7 @@ function App() {
     if (videoId === selectedVideoRef.current?.id) return
 
     flushCurrentVideo()
+    shortsAdvanceFromRef.current = null
     setSelectedId(videoId)
   }
 
@@ -1115,6 +1226,15 @@ function App() {
 
   function moveShort(offset: number): void {
     if (!shortsMode) return
+    const current = videos.findIndex((video) => video.id === selectedVideoRef.current?.id)
+    if (offset > 0 && current === videos.length - 1) {
+      if (shortsHasMore) {
+        shortsAdvanceFromRef.current = selectedVideoRef.current?.id ?? null
+        void loadMoreShorts()
+      }
+      return
+    }
+    if (current + offset < 0 || current + offset >= videos.length) return
     setShortsPausedByUser(false)
     moveSelection(offset)
   }
@@ -1175,7 +1295,15 @@ function App() {
   function changePlaybackRate(rate: number): void {
     const player = videoRef.current
     setPlaybackRate(rate)
+    playerSettingsRef.current = { ...playerSettingsRef.current, rate }
+    savePlayerSettings(localStorage, playerSettingsRef.current)
     if (player) player.playbackRate = rate
+  }
+
+  function rememberVolume(player: HTMLVideoElement): void {
+    if (player !== videoRef.current) return
+    playerSettingsRef.current = { ...playerSettingsRef.current, volume: player.volume, muted: player.muted }
+    savePlayerSettings(localStorage, playerSettingsRef.current)
   }
 
   function openFullscreen(): void {
@@ -1194,7 +1322,7 @@ function App() {
         await player.requestPictureInPicture()
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Picture in Picture недоступен')
+      setError(getUserErrorMessage(err, 'Picture in Picture недоступен'))
     }
   }
 
@@ -1205,16 +1333,9 @@ function App() {
     setMessage('')
 
     try {
-      const url = mode === 'register' ? '/api/auth/register' : '/api/auth/login'
-
-      const response = await api(url, {
-        method: 'POST',
-        body: JSON.stringify({ username, password })
-      })
-
-      if (!response.ok) throw new Error(await readError(response))
-
-      const nextAuth = (await response.json()) as Auth
+      const nextAuth = mode === 'register'
+          ? await registerUser(username, password)
+          : await loginUser(username, password)
       setAuth(nextAuth)
       saveAuth(nextAuth)
 
@@ -1223,7 +1344,7 @@ function App() {
       }
 
       await loadVideoCollection(
-          '/api/videos/recommended?limit=20',
+          (options) => getRecommendedVideos(20, [], options),
           'recommended',
           'Пока недостаточно данных для персональной ленты.',
           nextAuth.token
@@ -1236,7 +1357,7 @@ function App() {
       }
       setMessage(mode === 'register' ? 'Регистрация выполнена.' : 'Вход выполнен.')
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Ошибка авторизации')
+      setError(getUserErrorMessage(err, 'Ошибка авторизации'))
     } finally {
       setBusy(false)
     }
@@ -1245,6 +1366,7 @@ function App() {
   function logout(): void {
     flushCurrentVideo()
 
+    authTokenRef.current = undefined
     saveAuth(null)
     setAuth(null)
     setStats(null)
@@ -1265,21 +1387,14 @@ function App() {
     setMessage('')
 
     try {
-      const response = await api('/api/auth/change-password', {
-        method: 'POST',
-        body: JSON.stringify({ oldPassword, newPassword })
-      }, auth.token)
-
-      if (!response.ok) throw new Error(await readError(response))
-
-      const nextAuth = (await response.json()) as Auth
+      const nextAuth = await changeUserPassword(auth.token, oldPassword, newPassword)
       setAuth(nextAuth)
       saveAuth(nextAuth)
       setOldPassword('')
       setNewPassword('')
       setMessage('Пароль изменён.')
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Не удалось изменить пароль')
+      setError(getUserErrorMessage(err, 'Не удалось изменить пароль'))
     } finally {
       setBusy(false)
     }
@@ -1297,14 +1412,11 @@ function App() {
     setTelegramStatusText('Проверяю importer...')
 
     try {
-      const response = await api('/api/admin/import/telegram/health', {}, auth.token)
-      if (!response.ok) throw new Error(await readError(response))
-
-      const result = (await response.json()) as TelegramImportResult
+      const result = await getTelegramImporterHealth(auth.token) as TelegramImportResult
       setTelegramStatus(result)
       setTelegramStatusText(result.chatConfigured ? 'Importer работает, чат настроен.' : 'Importer работает, но чат не настроен.')
     } catch (err) {
-      const text = err instanceof Error ? err.message : 'Не удалось проверить importer'
+      const text = getUserErrorMessage(err, 'Не удалось проверить importer')
       setTelegramStatusText(text)
       setError(text)
     } finally {
@@ -1324,14 +1436,7 @@ function App() {
     setTelegramStatusText(`Запускаю импорт: ${mode}, limit=${limit}...`)
 
     try {
-      const response = await api('/api/admin/import/telegram', {
-        method: 'POST',
-        body: JSON.stringify({ limit, mode })
-      }, auth.token)
-
-      if (!response.ok) throw new Error(await readError(response))
-
-      const result = (await response.json()) as TelegramImportResult
+      const result = await runTelegramImport(auth.token, { limit, mode }) as TelegramImportResult
       setTelegramStatus(result)
 
       await loadLatestVideos()
@@ -1341,7 +1446,7 @@ function App() {
       setTelegramStatusText(summary)
       setMessage(summary)
     } catch (err) {
-      const text = err instanceof Error ? err.message : 'Импорт не удался'
+      const text = getUserErrorMessage(err, 'Импорт не удался')
       setTelegramStatusText(text)
       setError(text)
     } finally {
@@ -1360,39 +1465,27 @@ function App() {
     const id = selectedVideo.id
     const actionKey = `like:${id}`
     if (optimisticActionIdsRef.current.has(actionKey)) return
-    if (selectedVideo.likedByMe) {
-      const index = videos.findIndex((video) => video.id === id)
-      const next = videos[index + 1] ?? videos[0]
-      if (next) selectVideo(next.id)
-      return
-    }
+    const nextLiked = !selectedVideo.likedByMe
 
     const previousVideo = selectedVideo
     optimisticActionIdsRef.current.add(actionKey)
     setError('')
     setVideos((current) =>
         current.map((video) =>
-            video.id === id ? { ...video, likes: video.likes + 1, likedByMe: true } : video
+            video.id === id ? { ...video, likes: Math.max(0, video.likes + (nextLiked ? 1 : -1)), likedByMe: nextLiked } : video
         )
     )
 
     try {
-      const response = await api(`/api/videos/${id}/like`, { method: 'POST' }, auth.token)
-      if (!response.ok) throw new Error(await readError(response))
-
-      const updated = (await response.json()) as Video
+      const updated = await toggleVideoLike(id, auth.token)
       setVideos((current) =>
           current.map((video) => (video.id === id ? { ...video, ...updated } : video))
       )
-
-      const index = videos.findIndex((video) => video.id === id)
-      const next = videos[index + 1] ?? videos[0]
-      if (next) selectVideo(next.id)
     } catch (err) {
       setVideos((current) =>
           current.map((video) => video.id === id ? previousVideo : video)
       )
-      setError(err instanceof Error ? err.message : 'Не удалось поставить лайк')
+      setError(getUserErrorMessage(err, 'Не удалось изменить лайк'))
     } finally {
       optimisticActionIdsRef.current.delete(actionKey)
     }
@@ -1421,19 +1514,14 @@ function App() {
     )
 
     try {
-      const response = await api(`/api/videos/${id}/favorite`, { method: 'POST' }, auth.token)
-      if (!response.ok) throw new Error(await readError(response))
-
-      const updated = (await response.json()) as Video
+      const updated = await toggleVideoFavorite(id, auth.token)
       setVideos((current) =>
           current.map((video) => (video.id === id ? { ...video, ...updated } : video))
       )
       if (!nextFavorite) {
         showUndo('Видео удалено из избранного', async () => {
           if (!authTokenRef.current) throw new Error('Сессия истекла.')
-          const undoResponse = await api(`/api/videos/${id}/favorite`, { method: 'POST' }, authTokenRef.current)
-          if (!undoResponse.ok) throw new Error(await readError(undoResponse))
-          const restored = (await undoResponse.json()) as Video
+          const restored = await toggleVideoFavorite(id, authTokenRef.current)
           setVideos((current) =>
               current.some((video) => video.id === id)
                   ? current.map((video) => video.id === id ? { ...video, ...restored } : video)
@@ -1450,7 +1538,7 @@ function App() {
       setVideos((current) =>
           current.map((video) => video.id === id ? previousVideo : video)
       )
-      setError(err instanceof Error ? err.message : 'Не удалось изменить избранное')
+      setError(getUserErrorMessage(err, 'Не удалось изменить избранное'))
     } finally {
       optimisticActionIdsRef.current.delete(actionKey)
     }
@@ -1471,7 +1559,8 @@ function App() {
     const previousVideos = videos
     const previousSelectedId = selectedId
     const nextVideos = videos.filter((video) => video.id !== id)
-    const nextVideo = nextVideos[0]
+    const removedIndex = videos.findIndex((video) => video.id === id)
+    const nextVideo = nextVideos[Math.min(removedIndex, nextVideos.length - 1)]
 
     optimisticActionIdsRef.current.add(actionKey)
     setError('')
@@ -1497,7 +1586,7 @@ function App() {
     } catch (err) {
       setVideos(previousVideos)
       setSelectedId(previousSelectedId)
-      setError(err instanceof Error ? err.message : 'Не удалось скрыть видео')
+      setError(getUserErrorMessage(err, 'Не удалось скрыть видео'))
     } finally {
       optimisticActionIdsRef.current.delete(actionKey)
     }
@@ -1521,8 +1610,7 @@ function App() {
     setSelectedVideos((current) => current.filter((videoId) => videoId !== id))
     setSelectedId(nextVideos[0]?.id ?? null)
     try {
-      const response = await api(`/api/videos/${id}/history`, { method: 'DELETE' }, auth.token)
-      if (!response.ok) throw new Error(await readError(response))
+      await removeVideoFromHistory(id, auth.token)
 
       showUndo('Видео удалено из истории', () => {
         setVideos((current) => current.some((video) => video.id === id) ? current : [removedVideo, ...current])
@@ -1532,7 +1620,7 @@ function App() {
     } catch (err) {
       setVideos(previousVideos)
       setSelectedId(previousSelectedId)
-      setError(err instanceof Error ? err.message : 'Не удалось удалить видео из истории')
+      setError(getUserErrorMessage(err, 'Не удалось удалить видео из истории'))
     } finally {
       optimisticActionIdsRef.current.delete(actionKey)
     }
@@ -1549,12 +1637,7 @@ function App() {
     const reason = (reasonFromDialog ?? reportReason).trim() || 'Другое'
 
     try {
-      const response = await api(`/api/videos/${selectedVideo.id}/report`, {
-        method: 'POST',
-        body: JSON.stringify({ reason })
-      }, auth.token)
-
-      if (!response.ok) throw new Error(await readError(response))
+      await reportVideo(selectedVideo.id, auth.token, reason)
 
       setShowReportDialog(false)
       setReportCustomReason('')
@@ -1562,7 +1645,7 @@ function App() {
       setMessage('Жалоба отправлена.')
       await loadStats(auth.token)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Не удалось отправить жалобу')
+      setError(getUserErrorMessage(err, 'Не удалось отправить жалобу'))
     }
   }
 
@@ -1582,18 +1665,13 @@ function App() {
     setMessage('')
 
     try {
-      const response = await api('/api/auth/onboarding', {
-        method: 'POST',
-        body: JSON.stringify({ interests: selectedInterests })
-      }, auth.token)
-
-      if (!response.ok) throw new Error(await readError(response))
+      await saveOnboardingInterests(auth.token, selectedInterests)
 
       setOnboardingStep('cards')
       setOnboardingCardIndex(0)
       await loadRecommended()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Не удалось сохранить интересы')
+      setError(getUserErrorMessage(err, 'Не удалось сохранить интересы'))
     } finally {
       setBusy(false)
     }
@@ -1618,9 +1696,7 @@ function App() {
 
     try {
       if (action === 'like') {
-        const response = await api(`/api/videos/${onboardingVideo.id}/like`, { method: 'POST' }, auth.token)
-        if (!response.ok) throw new Error(await readError(response))
-        const updated = (await response.json()) as Video
+        const updated = await toggleVideoLike(onboardingVideo.id, auth.token)
         setVideos((current) => current.map((video) => video.id === updated.id ? { ...video, ...updated } : video))
       } else if (action === 'dislike') {
         const response = await api(`/api/videos/${onboardingVideo.id}/not-interested`, { method: 'POST' }, auth.token)
@@ -1634,7 +1710,7 @@ function App() {
         setOnboardingCardIndex(nextIndex)
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Не удалось сохранить реакцию')
+      setError(getUserErrorMessage(err, 'Не удалось сохранить реакцию'))
     } finally {
       setBusy(false)
     }
@@ -1647,7 +1723,7 @@ function App() {
     }
 
     await loadVideoCollection(
-        '/api/videos/favorites?limit=50',
+        (options) => getFavoriteVideos(50, options),
         'favorites',
         'В избранном пока ничего нет.'
     )
@@ -1660,7 +1736,7 @@ function App() {
     }
 
     await loadVideoCollection(
-        '/api/videos/recommended?limit=20',
+        (options) => getRecommendedVideos(20, [], options),
         'recommended',
         'Пока недостаточно данных для персональной ленты.'
     )
@@ -1668,7 +1744,7 @@ function App() {
 
   async function loadPopular(): Promise<void> {
     await loadVideoCollection(
-        '/api/videos/popular?limit=20',
+        (options) => getPopularVideos(20, options),
         'popular',
         'Популярных видео пока нет.'
     )
@@ -1681,7 +1757,7 @@ function App() {
     }
 
     await loadVideoCollection(
-        '/api/videos/history?limit=50',
+        (options) => getWatchHistory(50, options),
         'history',
         'История пока пуста.'
     )
@@ -1694,7 +1770,7 @@ function App() {
     }
 
     await loadVideoCollection(
-        '/api/videos/continue-watching?limit=50',
+        (options) => getContinueWatchingVideos(50, options),
         'continue',
         'Нет незавершённых видео.'
     )
@@ -1707,14 +1783,11 @@ function App() {
     setError('')
 
     try {
-      const response = await api('/api/admin/reports', {}, auth.token)
-      if (!response.ok) throw new Error(await readError(response))
-
-      const reports = (await response.json()) as VideoReport[]
+      const reports = await getVideoReports(auth.token)
       setAdminReports(Array.isArray(reports) ? reports : [])
       setShowReports(true)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Не удалось загрузить жалобы')
+      setError(getUserErrorMessage(err, 'Не удалось загрузить жалобы'))
     } finally {
       setBusy(false)
     }
@@ -1724,16 +1797,12 @@ function App() {
     if (!auth?.token || auth.role !== 'ADMIN') return
 
     try {
-      const response = await api(`/api/admin/reports/${reportId}/close`, {
-        method: 'POST'
-      }, auth.token)
-
-      if (!response.ok) throw new Error(await readError(response))
+      await resolveVideoReport(reportId, auth.token, 'close')
 
       setAdminReports((current) => current.filter((report) => report.id !== reportId))
       await loadStats(auth.token)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Не удалось закрыть жалобу')
+      setError(getUserErrorMessage(err, 'Не удалось закрыть жалобу'))
     }
   }
 
@@ -1751,16 +1820,12 @@ function App() {
     setMessage('')
 
     try {
-      const response = await api(`/api/videos/latest?limit=200`, {}, auth?.token)
-      if (!response.ok) throw new Error(await readError(response))
-
-      const data = (await response.json()) as Video[]
-      const nextVideos = Array.isArray(data) ? data : []
-
-      setVideos(nextVideos)
-      selectVideo(videoId)
+      const video = await getVideoById(videoId, { token: auth?.token })
+      flushCurrentVideo()
+      setVideos([video])
+      setSelectedId(video.id)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Не удалось открыть видео из жалобы')
+      setError(getUserErrorMessage(err, 'Не удалось открыть видео из жалобы'))
     } finally {
       setBusy(false)
     }
@@ -1777,26 +1842,17 @@ function App() {
     setMessage('')
 
     try {
-      const deleteResponse = await api(`/api/admin/videos/${report.videoId}`, {
-        method: 'DELETE'
-      }, auth.token)
+      await deleteVideoRequest(auth.token, report.videoId)
 
-      if (!deleteResponse.ok) throw new Error(await readError(deleteResponse))
-
-      const closeResponse = await api(`/api/admin/reports/${report.id}/close`, {
-        method: 'POST'
-      }, auth.token)
-
-      if (!closeResponse.ok) throw new Error(await readError(closeResponse))
-
-      setAdminReports((current) => current.filter((item) => item.id !== report.id))
+      // Deletion removes all reports for this video on the backend.
+      setAdminReports((current) => current.filter((item) => item.videoId !== report.videoId))
       setVideos((current) => current.filter((video) => video.id !== report.videoId))
       setSelectedId((current) => current === report.videoId ? null : current)
 
       await loadStats(auth.token)
-      setMessage('Видео удалено, жалоба закрыта.')
+      setMessage('Видео и связанные жалобы удалены.')
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Не удалось удалить видео из жалобы')
+      setError(getUserErrorMessage(err, 'Не удалось удалить видео из жалобы'))
     } finally {
       setBusy(false)
     }
@@ -1822,14 +1878,7 @@ function App() {
     setAiLastUpdated(0)
 
     try {
-      const response = await api('/api/admin/videos/ai-analyze', {
-        method: 'POST',
-        body: JSON.stringify({ ids: uniqueIds })
-      }, auth.token)
-
-      if (!response.ok) throw new Error(await readError(response))
-
-      const result = (await response.json()) as AiAnalyzeResult
+      const result = await analyzeVideosWithAi<AiAnalyzeResult>(auth.token, uniqueIds)
       const updatedVideos = Array.isArray(result.videos) ? result.videos : []
 
       if (updatedVideos.length > 0) {
@@ -1850,7 +1899,7 @@ function App() {
       setMessage(`AI-анализ завершён. Обновлено: ${updatedCount}`)
       await loadStats(auth.token)
     } catch (err) {
-      const text = err instanceof Error ? err.message : 'AI-анализ не удался'
+      const text = getUserErrorMessage(err, 'AI-анализ не удался')
       setAiStatus(text)
       setError(text)
     } finally {
@@ -1879,14 +1928,11 @@ function App() {
     setError('')
 
     try {
-      const response = await api('/api/admin/users', {}, auth.token)
-      if (!response.ok) throw new Error(await readError(response))
-
-      const users = (await response.json()) as AdminUser[]
+      const users = await getAdminUsers(auth.token) as AdminUser[]
       setAdminUsers(users)
       setShowUsers(true)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Не удалось загрузить пользователей')
+      setError(getUserErrorMessage(err, 'Не удалось загрузить пользователей'))
     } finally {
       setBusy(false)
     }
@@ -1894,15 +1940,14 @@ function App() {
 
   async function loadStats(token?: string): Promise<void> {
     const currentToken = token ?? auth?.token
-    if (!currentToken) return
+    const currentAuth = readAuth()
+    if (!currentToken || currentAuth?.role !== 'ADMIN' || currentAuth.token !== currentToken) return
 
     try {
-      const response = await api('/api/admin/stats', {}, currentToken)
-      if (!response.ok) throw new Error(await readError(response))
-
-      setStats((await response.json()) as AdminStats)
+      const nextStats = await getAdminStats<AdminStats>(currentToken)
+      if (readAuth()?.token === currentToken) setStats(nextStats)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Не удалось загрузить статистику')
+      setError(getUserErrorMessage(err, 'Не удалось загрузить статистику'))
     }
   }
 
@@ -1911,11 +1956,9 @@ function App() {
     setBusy(true)
     setError('')
     try {
-      const response = await api('/api/admin/system', {}, auth.token)
-      if (!response.ok) throw new Error(await readError(response))
-      setSystemDiagnostics((await response.json()) as SystemDiagnostics)
+      setSystemDiagnostics(await getSystemDiagnostics<SystemDiagnostics>(auth.token))
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Не удалось загрузить диагностику')
+      setError(getUserErrorMessage(err, 'Не удалось загрузить диагностику'))
     } finally {
       setBusy(false)
     }
@@ -1925,19 +1968,12 @@ function App() {
     if (!auth?.token || auth.role !== 'ADMIN') return
 
     try {
-      const response = await api(`/api/admin/users/${userId}/role`, {
-        method: 'PATCH',
-        body: JSON.stringify({ role })
-      }, auth.token)
-
-      if (!response.ok) throw new Error(await readError(response))
-
-      const updated = (await response.json()) as AdminUser
+      const updated = await updateUserRoleRequest(auth.token, userId, role) as AdminUser
       setAdminUsers((current) =>
           current.map((user) => (user.id === updated.id ? updated : user))
       )
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Не удалось изменить роль')
+      setError(getUserErrorMessage(err, 'Не удалось изменить роль'))
     }
   }
 
@@ -1948,16 +1984,12 @@ function App() {
     if (!ok) return
 
     try {
-      const response = await api(`/api/admin/users/${userId}`, {
-        method: 'DELETE'
-      }, auth.token)
-
-      if (!response.ok) throw new Error(await readError(response))
+      await deleteUserRequest(auth.token, userId)
 
       setAdminUsers((current) => current.filter((user) => user.id !== userId))
       await loadStats(auth.token)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Не удалось удалить пользователя')
+      setError(getUserErrorMessage(err, 'Не удалось удалить пользователя'))
     }
   }
 
@@ -1969,25 +2001,18 @@ function App() {
     setMessage('')
 
     try {
-      const response = await api(`/api/admin/videos/${selectedVideo.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({
-          caption: editCaption,
-          category: editCategory,
-          tags: editTags
-        })
-      }, auth.token)
-
-      if (!response.ok) throw new Error(await readError(response))
-
-      const updated = (await response.json()) as Video
+      const updated = await updateVideoMetadata(auth.token, selectedVideo.id, {
+        caption: editCaption,
+        category: editCategory,
+        tags: editTags
+      })
       setVideos((current) =>
           current.map((video) => (video.id === updated.id ? { ...video, ...updated } : video))
       )
       await loadStats(auth.token)
       setMessage('Видео обновлено.')
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Не удалось обновить видео')
+      setError(getUserErrorMessage(err, 'Не удалось обновить видео'))
     } finally {
       setBusy(false)
     }
@@ -1998,18 +2023,13 @@ function App() {
     setBusy(true)
     setError('')
     try {
-      const params = new URLSearchParams({ page: '0', size: '100' })
-      if (issue) params.set('issue', issue)
-      if (status) params.set('status', status)
-      const response = await api(`/api/admin/videos?${params}`, {}, auth.token)
-      if (!response.ok) throw new Error(await readError(response))
-      const page = (await response.json()) as VideoPage
+      const page = await getAdminVideos(auth.token, { issue, status, page: 0, size: 100 }) as VideoPage
       setVideos(page.items)
       setSelectedId(page.items[0]?.id ?? null)
       setSelectedVideos([])
       setMessage(`Видео в административной выборке: ${page.total}`)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Не удалось загрузить административную выборку')
+      setError(getUserErrorMessage(err, 'Не удалось загрузить административную выборку'))
     } finally {
       setBusy(false)
     }
@@ -2020,12 +2040,7 @@ function App() {
     setBusy(true)
     setError('')
     try {
-      const form = new FormData()
-      form.append('file', uploadFile)
-      if (uploadCaption.trim()) form.append('caption', uploadCaption.trim())
-      const response = await api('/api/admin/videos/upload', { method: 'POST', body: form }, auth.token)
-      if (!response.ok) throw new Error(await readError(response))
-      const uploaded = (await response.json()) as Video
+      const uploaded = await uploadVideoRequest(auth.token, uploadFile, { caption: uploadCaption }) as Video
       setVideos((current) => [uploaded, ...current])
       setSelectedId(uploaded.id)
       setUploadFile(null)
@@ -2033,7 +2048,7 @@ function App() {
       setMessage('Видео загружено.')
       await loadStats(auth.token)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Не удалось загрузить видео')
+      setError(getUserErrorMessage(err, 'Не удалось загрузить видео'))
     } finally {
       setBusy(false)
     }
@@ -2044,13 +2059,11 @@ function App() {
     setBusy(true)
     setError('')
     try {
-      const response = await api(`/api/admin/videos/${selectedVideo.id}/reprocess`, { method: 'POST' }, auth.token)
-      if (!response.ok) throw new Error(await readError(response))
-      const result = (await response.json()) as AiAnalyzeResult
+      const result = await reprocessVideo<AiAnalyzeResult>(auth.token, selectedVideo.id)
       setVideos((current) => current.map((video) => result.videos.find((item) => item.id === video.id) ?? video))
       setMessage('Повторная обработка завершена.')
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Повторная обработка не удалась')
+      setError(getUserErrorMessage(err, 'Повторная обработка не удалась'))
     } finally {
       setBusy(false)
     }
@@ -2060,7 +2073,7 @@ function App() {
     setBulkFilterCategory('')
     setBulkFilterTag('')
     await loadVideoCollection(
-        '/api/videos/latest?limit=50',
+        (options) => getLatestVideos(50, options),
         'latest',
         'Новых видео пока нет.'
     )
@@ -2074,15 +2087,7 @@ function App() {
     setMessage('')
 
     try {
-      const response = await api(
-          `/api/videos/category?category=${encodeURIComponent(category)}&limit=50`,
-          {},
-          auth?.token
-      )
-
-      if (!response.ok) throw new Error(await readError(response))
-
-      const data = (await response.json()) as Video[]
+      const data = await getVideosByCategory(category, 50, { token: auth?.token })
       const nextVideos = Array.isArray(data) ? data : []
 
       setVideos(nextVideos)
@@ -2090,7 +2095,7 @@ function App() {
       setSelectedVideos([])
       setMessage(`Категория «${category}»: ${nextVideos.length}`)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Не удалось загрузить категорию')
+      setError(getUserErrorMessage(err, 'Не удалось загрузить категорию'))
     } finally {
       setBusy(false)
     }
@@ -2104,15 +2109,7 @@ function App() {
     setMessage('')
 
     try {
-      const response = await api(
-          `/api/videos/tag?tag=${encodeURIComponent(tag)}&limit=50`,
-          {},
-          auth?.token
-      )
-
-      if (!response.ok) throw new Error(await readError(response))
-
-      const data = (await response.json()) as Video[]
+      const data = await getVideosByTag(tag, 50, { token: auth?.token })
       const nextVideos = Array.isArray(data) ? data : []
 
       setVideos(nextVideos)
@@ -2120,7 +2117,7 @@ function App() {
       setSelectedVideos([])
       setMessage(`Тег «${tag}»: ${nextVideos.length}`)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Не удалось загрузить тег')
+      setError(getUserErrorMessage(err, 'Не удалось загрузить тег'))
     } finally {
       setBusy(false)
     }
@@ -2139,15 +2136,7 @@ function App() {
     setMessage('')
 
     try {
-      const response = await api(
-          `/api/videos/category?category=${encodeURIComponent(category)}&limit=50`,
-          {},
-          auth?.token
-      )
-
-      if (!response.ok) throw new Error(await readError(response))
-
-      const data = (await response.json()) as Video[]
+      const data = await getVideosByCategory(category, 50, { token: auth?.token })
       const nextVideos = Array.isArray(data) ? data : []
 
       setVideos(nextVideos)
@@ -2155,7 +2144,7 @@ function App() {
       setSelectedVideos([])
       setMessage(`Найдено по категории: ${nextVideos.length}`)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Не удалось загрузить категорию')
+      setError(getUserErrorMessage(err, 'Не удалось загрузить категорию'))
     } finally {
       setBusy(false)
     }
@@ -2174,15 +2163,7 @@ function App() {
     setMessage('')
 
     try {
-      const response = await api(
-          `/api/videos/tag?tag=${encodeURIComponent(tag)}&limit=50`,
-          {},
-          auth?.token
-      )
-
-      if (!response.ok) throw new Error(await readError(response))
-
-      const data = (await response.json()) as Video[]
+      const data = await getVideosByTag(tag, 50, { token: auth?.token })
       const nextVideos = Array.isArray(data) ? data : []
 
       setVideos(nextVideos)
@@ -2190,7 +2171,7 @@ function App() {
       setSelectedVideos([])
       setMessage(`Найдено по тегу: ${nextVideos.length}`)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Не удалось загрузить тег')
+      setError(getUserErrorMessage(err, 'Не удалось загрузить тег'))
     } finally {
       setBusy(false)
     }
@@ -2241,7 +2222,7 @@ function App() {
     try {
       await toast.onUndo()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Не удалось отменить действие')
+      setError(getUserErrorMessage(err, 'Не удалось отменить действие'))
     }
   }
 
@@ -2256,12 +2237,7 @@ function App() {
     setMessage('')
 
     try {
-      const response = await api('/api/admin/videos/bulk-delete', {
-        method: 'POST',
-        body: JSON.stringify({ ids: selectedVideos })
-      }, auth.token)
-
-      if (!response.ok) throw new Error(await readError(response))
+      await bulkDeleteVideosRequest(auth.token, selectedVideos)
 
       const deletedIds = new Set(selectedVideos)
       const nextVideos = videos.filter((video) => !deletedIds.has(video.id))
@@ -2277,7 +2253,7 @@ function App() {
       setShowBulk(false)
       setMessage('Выбранные видео удалены.')
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Не удалось удалить выбранные видео')
+      setError(getUserErrorMessage(err, 'Не удалось удалить выбранные видео'))
     } finally {
       setBusy(false)
     }
@@ -2305,18 +2281,13 @@ function App() {
         }))
 
     try {
-      const response = await api('/api/admin/videos/bulk-meta', {
-        method: 'PATCH',
-        body: JSON.stringify({
-          ids: selectedVideos,
-          category: bulkCategory.trim() || null,
-          tagToAdd: bulkTag.trim() || null,
-          tagToRemove: bulkTagRemove.trim() || null,
-          status: bulkStatus || null
-        })
-      }, auth.token)
-
-      if (!response.ok) throw new Error(await readError(response))
+      await bulkUpdateVideoMetadata(auth.token, {
+        ids: selectedVideos,
+        category: bulkCategory.trim() || null,
+        tagToAdd: bulkTag.trim() || null,
+        tagToRemove: bulkTagRemove.trim() || null,
+        status: bulkStatus || null
+      })
 
       setBulkTag('')
       setBulkTagRemove('')
@@ -2328,21 +2299,13 @@ function App() {
       showUndo('Выбранные видео обновлены', async () => {
         if (!authTokenRef.current) throw new Error('Сессия истекла.')
         await Promise.all(snapshot.map(async (video) => {
-          const response = await api(`/api/admin/videos/${video.id}`, {
-            method: 'PATCH',
-            body: JSON.stringify({
-              caption: video.caption,
-              category: video.category,
-              tags: video.tags
-            })
-          }, authTokenRef.current)
-          if (!response.ok) throw new Error(await readError(response))
+          await updateVideoMetadata(authTokenRef.current!, video.id, {
+            caption: video.caption,
+            category: video.category,
+            tags: video.tags
+          })
           if (video.status) {
-            const statusResponse = await api(`/api/admin/videos/${video.id}/status`, {
-              method: 'PATCH',
-              body: JSON.stringify({ status: video.status })
-            }, authTokenRef.current)
-            if (!statusResponse.ok) throw new Error(await readError(statusResponse))
+            await updateVideoStatus(authTokenRef.current!, video.id, video.status)
           }
         }))
         await loadAdminVideos()
@@ -2350,7 +2313,7 @@ function App() {
         setMessage('Массовое изменение отменено.')
       })
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Не удалось обновить выбранные видео')
+      setError(getUserErrorMessage(err, 'Не удалось обновить выбранные видео'))
     } finally {
       setBusy(false)
     }
@@ -2367,11 +2330,7 @@ function App() {
     setMessage('')
 
     try {
-      const response = await api(`/api/admin/videos/${selectedVideo.id}`, {
-        method: 'DELETE'
-      }, auth.token)
-
-      if (!response.ok) throw new Error(await readError(response))
+      await deleteVideoRequest(auth.token, selectedVideo.id)
 
       const nextVideos = videos.filter((video) => video.id !== selectedVideo.id)
       setVideos(nextVideos)
@@ -2380,7 +2339,7 @@ function App() {
       await loadStats(auth.token)
       setMessage('Видео удалено.')
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Не удалось удалить видео')
+      setError(getUserErrorMessage(err, 'Не удалось удалить видео'))
     } finally {
       setBusy(false)
     }
@@ -2607,21 +2566,11 @@ function App() {
                                       poster={video.previewUrl ? mediaUrl(video.previewUrl) : undefined}
                                       className="shorts-video"
                                       controls={isActive}
-                                      muted={!isActive}
+                                      muted={!isActive || playerSettingsRef.current.muted}
+                                      onVolumeChange={(event) => { if (isActive) rememberVolume(event.currentTarget) }}
                                       playsInline
                                       preload={isActive ? 'auto' : 'metadata'}
                                       tabIndex={isActive ? 0 : -1}
-                                      onClick={(event) => {
-                                        if (!isActive) return
-                                        const player = event.currentTarget
-                                        if (player.paused) {
-                                          setShortsPausedByUser(false)
-                                          void player.play()
-                                        } else {
-                                          setShortsPausedByUser(true)
-                                          player.pause()
-                                        }
-                                      }}
                                       onLoadedMetadata={(event) => {
                                         const duration = Math.round(event.currentTarget.duration || 0)
                                         event.currentTarget.playbackRate = playbackRate
@@ -2667,7 +2616,6 @@ function App() {
                                         if (!isActive) return
                                         if (document.visibilityState === 'hidden') return
                                         clearViewTimer()
-                                        sendView(video.id)
                                         void saveVideoProgress(video.id, event.currentTarget.duration, event.currentTarget.duration, true)
                                         moveShort(1)
                                       }}
@@ -2678,7 +2626,24 @@ function App() {
                         </div>
 
                         <div className="shorts-side-actions">
-                          <button type="button" onClick={() => void likeSelected()} disabled={!selectedVideo} title="Лайк">
+                          <button
+                              type="button"
+                              aria-label={shortsPausedByUser ? 'Продолжить воспроизведение' : 'Пауза'}
+                              onClick={() => {
+                                const player = videoRef.current
+                                if (!player) return
+                                if (player.paused) {
+                                  setShortsPausedByUser(false)
+                                  void player.play().catch(() => setShortsPausedByUser(true))
+                                } else {
+                                  setShortsPausedByUser(true)
+                                  player.pause()
+                                }
+                              }}
+                          >
+                            {shortsPausedByUser ? '▶' : 'Ⅱ'}<span>{shortsPausedByUser ? 'Играть' : 'Пауза'}</span>
+                          </button>
+                          <button type="button" className={selectedVideo.likedByMe ? 'is-liked' : ''} aria-pressed={Boolean(selectedVideo.likedByMe)} onClick={() => void likeSelected()} disabled={!selectedVideo} title={selectedVideo.likedByMe ? 'Убрать лайк' : 'Лайк'}>
                             ♥<span>{selectedVideo.likes}</span>
                           </button>
                           <button type="button" onClick={() => void favoriteSelected()} disabled={!selectedVideo} title="В избранное">
@@ -2704,7 +2669,17 @@ function App() {
                         </div>
 
                         <div className="shorts-position">
+                          <button className="shorts-back" type="button" onClick={() => moveShort(-1)} disabled={selectedIndex <= 0} aria-label="Предыдущее видео">
+                            ↑ Назад
+                          </button>
                           {selectedIndex + 1} / {videos.length}
+                          {shortsLoading && <span role="status"> · Загружаем ещё видео…</span>}
+                          {!shortsHasMore && selectedIndex === videos.length - 1 && <span> · Конец ленты</span>}
+                          {shortsLoadError && (
+                              <button type="button" onClick={() => void loadMoreShorts()} disabled={shortsLoading}>
+                                Повторить загрузку
+                              </button>
+                          )}
                         </div>
                       </>
                   ) : (
@@ -2729,6 +2704,7 @@ function App() {
                         playsInline
                         preload="metadata"
                         onDoubleClick={handleVideoDoubleClick}
+                        onVolumeChange={(event) => rememberVolume(event.currentTarget)}
                         onLoadStart={() => {
                           setVideoLoading(true)
                           setVideoError('')
@@ -2741,6 +2717,8 @@ function App() {
                         onLoadedMetadata={(event: React.SyntheticEvent<HTMLVideoElement>) => {
                           const duration = Math.round(event.currentTarget.duration || 0)
                           event.currentTarget.playbackRate = playbackRate
+                          event.currentTarget.volume = playerSettingsRef.current.volume
+                          event.currentTarget.muted = playerSettingsRef.current.muted
 
                           if (duration > 0) {
                             setLocalDurations((current) => ({
@@ -2808,14 +2786,22 @@ function App() {
                         onEnded={(event: React.SyntheticEvent<HTMLVideoElement>) => {
                           if (document.visibilityState === 'hidden') return
                           clearViewTimer()
-                          sendView(selectedVideo.id)
                           void saveVideoProgress(
                               selectedVideo.id,
                               event.currentTarget.duration,
                               event.currentTarget.duration,
                               true
                           )
-                          if (autoNext) window.setTimeout(() => moveSelection(1), 150)
+                          if (autoNext) {
+                            const endedPlayer = event.currentTarget
+                            const endedId = selectedVideo.id
+                            window.setTimeout(() => {
+                              if (selectedVideoRef.current?.id === endedId && videoRef.current === endedPlayer &&
+                                  endedPlayer.ended && document.visibilityState === 'visible') {
+                                moveSelection(1)
+                              }
+                            }, 150)
+                          }
                         }}
                     />
                     {videoLoading && <div className="video-state-overlay">Загрузка видео…</div>}
@@ -2886,8 +2872,8 @@ function App() {
                 )}
               </div>
               <div className="preview-actions">
-                <button className="btn btn-secondary" type="button" onClick={() => void likeSelected()} disabled={!selectedVideo}>
-                  {selectedVideo?.likedByMe ? 'Лайк уже стоит' : 'Лайк'}
+                  <button className={`btn btn-secondary ${selectedVideo?.likedByMe ? 'is-liked' : ''}`} aria-pressed={Boolean(selectedVideo?.likedByMe)} type="button" onClick={() => void likeSelected()} disabled={!selectedVideo}>
+                  {selectedVideo?.likedByMe ? 'Убрать лайк' : 'Лайк'}
                 </button>
 
                 <button className="btn btn-secondary" type="button" onClick={() => void favoriteSelected()} disabled={!selectedVideo}>

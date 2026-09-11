@@ -9,6 +9,7 @@ import java.time.Instant
 interface UserRepository : JpaRepository<User, Long> {
     fun findByUsername(username: String): User?
     fun existsByUsername(username: String): Boolean
+    fun countByRole(role: com.tgfeed.model.UserRole): Long
     fun findAllByOrderByCreatedAtDesc(): List<User>
     fun countByCreatedAtAfter(value: Instant): Long
 

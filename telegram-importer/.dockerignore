@@ -1,0 +1,7 @@
+.test-deps
+__pycache__
+*.pyc
+.env
+session
+sessions
+data

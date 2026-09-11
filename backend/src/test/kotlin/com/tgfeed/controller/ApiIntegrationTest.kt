@@ -25,6 +25,15 @@ class ApiIntegrationTest @Autowired constructor(
     fun clean() = users.deleteAll()
 
     @Test
+    fun `unicode password exceeding bcrypt bytes is rejected before saving user`() {
+        mvc.post("/api/auth/register") {
+            contentType = MediaType.APPLICATION_JSON
+            content = objectMapper.writeValueAsString(mapOf("username" to "long-password", "password" to "я".repeat(40)))
+        }.andExpect { status { isBadRequest() } }
+        assertEquals(0, users.count())
+    }
+
+    @Test
     fun `missing token is unauthorized and ordinary user is forbidden`() {
         mvc.get("/api/admin/stats").andExpect { status { isUnauthorized() } }
 
@@ -62,6 +71,25 @@ class ApiIntegrationTest @Autowired constructor(
         mvc.get("/api/videos/favorites") {
             header("Authorization", "Bearer $token")
         }.andExpect { status { isOk() } }
+    }
+
+    @Test
+    fun `current user endpoint returns authenticated profile`() {
+        mvc.get("/api/auth/me").andExpect { status { isUnauthorized() } }
+
+        val registration = mvc.post("/api/auth/register") {
+            contentType = MediaType.APPLICATION_JSON
+            content = """{"username":"current-user","password":"strong-pass-1"}"""
+        }.andExpect { status { isOk() } }.andReturn()
+        val token = objectMapper.readTree(registration.response.contentAsString)["token"].asText()
+
+        mvc.get("/api/auth/me") {
+            header("Authorization", "Bearer $token")
+        }.andExpect {
+            status { isOk() }
+            jsonPath("$.username") { value("current-user") }
+            jsonPath("$.role") { value("USER") }
+        }
     }
 
     @Test

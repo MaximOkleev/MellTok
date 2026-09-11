@@ -29,9 +29,17 @@ telegram-importer/data/*
 
 # Local databases and backups
 *.sqlite
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
 *.sqlite3
+*.sqlite3-journal
+*.sqlite3-wal
+*.sqlite3-shm
 *.db
 *.db-journal
+*.db-wal
+*.db-shm
 *.dump
 *.bak
 *.backup
@@ -43,7 +51,18 @@ telegram-importer/data/*
 **/dist/
 **/__pycache__/
 **/.kotlin/
-*.pyc
+*.py[cod]
+*.tsbuildinfo
+
+# Python virtual environments and tool caches
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
 
 # Logs and temporary files
 *.log
@@ -62,3 +81,8 @@ Thumbs.db
 
 # Accidental local scratch files
 -Headers
+
+# Local review snapshots and isolated test dependencies
+merge-review-*/
+merge-backup-*/
+telegram-importer/.test-deps/

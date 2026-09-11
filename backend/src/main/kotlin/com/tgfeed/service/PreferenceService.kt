@@ -37,7 +37,8 @@ class PreferenceService(private val repository: UserPreferenceRepository) {
     }
 
     @Transactional
-    fun like(user: User, video: Video) = adjustVideo(user.id, video, 3, 1, 45.0)
+    fun like(user: User, video: Video, added: Boolean = true) =
+        adjustVideo(user.id, video, if (added) 3 else -3, if (added) 1 else -1, 45.0)
 
     @Transactional
     fun favorite(user: User, video: Video, added: Boolean) =

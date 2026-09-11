@@ -26,5 +26,8 @@ class User(
     var role: UserRole = UserRole.USER,
 
     @Column(nullable = false)
-    var createdAt: Instant = Instant.now()
+    var createdAt: Instant = Instant.now(),
+
+    @Column(nullable = false)
+    var tokenVersion: Long = 0
 )

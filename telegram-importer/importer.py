@@ -302,9 +302,15 @@ async def process_message(conn, message, counters: dict):
     meta = get_video_meta(message)
     if not meta:
         return False
+    stored_name = safe_file_name(message.id, meta["original_name"])
+    file_path = (VIDEO_DIR / stored_name).resolve()
+    part_path = VIDEO_DIR / f".{stored_name}.part"
+    # Record failures even when validation fails before downloading.
+    begin_job(conn, message.id, stored_name)
+    needs_download = not file_path.is_file() or file_path.stat().st_size == 0
     if meta["size"] and meta["size"] > MAX_VIDEO_SIZE_BYTES:
         raise ValueError(f"video exceeds MAX_VIDEO_SIZE_MB ({meta['size']} bytes)")
-    if meta["size"]:
+    if meta["size"] and needs_download:
         free = __import__("shutil").disk_usage(VIDEO_DIR).free
         if meta["size"] > free:
             raise ValueError("not enough free disk space")
@@ -312,21 +318,26 @@ async def process_message(conn, message, counters: dict):
             used = sum(path.stat().st_size for path in VIDEO_DIR.iterdir() if path.is_file())
             if used + meta["size"] > MAX_STORAGE_BYTES:
                 raise ValueError("video storage quota exceeded")
-    stored_name = safe_file_name(message.id, meta["original_name"])
-    file_path = (VIDEO_DIR / stored_name).resolve()
-    part_path = VIDEO_DIR / f".{stored_name}.part"
-    begin_job(conn, message.id, stored_name)
-    if not file_path.is_file() or file_path.stat().st_size == 0:
+    if needs_download:
         part_path.unlink(missing_ok=True)
-        await message.download_media(file=str(part_path))
-        if not part_path.is_file() or part_path.stat().st_size == 0:
-            raise RuntimeError("Telegram returned an empty file")
-        if part_path.stat().st_size > MAX_VIDEO_SIZE_BYTES:
+        try:
+            await message.download_media(file=str(part_path))
+            if not part_path.is_file() or part_path.stat().st_size == 0:
+                raise RuntimeError("Telegram returned an empty file")
+            if part_path.stat().st_size > MAX_VIDEO_SIZE_BYTES:
+                raise ValueError("downloaded video exceeds MAX_VIDEO_SIZE_MB")
+            if MAX_STORAGE_BYTES > 0:
+                used = sum(path.stat().st_size for path in VIDEO_DIR.iterdir() if path.is_file())
+                if used > MAX_STORAGE_BYTES:
+                    raise ValueError("video storage quota exceeded")
+            os.replace(part_path, file_path)
+        finally:
+            # Includes network errors and asyncio cancellation.
             part_path.unlink(missing_ok=True)
-            raise ValueError("downloaded video exceeds MAX_VIDEO_SIZE_MB")
-        os.replace(part_path, file_path)
         counters["downloaded"] += 1
     size = file_path.stat().st_size
+    if size > MAX_VIDEO_SIZE_BYTES:
+        raise ValueError("stored video exceeds MAX_VIDEO_SIZE_MB")
     file_hash = sha256(file_path)
     update_job(conn, message.id, "PROCESSING", file_hash=file_hash, size_bytes=size)
     preview_name = make_preview(file_path, message.id)

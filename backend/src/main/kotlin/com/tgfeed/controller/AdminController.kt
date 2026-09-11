@@ -7,6 +7,7 @@ import com.tgfeed.repository.ImportRunRepository
 import com.tgfeed.service.AuthService
 import io.micrometer.core.instrument.MeterRegistry
 import io.swagger.v3.oas.annotations.Operation
+import io.swagger.v3.oas.annotations.tags.Tag
 import jakarta.validation.Valid
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.http.*
@@ -15,6 +16,7 @@ import org.springframework.web.client.RestClientException
 import org.springframework.web.client.RestTemplate
 import java.util.concurrent.TimeUnit
 
+@Tag(name = "Administration")
 @RestController
 @RequestMapping("/api/admin")
 class AdminController(

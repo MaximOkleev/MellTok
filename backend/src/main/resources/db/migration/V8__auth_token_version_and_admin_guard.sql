@@ -1,0 +1,4 @@
+ALTER TABLE users ADD COLUMN token_version BIGINT NOT NULL DEFAULT 0;
+
+CREATE TABLE admin_guard (id BIGINT PRIMARY KEY CHECK (id = 1));
+INSERT INTO admin_guard (id) VALUES (1);

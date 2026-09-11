@@ -4,6 +4,7 @@ import com.tgfeed.dto.*
 import com.tgfeed.service.AuthService
 import com.tgfeed.service.VideoService
 import io.swagger.v3.oas.annotations.Operation
+import io.swagger.v3.oas.annotations.tags.Tag
 import io.micrometer.core.instrument.MeterRegistry
 import jakarta.validation.Valid
 import jakarta.validation.constraints.Max
@@ -20,6 +21,7 @@ import java.nio.file.Files
 import java.time.Duration
 
 @Validated
+@Tag(name = "Videos")
 @RestController
 @RequestMapping("/api/videos")
 class VideoController(
@@ -27,6 +29,13 @@ class VideoController(
     private val authService: AuthService,
     private val registry: MeterRegistry
 ) {
+    @Operation(summary = "Получить видео по ID", operationId = "getVideoById")
+    @GetMapping("/{id}")
+    fun byId(
+        @PathVariable id: Long,
+        @RequestHeader("Authorization", required = false) authorization: String?
+    ): VideoDto = videoService.getById(id, authService.optionalUser(authorization))
+
     @Operation(summary = "Получить превью видео", operationId = "getVideoPreview")
     @GetMapping("/{id}/preview")
     fun preview(@PathVariable id: Long): ResponseEntity<Resource> {
@@ -131,7 +140,7 @@ class VideoController(
         @RequestHeader("Authorization", required = false) authorization: String?
     ): List<VideoDto> = videoService.popular(limit, authService.optionalUser(authorization))
 
-    @Operation(summary = "Получить рекомендованные видео", operationId = "getRecommendedVideos")
+    @Operation(summary = "Получить персональную ленту", operationId = "getPersonalFeed", tags = ["Recommendations"])
     @GetMapping("/recommended")
     fun recommended(
         @RequestParam(defaultValue = "20") @Min(1) @Max(50) limit: Int,
@@ -151,28 +160,28 @@ class VideoController(
         @RequestHeader("Authorization", required = false) authorization: String?
     ): List<VideoDto> = videoService.latest(limit, authService.optionalUser(authorization), afterId)
 
-    @Operation(summary = "Получить избранные видео", operationId = "getFavoriteVideos")
+    @Operation(summary = "Получить избранные видео", operationId = "getFavoriteVideos", tags = ["Videos"])
     @GetMapping("/favorites")
     fun favorites(
         @RequestParam(defaultValue = "50") @Min(1) @Max(100) limit: Int,
         @RequestHeader("Authorization", required = false) authorization: String?
     ): List<VideoDto> = videoService.favorites(limit, authService.requireUser(authorization))
 
-    @Operation(summary = "Получить историю просмотров", operationId = "getWatchHistory")
+    @Operation(summary = "Получить историю просмотров", operationId = "getWatchHistory", tags = ["Watch progress"])
     @GetMapping("/history")
     fun history(
         @RequestParam(defaultValue = "50") @Min(1) @Max(100) limit: Int,
         @RequestHeader("Authorization", required = false) authorization: String?
     ): List<VideoDto> = videoService.history(limit, authService.requireUser(authorization))
 
-    @Operation(summary = "Получить видео для продолжения просмотра", operationId = "getContinueWatchingVideos")
+    @Operation(summary = "Получить видео для продолжения просмотра", operationId = "getContinueWatchingVideos", tags = ["Watch progress"])
     @GetMapping("/continue-watching")
     fun continueWatching(
         @RequestParam(defaultValue = "50") @Min(1) @Max(100) limit: Int,
         @RequestHeader("Authorization", required = false) authorization: String?
     ): List<VideoDto> = videoService.continueWatching(limit, authService.requireUser(authorization))
 
-    @Operation(summary = "Найти видео", operationId = "searchVideos")
+    @Operation(summary = "Найти видео", operationId = "searchVideos", tags = ["Videos"])
     @GetMapping("/search")
     fun search(
         @RequestParam(defaultValue = "") q: String,
@@ -200,7 +209,7 @@ class VideoController(
         @RequestHeader("Authorization", required = false) authorization: String?
     ): List<VideoDto> = videoService.byTag(tag, limit, authService.optionalUser(authorization))
 
-    @Operation(summary = "Сохранить прогресс просмотра", operationId = "saveVideoProgress")
+    @Operation(summary = "Сохранить прогресс просмотра", operationId = "saveWatchProgress", tags = ["Watch progress"])
     @PostMapping("/{id}/progress")
     fun progress(
         @PathVariable id: Long,
@@ -208,12 +217,12 @@ class VideoController(
         @Valid @RequestBody request: VideoProgressRequest
     ): VideoDto = videoService.saveProgress(id, authService.requireUser(authorization), request)
 
-    @Operation(summary = "Поставить или убрать лайк", operationId = "toggleVideoLike")
+    @Operation(summary = "Поставить или убрать лайк", operationId = "likeVideo")
     @PostMapping("/{id}/like")
     fun like(@PathVariable id: Long, @RequestHeader("Authorization", required = false) authorization: String?): VideoDto =
         videoService.like(id, authService.requireUser(authorization))
 
-    @Operation(summary = "Добавить или убрать видео из избранного", operationId = "toggleVideoFavorite")
+    @Operation(summary = "Добавить или убрать видео из избранного", operationId = "addVideoToFavorites")
     @PostMapping("/{id}/favorite")
     fun favorite(@PathVariable id: Long, @RequestHeader("Authorization", required = false) authorization: String?): VideoDto =
         videoService.favorite(id, authService.requireUser(authorization))
@@ -228,12 +237,12 @@ class VideoController(
     fun undoNotInterested(@PathVariable id: Long, @RequestHeader("Authorization", required = false) authorization: String?): Map<String, Any> =
         videoService.undoNotInterested(id, authService.requireUser(authorization))
 
-    @Operation(summary = "Удалить видео из истории просмотров", operationId = "removeVideoFromHistory")
+    @Operation(summary = "Удалить видео из истории просмотров", operationId = "removeVideoFromHistory", tags = ["Watch progress"])
     @DeleteMapping("/{id}/history")
     fun removeFromHistory(@PathVariable id: Long, @RequestHeader("Authorization", required = false) authorization: String?): Map<String, Any> =
         videoService.removeFromHistory(id, authService.requireUser(authorization))
 
-    @Operation(summary = "Пожаловаться на видео", operationId = "reportVideo")
+    @Operation(summary = "Пожаловаться на видео", operationId = "createReport", tags = ["Reports"])
     @PostMapping("/{id}/report")
     fun report(
         @PathVariable id: Long,
@@ -241,7 +250,7 @@ class VideoController(
         @Valid @RequestBody request: ReportVideoRequest
     ): Map<String, Any> = videoService.report(id, authService.requireUser(authorization), request.reason)
 
-    @Operation(summary = "Засчитать просмотр видео", operationId = "recordVideoView")
+    @Operation(summary = "Засчитать просмотр видео", operationId = "recordVideoView", tags = ["Watch progress"])
     @PostMapping("/{id}/view")
     fun view(@PathVariable id: Long, @RequestHeader("Authorization", required = false) authorization: String?): VideoDto =
         videoService.view(id, authService.requireUser(authorization))

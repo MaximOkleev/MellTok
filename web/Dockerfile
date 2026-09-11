@@ -5,11 +5,11 @@ WORKDIR /app
 COPY package*.json ./
 
 RUN npm config set registry https://registry.npmjs.org/ \
-    && npm install --no-audit --no-fund --loglevel=verbose
+    && npm ci --no-audit --no-fund
 
 COPY . .
 
-RUN npm run build
+RUN npm test && npm run build
 
 FROM nginx:1.27-alpine
 

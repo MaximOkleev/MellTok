@@ -4,12 +4,14 @@ import com.tgfeed.dto.*
 import com.tgfeed.service.AdminStatsService
 import com.tgfeed.service.AuthService
 import io.swagger.v3.oas.annotations.Operation
+import io.swagger.v3.oas.annotations.tags.Tag
 import jakarta.validation.constraints.Max
 import jakarta.validation.constraints.Min
 import org.springframework.validation.annotation.Validated
 import org.springframework.web.bind.annotation.*
 
 @Validated
+@Tag(name = "Administration")
 @RestController
 @RequestMapping("/api/admin/stats")
 class AdminStatsController(

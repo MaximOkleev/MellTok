@@ -15,18 +15,20 @@ import org.springframework.web.bind.annotation.RestControllerAdvice
 import java.time.Instant
 
 data class ApiErrorResponse(
-    @field:Schema(example = "404")
-    val status: Int,
-    @field:Schema(example = "NOT_FOUND")
+    @field:Schema(description = "Машиночитаемый код ошибки", example = "VIDEO_NOT_FOUND")
     val code: String,
-    @field:Schema(example = "NOT_FOUND")
-    val error: String,
-    @field:Schema(example = "Video not found")
+    @field:Schema(description = "Человекочитаемое описание ошибки", example = "Видео не найдено")
     val message: String,
-    @field:Schema(example = "/api/videos/42")
-    val path: String,
-    @field:Schema(example = "2026-07-17T12:00:00Z")
-    val timestamp: Instant = Instant.now()
+    @field:Schema(description = "Время возникновения ошибки", type = "string", format = "date-time", example = "2026-07-17T10:35:00Z")
+    val timestamp: Instant = Instant.now(),
+    @field:Schema(description = "HTTP path запроса", nullable = true, example = "/api/videos/999")
+    val path: String? = null,
+    @field:Schema(description = "Подробности ошибки, например ошибки валидации по полям", nullable = true)
+    val details: Map<String, String>? = null,
+    @field:Schema(description = "HTTP status code. Устаревшее поле, оставлено для совместимости.", example = "404", deprecated = true)
+    val status: Int? = null,
+    @field:Schema(description = "Alias для code. Устаревшее поле, оставлено для совместимости.", example = "VIDEO_NOT_FOUND", deprecated = true)
+    val error: String? = null
 )
 
 @RestControllerAdvice
@@ -57,12 +59,19 @@ class ApiExceptionHandler {
         HttpMessageNotReadableException::class
     )
     fun badRequest(e: Exception, request: HttpServletRequest): ResponseEntity<ApiErrorResponse> {
-        val message = when (e) {
-            is MethodArgumentNotValidException -> e.bindingResult.fieldErrors
-                .joinToString("; ") { "${it.field}: ${it.defaultMessage ?: "invalid"}" }
-            else -> e.message ?: "Invalid request"
+        if (e is MethodArgumentNotValidException) {
+            val details = e.bindingResult.fieldErrors
+                .associate { it.field to (it.defaultMessage ?: "invalid") }
+            return response(
+                status = HttpStatus.BAD_REQUEST,
+                e = e,
+                request = request,
+                safeMessage = "Переданы некорректные данные",
+                code = "VALIDATION_ERROR",
+                details = details
+            )
         }
-        return response(HttpStatus.BAD_REQUEST, e, request, message)
+        return response(HttpStatus.BAD_REQUEST, e, request, e.message ?: "Invalid request", "BAD_REQUEST")
     }
 
     @ExceptionHandler(ExternalServiceException::class)
@@ -78,14 +87,27 @@ class ApiExceptionHandler {
         status: HttpStatus,
         e: Exception,
         request: HttpServletRequest,
-        safeMessage: String = e.message ?: status.reasonPhrase
+        safeMessage: String = e.message ?: status.reasonPhrase,
+        code: String = errorCode(status, e),
+        details: Map<String, String>? = null
     ): ResponseEntity<ApiErrorResponse> = ResponseEntity.status(status).body(
         ApiErrorResponse(
-            status = status.value(),
-            code = status.name,
-            error = status.name,
+            code = code,
             message = safeMessage,
-            path = request.requestURI
+            path = request.requestURI,
+            details = details,
+            status = status.value(),
+            error = code
         )
     )
+
+    private fun errorCode(status: HttpStatus, e: Exception): String = when (e) {
+        is UnauthorizedException -> "UNAUTHORIZED"
+        is ForbiddenException -> "FORBIDDEN"
+        is NotFoundException -> if (e.message?.contains("video", ignoreCase = true) == true) "VIDEO_NOT_FOUND" else "NOT_FOUND"
+        is ConflictException, is DataIntegrityViolationException -> "CONFLICT"
+        is TooManyRequestsException -> "TOO_MANY_REQUESTS"
+        is ExternalServiceException -> "UPSTREAM_ERROR"
+        else -> status.name
+    }
 }

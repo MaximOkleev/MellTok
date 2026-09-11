@@ -31,6 +31,7 @@ interface VideoStorageProjection {
     val id: Long
     val storedFileName: String
     val previewFileName: String?
+    val thumbnailSheetFileName: String?
 }
 
 interface VideoRepository : JpaRepository<Video, Long>, JpaSpecificationExecutor<Video> {
@@ -212,6 +213,6 @@ interface VideoRepository : JpaRepository<Video, Long>, JpaSpecificationExecutor
     @Query(value = "select count(*) from videos where status <> 'DELETED' and (tags is null or trim(tags) = '')", nativeQuery = true)
     fun countWithoutTags(): Long
 
-    @Query("select v.id as id, v.storedFileName as storedFileName, v.previewFileName as previewFileName from Video v where v.status <> com.tgfeed.model.VideoStatus.DELETED")
+    @Query("select v.id as id, v.storedFileName as storedFileName, v.previewFileName as previewFileName, v.thumbnailSheetFileName as thumbnailSheetFileName from Video v where v.status <> com.tgfeed.model.VideoStatus.DELETED")
     fun storageRecords(): List<VideoStorageProjection>
 }

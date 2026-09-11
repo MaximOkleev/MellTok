@@ -3,21 +3,28 @@ package com.tgfeed.controller
 import com.tgfeed.dto.*
 import com.tgfeed.service.AuthService
 import io.swagger.v3.oas.annotations.Operation
+import io.swagger.v3.oas.annotations.tags.Tag
 import jakarta.validation.Valid
 import org.springframework.web.bind.annotation.*
 
+@Tag(name = "Authentication")
 @RestController
 @RequestMapping("/api/auth")
 class AuthController(private val authService: AuthService) {
-    @Operation(summary = "Зарегистрировать пользователя", operationId = "registerUser")
+    @Operation(summary = "Зарегистрировать пользователя", operationId = "register")
     @PostMapping("/register")
     fun register(@Valid @RequestBody request: RegisterRequest): AuthResponse =
         authService.register(request.username, request.password)
 
-    @Operation(summary = "Войти в аккаунт", operationId = "loginUser")
+    @Operation(summary = "Войти в аккаунт", operationId = "login")
     @PostMapping("/login")
     fun login(@Valid @RequestBody request: LoginRequest): AuthResponse =
         authService.login(request.username, request.password)
+
+    @Operation(summary = "Получить текущего пользователя", operationId = "getCurrentUser")
+    @GetMapping("/me")
+    fun me(@RequestHeader("Authorization", required = false) authorization: String?): CurrentUserDto =
+        authService.currentUser(authorization)
 
     @Operation(summary = "Сменить пароль", operationId = "changePassword")
     @PostMapping("/change-password")

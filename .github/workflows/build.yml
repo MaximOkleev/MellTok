@@ -57,9 +57,6 @@ jobs:
         with:
           node-version: "20"
 
-      - name: Install pnpm
-        run: corepack enable && corepack prepare pnpm@latest --activate
-
       - name: Make Gradle wrapper executable
         run: chmod +x backend/gradlew
 
@@ -94,8 +91,8 @@ jobs:
         env:
           OPENAPI_URL: http://localhost:8080/api-docs
         run: |
-          pnpm install --frozen-lockfile=false
-          pnpm check:api-client
+          npm ci --no-audit --no-fund
+          npm run check:api-client
 
       - name: Stop backend
         if: always()

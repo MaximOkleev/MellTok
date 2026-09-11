@@ -1,7 +1,10 @@
 package com.tgfeed.service
 
+import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+
 import com.tgfeed.dto.AdminUserDto
 import com.tgfeed.dto.AuthResponse
+import com.tgfeed.dto.CurrentUserDto
 import com.tgfeed.exception.ConflictException
 import com.tgfeed.exception.ForbiddenException
 import com.tgfeed.exception.NotFoundException
@@ -10,6 +13,9 @@ import com.tgfeed.exception.ValidationException
 import com.tgfeed.model.User
 import com.tgfeed.model.UserRole
 import com.tgfeed.repository.UserRepository
+import com.tgfeed.repository.AdminGuardRepository
+import jakarta.persistence.EntityManager
+import jakarta.persistence.LockModeType
 import jakarta.annotation.PostConstruct
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder
@@ -29,12 +35,21 @@ class AuthService(
     private val userRepository: UserRepository,
     private val userDataService: UserDataService,
     private val preferenceService: PreferenceService,
+    private val adminGuard: AdminGuardRepository,
+    private val entityManager: EntityManager,
     @Value("\${jwt.secret}") private val jwtSecret: String,
     @Value("\${jwt.ttl-seconds:86400}") private val tokenTtlSeconds: Long,
     @Value("\${admin.username:}") private val adminUsername: String,
     @Value("\${admin.password:}") private val adminPassword: String
 ) {
     private val passwordEncoder = BCryptPasswordEncoder(10)
+    private val jsonMapper = jacksonObjectMapper()
+
+    private fun validatePasswordBytes(password: String) {
+        if (password.toByteArray(StandardCharsets.UTF_8).size > 72) {
+            throw ValidationException("Password must not exceed 72 UTF-8 bytes")
+        }
+    }
 
     @PostConstruct
     fun validateConfigurationAndBootstrapAdmin() {
@@ -45,6 +60,7 @@ class AuthService(
         if (username.isBlank() && adminPassword.isBlank()) return
         require(username.length in 3..50) { "ADMIN_USERNAME must contain 3-50 characters" }
         require(adminPassword.length >= 12) { "ADMIN_PASSWORD must contain at least 12 characters" }
+        validatePasswordBytes(adminPassword)
 
         if (!userRepository.existsByUsername(username)) {
             userRepository.save(
@@ -59,6 +75,7 @@ class AuthService(
 
     @Transactional
     fun register(username: String, password: String): AuthResponse {
+        validatePasswordBytes(password)
         val cleanUsername = username.trim()
         if (userRepository.existsByUsername(cleanUsername)) throw ConflictException("Username already exists")
 
@@ -74,6 +91,7 @@ class AuthService(
 
     @Transactional
     fun login(username: String, password: String): AuthResponse {
+        validatePasswordBytes(password)
         val user = userRepository.findByUsername(username.trim())
             ?: throw UnauthorizedException("Bad username or password")
 
@@ -104,9 +122,11 @@ class AuthService(
         (RequestContextHolder.getRequestAttributes() as? ServletRequestAttributes)
             ?.request?.setAttribute("userId", userId)
 
-        return userRepository.findById(userId).orElseThrow {
+        val user = userRepository.findById(userId).orElseThrow {
             UnauthorizedException("User no longer exists")
         }
+        if (payload["tokenVersion"] != user.tokenVersion) throw UnauthorizedException("Token revoked")
+        return user
     }
 
     fun requireAdmin(authHeader: String?): User {
@@ -117,6 +137,16 @@ class AuthService(
 
     fun optionalUser(authHeader: String?): User? = if (authHeader.isNullOrBlank()) null else requireUser(authHeader)
 
+    fun currentUser(authHeader: String?): CurrentUserDto {
+        val user = requireUser(authHeader)
+        return CurrentUserDto(
+            id = user.id,
+            username = user.username,
+            role = user.role.name,
+            createdAt = user.createdAt.toString()
+        )
+    }
+
     @Transactional
     fun onboarding(authHeader: String?, interests: List<String>): Map<String, Any> {
         val user = requireUser(authHeader)
@@ -126,7 +156,13 @@ class AuthService(
 
     @Transactional
     fun changePassword(authHeader: String?, oldPassword: String, newPassword: String): AuthResponse {
+        validatePasswordBytes(oldPassword)
+        validatePasswordBytes(newPassword)
         val user = requireUser(authHeader)
+        // Refresh after acquiring the row lock so concurrent password changes cannot
+        // both validate against the old password/version from the persistence context.
+        entityManager.refresh(user, LockModeType.PESSIMISTIC_WRITE)
+        requireUser(authHeader)
         val oldMatches = if (user.passwordHash.startsWith("$2")) {
             passwordEncoder.matches(oldPassword, user.passwordHash)
         } else {
@@ -136,6 +172,7 @@ class AuthService(
         if (oldPassword == newPassword) throw ValidationException("New password must differ from the old password")
 
         user.passwordHash = passwordEncoder.encode(newPassword)
+        user.tokenVersion += 1
         userRepository.save(user)
         return makeAuthResponse(user)
     }
@@ -147,20 +184,39 @@ class AuthService(
 
     @Transactional
     fun updateUserRole(authHeader: String?, userId: Long, role: String): AdminUserDto {
-        requireAdmin(authHeader)
+        lockAdminMutation(authHeader)
         val user = userRepository.findById(userId).orElseThrow { NotFoundException("User not found") }
-        user.role = runCatching { UserRole.valueOf(role.uppercase()) }
+        entityManager.refresh(user, LockModeType.PESSIMISTIC_WRITE)
+        val newRole = runCatching { UserRole.valueOf(role.uppercase()) }
             .getOrElse { throw ValidationException("Unknown role") }
+        if (newRole != UserRole.ADMIN) protectLastAdmin(user)
+        user.role = newRole
         return toAdminDto(userRepository.save(user))
     }
 
     @Transactional
     fun deleteUser(authHeader: String?, userId: Long) {
-        val admin = requireAdmin(authHeader)
+        val admin = lockAdminMutation(authHeader)
         if (admin.id == userId) throw ConflictException("You cannot delete yourself")
-        if (!userRepository.existsById(userId)) throw NotFoundException("User not found")
+        val user = userRepository.findById(userId).orElseThrow { NotFoundException("User not found") }
+        entityManager.refresh(user, LockModeType.PESSIMISTIC_WRITE)
+        protectLastAdmin(user)
         userDataService.deleteUserData(userId)
         userRepository.deleteById(userId)
+    }
+
+    private fun lockAdminMutation(authHeader: String?): User {
+        val admin = requireAdmin(authHeader)
+        checkNotNull(adminGuard.lockGuard()) { "Admin guard migration has not been applied" }
+        entityManager.detach(admin)
+        // Recheck both token and role after any preceding mutation commits.
+        return requireAdmin(authHeader)
+    }
+
+    private fun protectLastAdmin(user: User) {
+        if (user.role == UserRole.ADMIN && userRepository.countByRole(UserRole.ADMIN) <= 1) {
+            throw ConflictException("Cannot remove the last administrator")
+        }
     }
 
     private fun toAdminDto(user: User) = AdminUserDto(
@@ -177,6 +233,7 @@ class AuthService(
                 "userId" to user.id,
                 "username" to user.username,
                 "role" to user.role.name,
+                "tokenVersion" to user.tokenVersion,
                 "exp" to expiresAt
             )
         )
@@ -190,9 +247,7 @@ class AuthService(
 
     private fun createJwt(payload: Map<String, Any>): String {
         val header = base64Url("""{"alg":"HS256","typ":"JWT"}""")
-        val body = base64Url(payload.entries.joinToString(prefix = "{", postfix = "}") {
-            if (it.value is Number) "\"${it.key}\":${it.value}" else "\"${it.key}\":\"${it.value}\""
-        })
+        val body = base64Url(jsonMapper.writeValueAsString(payload))
         return "$header.$body.${sign("$header.$body")}"
     }
 
@@ -205,13 +260,22 @@ class AuthService(
 
         val json = runCatching { String(Base64.getUrlDecoder().decode(parts[1]), StandardCharsets.UTF_8) }
             .getOrElse { throw UnauthorizedException("Bad token") }
-        val map = Regex(""""([^"]+)":("[^"]*"|\d+)""").findAll(json).associate {
-            val raw = it.groupValues[2]
-            it.groupValues[1] to if (raw.startsWith('"')) raw.trim('"') else raw.toLong()
+        val body = runCatching { jsonMapper.readTree(json) }
+            .getOrElse { throw UnauthorizedException("Bad token") }
+        val expiry = body?.get("exp") ?: throw UnauthorizedException("Bad token")
+        val id = body.get("userId") ?: throw UnauthorizedException("Bad token")
+        if (!expiry.isIntegralNumber || !expiry.canConvertToLong() ||
+            !id.isIntegralNumber || !id.canConvertToLong() || id.asLong() <= 0) {
+            throw UnauthorizedException("Bad token")
         }
-        val exp = map["exp"] as? Long ?: throw UnauthorizedException("Bad token")
+        val exp = expiry.asLong()
         if (Instant.now().epochSecond >= exp) throw UnauthorizedException("Token expired")
-        return map
+        val version = body.get("tokenVersion")
+        if (version != null && (!version.isIntegralNumber || !version.canConvertToLong() || version.asLong() < 0)) {
+            throw UnauthorizedException("Bad token")
+        }
+        // Tokens issued before V8 remain valid until the first password change.
+        return mapOf("userId" to id.asLong(), "exp" to exp, "tokenVersion" to (version?.asLong() ?: 0L))
     }
 
     private fun sign(data: String): String {

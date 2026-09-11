@@ -9,10 +9,12 @@ import com.tgfeed.repository.VideoReportRepository
 import com.tgfeed.repository.VideoRepository
 import com.tgfeed.service.AuthService
 import io.swagger.v3.oas.annotations.Operation
+import io.swagger.v3.oas.annotations.tags.Tag
 import jakarta.validation.Valid
 import org.springframework.web.bind.annotation.*
 import java.time.Instant
 
+@Tag(name = "Reports")
 @RestController
 @RequestMapping("/api/admin/reports")
 class AdminReportController(

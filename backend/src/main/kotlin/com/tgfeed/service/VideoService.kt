@@ -62,13 +62,11 @@ class VideoService(
         val cleanQuery = query.trim().lowercase().replace(Regex("\\s+"), " ")
         val safePage = page.coerceAtLeast(0)
         val safeSize = size.coerceIn(1, 50)
-        val specification = publicSpecification(cleanQuery, category, tag)
-        val pageable = PageRequest.of(safePage, safeSize, searchSort(sort))
+        val specification = publicSpecification(cleanQuery, category, tag).and(searchVisibilityAndRating(user, sort))
+        val pageable = PageRequest.of(safePage, safeSize, if (sort.equals("rating", true)) Sort.unsorted() else searchSort(sort))
         val result = videos.findAll(specification, pageable)
-        val visible = filterVisible(result.content, user)
-        val dtos = mapper.toDtos(visible, user).let { items ->
-            if (sort.equals("rating", true)) items.sortedByDescending { it.rating } else items
-        }
+        val visible = result.content
+        val dtos = mapper.toDtos(visible, user)
         searchEvents.save(
             SearchQueryEvent(
                 userId = user?.id,
@@ -81,6 +79,8 @@ class VideoService(
         recordImpressions(visible, user, "search")
         return VideoPageDto(dtos, safePage, safeSize, result.totalElements, result.hasNext())
     }
+
+    fun getById(videoId: Long, user: User?): VideoDto = mapper.toDto(requireActiveVideo(videoId), user)
 
     fun feed(limit: Int, user: User?): List<VideoDto> {
         val selected = filterVisible(videos.randomVideos(safeLimit(limit, 50) * 3), user).take(safeLimit(limit, 50))
@@ -237,6 +237,10 @@ class VideoService(
         tagToRemove: String? = null,
         status: String? = null
     ): Int {
+        val nextStatus = status?.takeIf { it.isNotBlank() }?.let(::parseStatus)
+        if (nextStatus == VideoStatus.DELETED) {
+            throw ValidationException("Use the delete endpoint for permanent deletion")
+        }
         val rows = videos.findAllById(videoIds.distinct().take(100))
         rows.forEach { video ->
             if (!category.isNullOrBlank()) {
@@ -250,7 +254,7 @@ class VideoService(
                 video.tags = tags.take(8).joinToString(", ").ifBlank { null }
                 video.tagsSource = MetadataSource.MANUAL
             }
-            if (!status.isNullOrBlank()) video.status = parseStatus(status)
+            if (nextStatus != null) video.status = nextStatus
             video.updatedAt = Instant.now()
         }
         videos.saveAll(rows)
@@ -297,27 +301,47 @@ class VideoService(
 
     @Transactional
     fun upload(file: MultipartFile, caption: String?, category: String?, tags: String?, user: User): VideoDto {
+        val cleanCaption = MetadataNormalizer.caption(caption)
+        val cleanCategory = MetadataNormalizer.category(category, strict = !category.isNullOrBlank())
+        val cleanTags = MetadataNormalizer.tags(tags)
         val (fileName, path) = files.store(file)
-        val hash = files.sha256(path)
-        videos.findByFileHash(hash)?.let {
-            Files.deleteIfExists(path)
-            throw ConflictException("This video file already exists")
-        }
-        val video = videos.save(
-            Video(
-                storedFileName = fileName,
-                originalFileName = file.originalFilename?.take(255),
-                sizeBytes = Files.size(path),
-                fileHash = hash,
-                caption = MetadataNormalizer.caption(caption),
-                category = MetadataNormalizer.category(category, strict = !category.isNullOrBlank()),
-                tags = MetadataNormalizer.tags(tags),
-                categorySource = MetadataSource.MANUAL,
-                tagsSource = MetadataSource.MANUAL,
-                processingStatus = VideoProcessingStatus.READY
+        try {
+            // Also covers commit-time failures, which occur after this method returns.
+            if (TransactionSynchronizationManager.isSynchronizationActive()) {
+                TransactionSynchronizationManager.registerSynchronization(object : TransactionSynchronization {
+                    override fun afterCompletion(status: Int) {
+                        if (status == TransactionSynchronization.STATUS_ROLLED_BACK) Files.deleteIfExists(path)
+                    }
+                })
+            }
+            val hash = files.sha256(path)
+            videos.findByFileHash(hash)?.let {
+                Files.deleteIfExists(path)
+                throw ConflictException("This video file already exists")
+            }
+            val video = videos.save(
+                Video(
+                    storedFileName = fileName,
+                    originalFileName = file.originalFilename?.take(255),
+                    sizeBytes = Files.size(path),
+                    fileHash = hash,
+                    caption = cleanCaption,
+                    category = cleanCategory,
+                    tags = cleanTags,
+                    categorySource = MetadataSource.MANUAL,
+                    tagsSource = MetadataSource.MANUAL,
+                    processingStatus = VideoProcessingStatus.READY
+                )
             )
-        )
-        return mapper.toDto(video, user)
+            return mapper.toDto(video, user)
+        } catch (error: Exception) {
+            try {
+                Files.deleteIfExists(path)
+            } catch (cleanupError: Exception) {
+                error.addSuppressed(cleanupError)
+            }
+            throw error
+        }
     }
 
     @Transactional
@@ -325,11 +349,15 @@ class VideoService(
         abuse.requireAllowed(user.id, "like")
         val video = requireActiveVideo(videoId)
         val id = requireNotNull(video.id)
-        if (!likes.existsByUserIdAndVideoId(user.id, id)) {
+        val added = !likes.existsByUserIdAndVideoId(user.id, id)
+        if (added) {
             likes.save(VideoLike(userId = user.id, videoId = id))
             video.likes += 1
-            preferences.like(user, video)
+        } else {
+            likes.deleteByUserIdAndVideoId(user.id, id)
+            video.likes = (video.likes - 1).coerceAtLeast(0)
         }
+        preferences.like(user, video, added)
         return mapper.toDto(videos.save(video), user)
     }
 
@@ -400,7 +428,7 @@ class VideoService(
         abuse.requireAllowed(user.id, "progress")
         val video = requireActiveVideo(videoId)
         val id = requireNotNull(video.id)
-        val duration = request.durationSec?.takeIf { it > 0 } ?: video.durationSec
+        val duration = video.durationSec?.takeIf { it > 0 } ?: request.durationSec?.takeIf { it > 0 }
         if (duration != null && request.positionSec > duration + 2) {
             throw ValidationException("positionSec cannot exceed durationSec")
         }
@@ -644,12 +672,53 @@ class VideoService(
         cb.and(*predicates.toTypedArray())
     }
 
-    private fun searchSort(value: String): Sort = when (value.lowercase()) {
+    private fun searchVisibilityAndRating(user: User?, sort: String): Specification<Video> = Specification { root, query, cb ->
+        requireNotNull(query) { "Search requires a select query" }
+        val predicates = mutableListOf<Predicate>()
+        if (user != null) {
+            val hiddenQuery = query.subquery(Long::class.javaObjectType)
+            val hiddenRow = hiddenQuery.from(HiddenVideo::class.java)
+            hiddenQuery.select(hiddenRow.get("id")).where(
+                cb.equal(hiddenRow.get<Long>("videoId"), root.get<Long>("id")),
+                cb.equal(hiddenRow.get<Long>("userId"), user.id)
+            )
+            val reportQuery = query.subquery(Long::class.javaObjectType)
+            val reportRow = reportQuery.from(VideoReport::class.java)
+            reportQuery.select(reportRow.get("id")).where(
+                cb.equal(reportRow.get<Long>("videoId"), root.get<Long>("id")),
+                cb.equal(reportRow.get<Long>("userId"), user.id),
+                cb.equal(reportRow.get<VideoReportStatus>("status"), VideoReportStatus.OPEN)
+            )
+            predicates += cb.not(cb.exists(hiddenQuery))
+            predicates += cb.not(cb.exists(reportQuery))
+        }
+        // Count queries need the same visibility predicates, but no ordering.
+        if (sort.equals("rating", true) && query.resultType != Long::class.javaObjectType && query.resultType != Long::class.javaPrimitiveType) {
+            val favoriteCount = query.subquery(Long::class.javaObjectType)
+            val favorite = favoriteCount.from(VideoFavorite::class.java)
+            favoriteCount.select(cb.count(favorite)).where(cb.equal(favorite.get<Long>("videoId"), root.get<Long>("id")))
+            val reportCount = query.subquery(Long::class.javaObjectType)
+            val report = reportCount.from(VideoReport::class.java)
+            reportCount.select(cb.count(report)).where(
+                cb.equal(report.get<Long>("videoId"), root.get<Long>("id")),
+                cb.equal(report.get<VideoReportStatus>("status"), VideoReportStatus.OPEN)
+            )
+            // Keep the database ordering consistent with VideoScoring.rating.
+            val rating = cb.diff(
+                cb.sum(cb.sum(root.get<Long>("views"), cb.prod(root.get<Long>("likes"), 3L)), cb.prod(favoriteCount, 5L)),
+                cb.prod(reportCount, 10L)
+            )
+            query.orderBy(cb.desc(rating), cb.desc(root.get<Instant>("createdAt")), cb.desc(root.get<Long>("id")))
+        }
+        cb.and(*predicates.toTypedArray())
+    }
+
+    private fun searchSort(value: String): Sort = (when (value.lowercase()) {
         "views" -> Sort.by(Sort.Direction.DESC, "views")
         "likes" -> Sort.by(Sort.Direction.DESC, "likes")
         "oldest" -> Sort.by(Sort.Direction.ASC, "createdAt")
         else -> Sort.by(Sort.Direction.DESC, "createdAt")
-    }
+    }).and(Sort.by(Sort.Direction.DESC, "id"))
 
     private fun analysisPayload(video: Video): Map<String, Any?> = mapOf(
         "id" to video.id,

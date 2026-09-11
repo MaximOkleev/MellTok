@@ -1,0 +1,1212 @@
+diff --git a/APPLY_REVIEW_RU.md b/APPLY_REVIEW_RU.md
+new file mode 100644
+index 0000000..07c62a7
+--- /dev/null
++++ b/APPLY_REVIEW_RU.md
+@@ -0,0 +1,36 @@
++# Как применить эту версию
++
++Архив содержит исходники TGFeed с первой серией исправлений, тестами и отчётом docs/TGFEED_REVIEW_RU.md. Это не установленное приложение: зависимости, секреты, базы, Telegram-сессии и видео в него не входят.
++
++1. Сохраните копию текущих исходников или commit в вашем D:\TgFeed. Сначала распакуйте архив в отдельную папку для просмотра изменений.
++2. Файл docs/REVIEW_CHANGES.patch показывает точные изменения относительно отправленного архива. Если вы меняли проект после отправки ZIP, сопоставьте изменения перед копированием.
++3. Скопируйте изменённые исходники в D:\TgFeed с сохранением путей. Не удаляйте существующие .env, storage, sessions и data. Каталоги backend/web/telegram-importer в ZIP лежат прямо в корне.
++4. Подготовьте зависимости и выполните проверки в PowerShell:
++
++```powershell
++Set-Location D:\TgFeed\web
++npm ci
++npm test
++npm run build
++
++Set-Location D:\TgFeed\backend
++.\gradlew.bat test --no-daemon
++
++Set-Location D:\TgFeed
++python -m pip install -r telegram-importer\requirements.txt
++python -m unittest discover -s telegram-importer\tests -v
++```
++
++Используйте окружение Python проекта; тесты создают отдельные временные файлы и не импортируют ваш Telegram-чат. Backend-тесты работают с тестовыми настройками и не являются проверкой рабочих данных.
++
++Общий scripts/verify.ps1 также запускает новые web/importer-тесты, но сначала требует доступную и настроенную Docker Compose-конфигурацию.
++
++5. После успешных проверок пересоберите контейнеры штатным способом проекта. Для приложения откройте http://localhost:5173; на другом устройстве — http://<IP компьютера>:5173. API/media теперь по умолчанию идут через тот же адрес страницы и nginx. Для npm run dev добавлен Vite proxy на localhost:8080.
++6. Проверьте: обычный пользователь добавляет избранное без ошибки прав; удаление видео через жалобу без ложного сообщения об ошибке; вход двух разных пользователей после offline-просмотра; загрузка файла больше 1 МБ через web-порт.
++
++Ограничения:
++
++- Здесь прошли 6 web-тестов, 6 importer-тестов и frontend build. Семь новых backend-тестов добавлены, но весь backend test здесь не выполнен из-за недоступного скачивания Gradle. Docker/PowerShell и реальные Telegram/Ollama не запускались.
++- Старая offline-очередь без владельца автоматически не переносится на текущий аккаунт. Серверный прогресс не сбрасывается.
++- Перед доступом для многих пользователей проверьте trusted proxy и rate limit: remoteAddr backend через nginx может быть общим для клиентов.
++- Не запускайте restore для применения исходников: восстановление БД для этой серии не требуется. Новых миграций БД нет.
+diff --git a/backend/src/main/kotlin/com/tgfeed/repository/VideoRepository.kt b/backend/src/main/kotlin/com/tgfeed/repository/VideoRepository.kt
+index db82b71..ba83419 100644
+--- a/backend/src/main/kotlin/com/tgfeed/repository/VideoRepository.kt
++++ b/backend/src/main/kotlin/com/tgfeed/repository/VideoRepository.kt
+@@ -31,6 +31,7 @@ interface VideoStorageProjection {
+     val id: Long
+     val storedFileName: String
+     val previewFileName: String?
++    val thumbnailSheetFileName: String?
+ }
+ 
+ interface VideoRepository : JpaRepository<Video, Long>, JpaSpecificationExecutor<Video> {
+@@ -212,6 +213,6 @@ interface VideoRepository : JpaRepository<Video, Long>, JpaSpecificationExecutor
+     @Query(value = "select count(*) from videos where status <> 'DELETED' and (tags is null or trim(tags) = '')", nativeQuery = true)
+     fun countWithoutTags(): Long
+ 
+-    @Query("select v.id as id, v.storedFileName as storedFileName, v.previewFileName as previewFileName from Video v where v.status <> com.tgfeed.model.VideoStatus.DELETED")
++    @Query("select v.id as id, v.storedFileName as storedFileName, v.previewFileName as previewFileName, v.thumbnailSheetFileName as thumbnailSheetFileName from Video v where v.status <> com.tgfeed.model.VideoStatus.DELETED")
+     fun storageRecords(): List<VideoStorageProjection>
+ }
+diff --git a/backend/src/main/kotlin/com/tgfeed/service/SystemDiagnosticsService.kt b/backend/src/main/kotlin/com/tgfeed/service/SystemDiagnosticsService.kt
+index ad08bff..42df9c7 100644
+--- a/backend/src/main/kotlin/com/tgfeed/service/SystemDiagnosticsService.kt
++++ b/backend/src/main/kotlin/com/tgfeed/service/SystemDiagnosticsService.kt
+@@ -60,7 +60,7 @@ class SystemDiagnosticsService(
+         val fileStore = Files.getFileStore(files.baseDir)
+         registry.gauge("storage_free_bytes", fileStore.usableSpace.toDouble())
+         val records = videos.storageRecords()
+-        val referenced = records.flatMap { listOfNotNull(it.storedFileName, it.previewFileName) }.toSet()
++        val referenced = records.flatMap { listOfNotNull(it.storedFileName, it.previewFileName, it.thumbnailSheetFileName) }.toSet()
+         val physical = Files.list(files.baseDir).use { stream ->
+             stream.filter { Files.isRegularFile(it) && !it.fileName.toString().startsWith('.') }
+                 .map { it.fileName.toString() }.toList().toSet()
+@@ -125,7 +125,7 @@ class SystemDiagnosticsService(
+         val days = ChronoUnit.DAYS.between(oldestImport, Instant.now()).coerceAtLeast(1)
+         val records = videos.storageRecords()
+         val bytes = records.sumOf { record ->
+-            listOfNotNull(record.storedFileName, record.previewFileName).sumOf { name ->
++            listOfNotNull(record.storedFileName, record.previewFileName, record.thumbnailSheetFileName).sumOf { name ->
+                 runCatching { Files.size(files.resolveExisting(name)) }.getOrDefault(0L)
+             }
+         }
+diff --git a/backend/src/main/kotlin/com/tgfeed/service/VideoService.kt b/backend/src/main/kotlin/com/tgfeed/service/VideoService.kt
+index 3f00d56..5d03ca8 100644
+--- a/backend/src/main/kotlin/com/tgfeed/service/VideoService.kt
++++ b/backend/src/main/kotlin/com/tgfeed/service/VideoService.kt
+@@ -239,6 +239,10 @@ class VideoService(
+         tagToRemove: String? = null,
+         status: String? = null
+     ): Int {
++        val nextStatus = status?.takeIf { it.isNotBlank() }?.let(::parseStatus)
++        if (nextStatus == VideoStatus.DELETED) {
++            throw ValidationException("Use the delete endpoint for permanent deletion")
++        }
+         val rows = videos.findAllById(videoIds.distinct().take(100))
+         rows.forEach { video ->
+             if (!category.isNullOrBlank()) {
+@@ -252,7 +256,7 @@ class VideoService(
+                 video.tags = tags.take(8).joinToString(", ").ifBlank { null }
+                 video.tagsSource = MetadataSource.MANUAL
+             }
+-            if (!status.isNullOrBlank()) video.status = parseStatus(status)
++            if (nextStatus != null) video.status = nextStatus
+             video.updatedAt = Instant.now()
+         }
+         videos.saveAll(rows)
+@@ -299,27 +303,47 @@ class VideoService(
+ 
+     @Transactional
+     fun upload(file: MultipartFile, caption: String?, category: String?, tags: String?, user: User): VideoDto {
++        val cleanCaption = MetadataNormalizer.caption(caption)
++        val cleanCategory = MetadataNormalizer.category(category, strict = !category.isNullOrBlank())
++        val cleanTags = MetadataNormalizer.tags(tags)
+         val (fileName, path) = files.store(file)
+-        val hash = files.sha256(path)
+-        videos.findByFileHash(hash)?.let {
+-            Files.deleteIfExists(path)
+-            throw ConflictException("This video file already exists")
+-        }
+-        val video = videos.save(
+-            Video(
+-                storedFileName = fileName,
+-                originalFileName = file.originalFilename?.take(255),
+-                sizeBytes = Files.size(path),
+-                fileHash = hash,
+-                caption = MetadataNormalizer.caption(caption),
+-                category = MetadataNormalizer.category(category, strict = !category.isNullOrBlank()),
+-                tags = MetadataNormalizer.tags(tags),
+-                categorySource = MetadataSource.MANUAL,
+-                tagsSource = MetadataSource.MANUAL,
+-                processingStatus = VideoProcessingStatus.READY
++        try {
++            // Also covers commit-time failures, which occur after this method returns.
++            if (TransactionSynchronizationManager.isSynchronizationActive()) {
++                TransactionSynchronizationManager.registerSynchronization(object : TransactionSynchronization {
++                    override fun afterCompletion(status: Int) {
++                        if (status == TransactionSynchronization.STATUS_ROLLED_BACK) Files.deleteIfExists(path)
++                    }
++                })
++            }
++            val hash = files.sha256(path)
++            videos.findByFileHash(hash)?.let {
++                Files.deleteIfExists(path)
++                throw ConflictException("This video file already exists")
++            }
++            val video = videos.save(
++                Video(
++                    storedFileName = fileName,
++                    originalFileName = file.originalFilename?.take(255),
++                    sizeBytes = Files.size(path),
++                    fileHash = hash,
++                    caption = cleanCaption,
++                    category = cleanCategory,
++                    tags = cleanTags,
++                    categorySource = MetadataSource.MANUAL,
++                    tagsSource = MetadataSource.MANUAL,
++                    processingStatus = VideoProcessingStatus.READY
++                )
+             )
+-        )
+-        return mapper.toDto(video, user)
++            return mapper.toDto(video, user)
++        } catch (error: Exception) {
++            try {
++                Files.deleteIfExists(path)
++            } catch (cleanupError: Exception) {
++                error.addSuppressed(cleanupError)
++            }
++            throw error
++        }
+     }
+ 
+     @Transactional
+@@ -402,7 +426,7 @@ class VideoService(
+         abuse.requireAllowed(user.id, "progress")
+         val video = requireActiveVideo(videoId)
+         val id = requireNotNull(video.id)
+-        val duration = request.durationSec?.takeIf { it > 0 } ?: video.durationSec
++        val duration = video.durationSec?.takeIf { it > 0 } ?: request.durationSec?.takeIf { it > 0 }
+         if (duration != null && request.positionSec > duration + 2) {
+             throw ValidationException("positionSec cannot exceed durationSec")
+         }
+diff --git a/backend/src/test/kotlin/com/tgfeed/service/VideoServiceFailureTest.kt b/backend/src/test/kotlin/com/tgfeed/service/VideoServiceFailureTest.kt
+new file mode 100644
+index 0000000..f03eb54
+--- /dev/null
++++ b/backend/src/test/kotlin/com/tgfeed/service/VideoServiceFailureTest.kt
+@@ -0,0 +1,108 @@
++package com.tgfeed.service
++
++import com.tgfeed.dto.VideoDto
++import com.tgfeed.dto.VideoProgressRequest
++import com.tgfeed.exception.ValidationException
++import com.tgfeed.model.User
++import com.tgfeed.model.Video
++import com.tgfeed.repository.*
++import io.micrometer.core.instrument.simple.SimpleMeterRegistry
++import org.junit.jupiter.api.Assertions.*
++import org.junit.jupiter.api.Test
++import org.junit.jupiter.api.io.TempDir
++import org.mockito.kotlin.*
++import org.springframework.mock.web.MockMultipartFile
++import org.springframework.transaction.support.TransactionSynchronization
++import org.springframework.transaction.support.TransactionSynchronizationManager
++import java.nio.file.Files
++import java.nio.file.Path
++import java.util.Optional
++
++class VideoServiceFailureTest {
++    @TempDir lateinit var directory: Path
++    private val videos = mock<VideoRepository>()
++    private val mapper = mock<VideoMapperService>()
++    private val user = User(id = 1, username = "tester", passwordHash = "test")
++
++    private fun service() = VideoService(
++        videos = videos, likes = mock(), views = mock(), viewEvents = mock(),
++        progress = mock(), favorites = mock(), reports = mock(), hidden = mock(),
++        impressions = mock(), searchEvents = mock(), mapper = mapper,
++        preferences = mock(), quality = mock(), abuse = mock(),
++        files = VideoFileService(directory.toString(), 0), restTemplate = mock(),
++        registry = SimpleMeterRegistry(), importerUrl = "http://localhost:18090",
++        importToken = "test-import-token-at-least-24-chars", quarantineReportThreshold = 5
++    )
++
++    private fun upload(service: VideoService, category: String? = null) = service.upload(
++        MockMultipartFile("file", "clip.mp4", "video/mp4", byteArrayOf(1, 2, 3)),
++        null, category, null, user
++    )
++
++    private fun mediaFiles(): List<Path> = Files.list(directory).use { paths ->
++        paths.filter { Files.isRegularFile(it) }.toList()
++    }
++
++    @Test
++    fun `invalid metadata is rejected before writing media`() {
++        assertThrows(ValidationException::class.java) { upload(service(), "not-a-category") }
++        assertTrue(mediaFiles().isEmpty())
++        verifyNoInteractions(videos)
++    }
++
++    @Test
++    fun `database save failure cleans the uploaded file`() {
++        whenever(videos.save(any<Video>())).thenThrow(IllegalStateException("database unavailable"))
++        val error = assertThrows(IllegalStateException::class.java) { upload(service()) }
++        assertEquals("database unavailable", error.message)
++        assertTrue(mediaFiles().isEmpty())
++    }
++
++    private fun completeUpload(status: Int): List<Path> {
++        whenever(videos.save(any<Video>())).thenAnswer { invocation ->
++            invocation.getArgument<Video>(0).also { it.id = 1 }
++        }
++        val dto = mock<VideoDto>()
++        whenever(mapper.toDto(any<Video>(), eq(user))).thenReturn(dto)
++        TransactionSynchronizationManager.initSynchronization()
++        try {
++            upload(service())
++            assertEquals(1, mediaFiles().size)
++            TransactionSynchronizationManager.getSynchronizations().forEach { it.afterCompletion(status) }
++            return mediaFiles()
++        } finally {
++            TransactionSynchronizationManager.clearSynchronization()
++        }
++    }
++
++    @Test
++    fun `transaction rollback cleans file after upload method has returned`() {
++        assertTrue(completeUpload(TransactionSynchronization.STATUS_ROLLED_BACK).isEmpty())
++    }
++
++    @Test
++    fun `committed upload preserves file`() {
++        assertEquals(1, completeUpload(TransactionSynchronization.STATUS_COMMITTED).size)
++    }
++
++    @Test
++    fun `unknown transaction outcome does not destroy potentially committed media`() {
++        assertEquals(1, completeUpload(TransactionSynchronization.STATUS_UNKNOWN).size)
++    }
++
++    @Test
++    fun `bulk metadata cannot bypass permanent deletion cleanup`() {
++        assertThrows(ValidationException::class.java) {
++            service().bulkUpdateMeta(listOf(1), null, null, status = "DELETED")
++        }
++        verifyNoInteractions(videos)
++    }
++
++    @Test
++    fun `client duration cannot override known server duration`() {
++        whenever(videos.findById(1)).thenReturn(Optional.of(Video(id = 1, durationSec = 60)))
++        assertThrows(ValidationException::class.java) {
++            service().saveProgress(1, user, VideoProgressRequest(positionSec = 100, durationSec = 1000))
++        }
++    }
++}
+diff --git a/docker-compose.yml b/docker-compose.yml
+index ae1572d..57937f9 100644
+--- a/docker-compose.yml
++++ b/docker-compose.yml
+@@ -91,8 +91,6 @@ services:
+   web:
+     build:
+       context: ./web
+-      args:
+-        VITE_API_URL: http://localhost:8080
+     image: tgfeed-web
+     container_name: tgfeed-web
+     restart: unless-stopped
+diff --git a/docs/TGFEED_REVIEW_RU.md b/docs/TGFEED_REVIEW_RU.md
+new file mode 100644
+index 0000000..1506fbc
+--- /dev/null
++++ b/docs/TGFEED_REVIEW_RU.md
+@@ -0,0 +1,153 @@
++# TGFeed — разбор исходников и первая серия исправлений
++
++Основа: TGFeed-source-20260906-213336.zip, предоставленный пользователем. Изучены архитектура и основные сценарии Kotlin backend, React-интерфейса, Python importer, SQL-миграции, Docker, скрипты эксплуатации и имеющиеся тесты. Это статический разбор с выполнением доступных проверок, а не приёмка работающей установки с пользовательскими данными.
++
++## Вывод
++
++Приложение уже содержит много функций: персональную ленту, Shorts, прогресс и историю, реакции, модерацию, импорт, AI-метаданные, диагностику, метрики и CI. Следующий этап — согласовать поведение этих частей и проверить реальные пользовательские сценарии. Добавлять ещё один крупный набор возможностей до этого невыгодно: существующие ошибки искажают аналитику и пользовательские состояния.
++
++Исходный архив заметно новее прежнего отчёта: в нём уже V1–V7, выделенные API-модули, CI, Shorts, optimistic updates, offline-очередь и дополнительные метрики. Поэтому старый перечень отсутствующих функций нельзя использовать без проверки.
++
++## Что исправлено в этой версии
++
++| Область | Найденная проблема | Изменение |
++| --- | --- | --- |
++| Обычный пользователь | Избранное и жалоба вызывали loadStats и получали 403 от административного API | Статистика запрашивается только для текущего администратора; ответ предыдущей сессии не записывается в stats |
++| Жалобы | После удаления видео UI пытался закрыть удалённую вместе с ним жалобу и показывал ошибку | Повторный запрос убран; из списка удаляются все жалобы на это видео |
++| Открытие жалобы | UI запрашивал latest?limit=200 при серверном максимуме 50; нужное старое видео всё равно могло не попасть в список | Активное видео загружается напрямую по ID. Доступ к карантинному media требует отдельной доработки ниже |
++| Адреса API | Типизированные запросы и media шли на порт 8080, другие запросы — на origin страницы | Единый apiUrl, по умолчанию same-origin /api; nginx в Docker и Vite proxy при npm run dev. Явный VITE_API_URL сохраняется |
++| Загрузка через nginx | У location /api не было лимита тела, соответствующего большим видео | Лимит тела 501m и timeout чтения upstream 600s. Серверные MAX_UPLOAD_SIZE/MAX_STORAGE_BYTES продолжают действовать |
++| Offline-прогресс | Общая очередь для всех пользователей могла отправиться под другим аккаунтом | Очередь разделена по userId из JWT; токен хранить в очереди не требуется |
++| Синхронизация | Ответ старого запроса мог затереть более свежую очередь | Подтверждается конкретная revision; очередь перечитывается перед удалением элемента |
++| Синхронизация | Ошибка одного удалённого видео останавливала остальные записи | 400/403/404 удаляют только соответствующую запись; временные ошибки сохраняют её для повторной попытки |
++| Backend upload | После files.store ошибка хеша, БД или формирования ответа оставляла файл | Метаданные проверяются до копирования; исключения очищают файл; callback удаляет его при rollback транзакции, включая ошибку commit |
++| Bulk status | Через bulk-meta можно было выставить DELETED, минуя удаление файла и связей | Такой статус отклоняется до изменения записей; используется endpoint удаления |
++| Прогресс на backend | Клиент мог подменить уже известную длительность видео | Приоритет у положительной durationSec из БД; клиентская длительность остаётся fallback для ещё неизвестной |
++| Telegram download | Прерванная или отменённая загрузка оставляла .part | Очистка через finally, в том числе при asyncio cancellation |
++| Telegram retry | Ошибки лимита до begin_job не попадали в FAILED-журнал; retry существующего файла мог повторно требовать его объём в квоте | Задание создаётся до проверки; повторная обработка готового файла не резервирует его объём ещё раз |
++| Telegram quota | Проверка опиралась на заявленный размер | После загрузки проверяются фактический размер и используемое место перед публикацией файла |
++| Диагностика | Thumbnail sheets не учитывались как связанные файлы и могли считаться orphan | Проекция и расчёт ссылок включают thumbnailSheetFileName |
++| Backup/restore | Скрипты могли написать об успехе после ошибки docker/psql/tar | Добавлены проверки exit code; restore требует архив media до изменения БД; hashes охватывают SQL и tar |
++| Проверки | Не было тестов очереди и импортера в общей проверке | Добавлены тесты и запуск из verify.ps1; web Docker build выполняет npm ci, npm test и build |
++
++Изменения исходного VideoFileService и его семи тестов из предыдущей сессии сохранены.
++
++### Ограничения новых исправлений
++
++- Старая очередь tgfeed_progress_queue не содержит владельца. Она не отправляется автоматически под текущим пользователем. Уже записанный серверный прогресс сохраняется; старые неотправленные записи автоматически не мигрируют.
++- Изоляция очереди не заменяет серверную упорядоченность запросов: две вкладки и два одновременных progress-запроса всё ещё требуют отдельной проверки порядка обновления positionSec. current position и max position имеют разную семантику.
++- Браузерный keepalive при закрытии вкладки не гарантирует доставку. Полная миграция всех сетевых операций в единый клиент ещё не выполнена.
++- Rollback callback не заменяет журнал восстановления после аварийного завершения JVM. При UNKNOWN файл сохраняется, чтобы не удалить потенциально зафиксированное видео.
++- Проверка квоты не является общей межпроцессной резервацией места между Kotlin и Python. Одновременную загрузку из двух процессов ещё нужно тестировать.
++- nginx timeout не превращает длинные импорт/AI-задания в фоновые. Нужна очередь заданий со статусом и коротким HTTP-ответом.
++- Backend и PowerShell-изменения не получили полноценного запуска в этой среде; применять после проверок ниже.
++
++## Результаты проверок
++
++Выполнено успешно:
++
++- npm ci по исходному package-lock.json.
++- npm test: 6 тестов offline-очереди — разные аккаунты, обновление токена, позднее подтверждение, новая позиция и перемотка назад, повреждённые/старые данные, ограничение размера очереди.
++- npm run build: проверка TypeScript и production build Vite.
++- python -m unittest discover -s telegram-importer/tests -v: 6 тестов — обрыв, cancellation, ранний отказ по размеру, фактическая квота, повторная обработка при заполненной квоте, успешная публикация.
++- Компиляция Python-модулей и проверка diff.
++
++Добавлены, но НЕ запущены здесь: 7 VideoServiceFailureTest — валидация до записи, ошибка БД, rollback, commit, UNKNOWN outcome, запрет bulk DELETED, приоритет серверной длительности. Проверяют сервис с mocks и callbacks; не заменяют тест настоящей транзакции PostgreSQL.
++
++Попытка bash gradlew test остановилась на скачивании Gradle 9.3.0: Network is unreachable. Docker и PowerShell в среде недоступны. Полный стек, SQL-миграции на PostgreSQL, Range через nginx, Telegram, Ollama, backup/restore и UI в браузере не объявляются проверенными.
++
++## Что делать дальше
++
++### 1. Исправить учёт просмотра и завершения — первый приоритет
++
++Файлы: web/src/main.tsx (scheduleView/sendView/onEnded), service/AbuseProtectionService.kt (classifyView), service/VideoScoring.kt.
++
++Клиент отправляет view спустя примерно 0.5–3 секунды, а backend ждёт сохранённый progress минимум 3/5/8 секунд. Для обычного плеера запись progress дополнительно ограничена интервалом 5 секунд. Слишком ранний view помечается suspicious, но отвечает успешным DTO; frontend уже добавил ID в viewedSentRef и может больше не отправить его. На onEnded запрос view также идёт до завершения отправки progress. Из-за этого просмотры, история и обучение рекомендаций могут расходиться с реальным просмотром.
++
++Отдельно: правило duration - position <= 5 считает ролик длиной <=5 секунд завершённым даже при нулевой позиции. Исправить правило коротких роликов и закрепить пороги общими сценариями.
++
++Критерий: ролики 2, 10, 45 и 120 секунд; просмотр ниже порога не засчитан, реальный просмотр засчитан один раз, пауза/буферизация/скрытие вкладки/перемотка не накручивают watched time. view отправляется после принятого progress или оба события обрабатываются одной серверной операцией.
++
++### 2. Поиск: сортировка и фильтрация до пагинации
++
++Файл: service/VideoService.kt, search/publicSpecification/searchSort.
++
++- rating сортируется в Kotlin после выбора страницы по createdAt; это не глобальная сортировка рейтинга.
++- Скрытые и пожалованные видео отфильтровываются после пагинации; страница может быть пустой при total > 0, и аналитика пометит запрос как пустой.
++- relevance не реализует полноценную релевантность.
++- Теги ищутся подстрокой, а не точным нормализованным тегом.
++
++Следующий шаг: исключения и глобальный порядок в SQL, устойчивый второй ключ ID, отдельный count видимых результатов. Не загружать все видео в память ради сортировки. Проверить первую и вторую страницы на специально подобранном наборе данных.
++
++### 3. Модерация карантина
++
++Файлы: VideoService.requirePublicMedia/getById, VideoController, AdminReportController, main.tsx/openReportedVideo.
++
++Даже администратор получает 404 для публичного файла/preview карантинного видео. Поэтому карточка жалобы не даёт полноценного просмотра материала. Закрытие/отклонение жалобы само по себе не возвращает статус ACTIVE.
++
++Нужен защищённый административный маршрут чтения media с Range и явное действие «вернуть в ленту». Не открывать карантин публично и не помещать постоянный JWT в URL video.
++
++### 4. Транзакции AI и длительные операции
++
++Файл: service/VideoService.kt, analyzeVideos/reprocess.
++
++analyzeVideos вызывает внешний HTTP-сервис внутри @Transactional. В catch записывает FAILED и затем бросает unchecked ExternalServiceException: транзакция может откатить и эти диагностические изменения. reprocess вызывает analyzeVideos внутри того же объекта, минуя Spring proxy; ожидаемая транзакция может вообще не применяться на этом пути.
++
++Разделить: короткая транзакция PROCESSING → внешняя обработка → отдельная транзакция READY/FAILED. Задание должно переживать перезапуск и иметь idempotency key. В importer reprocess существующих preview/thumbnail тоже не гарантирует регенерацию: make_preview/make_thumbnail_sheet возвращают уже существующий файл.
++
++### 5. Реальный smoke и восстановление
++
++Проверить чистую PostgreSQL с V1–V7 и обновление копии существующей базы. Убедиться, что smoke действительно использует свои volumes и актуальные images.
++
++Backup сейчас не создаёт согласованный snapshot между PostgreSQL, media и SQLite при одновременной записи. Проверки кодов возврата исправлены, но во время backup/restore всё ещё нужно продумать остановку писателей или согласованное snapshot-решение. Проверять контрольные суммы перед restore; восстановление выполнять сначала в отдельную тестовую установку. Прерывание посреди удаления и потеря JVM требуют durable-журнала операций с файлами.
++
++Критерий: после восстановления воспроизводятся ролики, существуют аккаунты/реакции, импорт не начинает хаотично дублировать данные.
++
++### 6. Права и авторизация
++
++Файл: service/AuthService.kt.
++
++- Смена пароля не отзывает ранее выпущенные JWT.
++- Можно понизить последнего администратора без защиты от потери админского доступа.
++- JWT собирается строками и разбирается Regex. Перевести на стандартный валидатор с проверкой структуры и обязательных claims; тесты malformed/expired/tampered tokens.
++- Ограничения длины password задаются символами, а BCrypt имеет ограничение байтов; проверить длинные Unicode-пароли.
++
++RateLimitInterceptor использует remoteAddr. Через nginx несколько пользователей могут иметь один адрес proxy и общий лимит. Это особенно важно при same-origin-доступе: до публичного запуска настроить доверенные proxy и/или лимиты по проверенному пользователю. Не доверять произвольному X-Forwarded-For из Интернета.
++
++### 7. Персонализация и аналитика
++
++Файл: service/PreferenceService.kt.
++
++adjust прибавляет сигнал к сохранённому score и обновляет updatedAt, не применив текущее затухание: новый лайк может «оживить» старый вес. quickExitPenalized устанавливается при раннем progress, а не при фактическом уходе — даже если пользователь потом досмотрит ролик. Undo скрытия удаляет hidden-запись, но не отменяет отрицательное изменение предпочтений.
++
++Файл: service/AdminStatsService.kt.
++
++Много findAll с дальнейшей агрегацией всех событий в памяти. Воронка смешивает показы за 30 дней с реакциями за всё время; maxPositionSec используется как watched time, хотя перемотка не равна реальному просмотру. openedFavoritesUserPercent измеряет наличие избранного, а не открытие страницы. Сначала определить точный смысл событий и единый период, потом оценивать качество рекомендаций по этим метрикам.
++
++### 8. Импорт как устойчивая очередь
++
++Файлы: telegram-importer/common.py и importer.py.
++
++SQLite lock имеет срок 7200 секунд, но не обновляется heartbeat; долгий живой импорт может потерять эксклюзивность. После аварии DOWNLOADING/PROCESSING не входят в failed_message_ids. mode=full всё ещё читает только первые max_limit сообщений, без сохранённого курсора старой истории. При дедупликации по хешу скачанная копия файла может остаться без записи видео.
++
++Нужны owner/heartbeat блокировки, recovery зависших jobs, курсор полного прохода и явное решение о файлах дубликатов после ответа backend.
++
++### 9. Поддерживаемость и сборка
++
++- main.tsx изначально 4125 строк. Выделять по одному модулю: AuthPanel, Feed, Player/Shorts, Reports, ContentCenter, hooks прогресса/сети. В этой серии вынесена offline-очередь.
++- Два сетевых слоя ещё отличаются по retry/401/keepalive. Поздний 401 старого запроса не должен завершать новую сессию.
++- .github/workflows/build.yml содержит CI, но основные jobs собирают Docker, а backend Dockerfile вызывает bootJar без test. Добавить обязательный backend test и importer unittest, затем browser E2E.
++- web/src/generated/api-client.ts — placeholder. Генератор меняет заголовок и добавляет схемы/операции, поэтому check:api-client с git diff не сможет пройти на текущем placeholder после полноценной генерации. Сгенерировать от реально запущенного backend и закоммитить результат; не отключать проверку расхождения.
++- Gradle wrapper 9.3.0 отличается от 8.10.2 в Dockerfile. Проверить и унифицировать после запуска тестов. frontend и Python используют плавающие версии; npm ci теперь применяет имеющийся lockfile, Python всё ещё нуждается в фиксации зависимостей.
++- SystemDiagnosticsService.estimateExhaustionDate смешивает квоту видео и свободное место всего диска. Даже после учёта thumbnail этот прогноз требует отдельного расчёта фактического размера хранилища.
++
++## Предлагаемый порядок следующей итерации
++
++1. Проверить эту серию на локальном backend и тестовой установке.
++2. Учёт просмотров + короткие ролики + тесты жизненного цикла плеера.
++3. SQL-поиск и пагинация.
++4. Защищённый просмотр карантина и корректные статусы AI.
++5. Smoke + проверенное восстановление + jobs recovery.
++6. После стабилизации — измерение качества рекомендаций и постепенное разделение main.tsx.
++
++Это не требует полной переписи приложения. Небольшие проверяемые изменения сейчас принесут больше пользы, чем новые вкладки и новые метрики поверх некорректного учёта событий.
+diff --git a/scripts/backup.ps1 b/scripts/backup.ps1
+index 15ddbba..35f3177 100644
+--- a/scripts/backup.ps1
++++ b/scripts/backup.ps1
+@@ -11,9 +11,11 @@ Push-Location $project
+ try {
+     docker compose exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists' |
+         Out-File -FilePath (Join-Path $destinationPath 'database.sql') -Encoding utf8
++    if ($LASTEXITCODE -ne 0) { throw "Database backup failed (exit code $LASTEXITCODE)." }
+ 
+     tar -czf (Join-Path $destinationPath 'files.tar.gz') storage/videos telegram-importer/sessions telegram-importer/data
+-    Get-FileHash (Join-Path $destinationPath 'database.sql') -Algorithm SHA256 |
++    if ($LASTEXITCODE -ne 0) { throw "File backup failed (exit code $LASTEXITCODE)." }
++    Get-FileHash -LiteralPath @((Join-Path $destinationPath 'database.sql'), (Join-Path $destinationPath 'files.tar.gz')) -Algorithm SHA256 |
+         Format-List | Out-File (Join-Path $destinationPath 'checksums.txt') -Encoding utf8
+     Write-Host "Backup created: $destinationPath"
+ } finally {
+diff --git a/scripts/restore.ps1 b/scripts/restore.ps1
+index 794bc60..a4ba859 100644
+--- a/scripts/restore.ps1
++++ b/scripts/restore.ps1
+@@ -10,14 +10,19 @@ $backup = (Resolve-Path -LiteralPath $BackupDirectory).Path
+ $databaseDump = Join-Path $backup 'database.sql'
+ if (-not (Test-Path -LiteralPath $databaseDump)) { throw "Missing $databaseDump" }
+ 
++$archive = Join-Path $backup 'files.tar.gz'
++if (-not (Test-Path -LiteralPath $archive)) { throw "Missing $archive" }
++
+ Push-Location $project
+ try {
+     Get-Content -LiteralPath $databaseDump -Raw | docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+-    $archive = Join-Path $backup 'files.tar.gz'
++    if ($LASTEXITCODE -ne 0) { throw "Database restore failed (exit code $LASTEXITCODE)." }
+     if (Test-Path -LiteralPath $archive) {
+         tar -xzf $archive -C $project
++        if ($LASTEXITCODE -ne 0) { throw "File restore failed (exit code $LASTEXITCODE)." }
+     }
+     docker compose restart backend telegram-importer
++    if ($LASTEXITCODE -ne 0) { throw "Service restart failed (exit code $LASTEXITCODE)." }
+     Write-Host 'Restore completed. Check /actuator/health and the System tab.'
+ } finally {
+     Pop-Location
+diff --git a/scripts/verify.ps1 b/scripts/verify.ps1
+index 512c8ac..07ad84f 100644
+--- a/scripts/verify.ps1
++++ b/scripts/verify.ps1
+@@ -12,11 +12,15 @@ try {
+     } finally { Pop-Location }
+     Push-Location web
+     try {
+-        pnpm build
++        npm test
++        if ($LASTEXITCODE -ne 0) { throw "Web tests failed (exit code $LASTEXITCODE)." }
++        npm run build
+         if ($LASTEXITCODE -ne 0) { throw "Web build failed (exit code $LASTEXITCODE)." }
+     } finally { Pop-Location }
+     python -m py_compile telegram-importer\common.py telegram-importer\importer.py telegram-importer\server.py telegram-importer\login.py telegram-importer\list_chats.py
+     if ($LASTEXITCODE -ne 0) { throw "Importer syntax check failed (exit code $LASTEXITCODE)." }
++    python -m unittest discover -s telegram-importer/tests -v
++    if ($LASTEXITCODE -ne 0) { throw "Importer tests failed (exit code $LASTEXITCODE)." }
+     Write-Host 'Static verification completed.'
+ } finally {
+     Pop-Location
+diff --git a/telegram-importer/importer.py b/telegram-importer/importer.py
+index 78ed995..a7dbc99 100644
+--- a/telegram-importer/importer.py
++++ b/telegram-importer/importer.py
+@@ -302,9 +302,15 @@ async def process_message(conn, message, counters: dict):
+     meta = get_video_meta(message)
+     if not meta:
+         return False
++    stored_name = safe_file_name(message.id, meta["original_name"])
++    file_path = (VIDEO_DIR / stored_name).resolve()
++    part_path = VIDEO_DIR / f".{stored_name}.part"
++    # Record failures even when validation fails before downloading.
++    begin_job(conn, message.id, stored_name)
++    needs_download = not file_path.is_file() or file_path.stat().st_size == 0
+     if meta["size"] and meta["size"] > MAX_VIDEO_SIZE_BYTES:
+         raise ValueError(f"video exceeds MAX_VIDEO_SIZE_MB ({meta['size']} bytes)")
+-    if meta["size"]:
++    if meta["size"] and needs_download:
+         free = __import__("shutil").disk_usage(VIDEO_DIR).free
+         if meta["size"] > free:
+             raise ValueError("not enough free disk space")
+@@ -312,21 +318,26 @@ async def process_message(conn, message, counters: dict):
+             used = sum(path.stat().st_size for path in VIDEO_DIR.iterdir() if path.is_file())
+             if used + meta["size"] > MAX_STORAGE_BYTES:
+                 raise ValueError("video storage quota exceeded")
+-    stored_name = safe_file_name(message.id, meta["original_name"])
+-    file_path = (VIDEO_DIR / stored_name).resolve()
+-    part_path = VIDEO_DIR / f".{stored_name}.part"
+-    begin_job(conn, message.id, stored_name)
+-    if not file_path.is_file() or file_path.stat().st_size == 0:
++    if needs_download:
+         part_path.unlink(missing_ok=True)
+-        await message.download_media(file=str(part_path))
+-        if not part_path.is_file() or part_path.stat().st_size == 0:
+-            raise RuntimeError("Telegram returned an empty file")
+-        if part_path.stat().st_size > MAX_VIDEO_SIZE_BYTES:
++        try:
++            await message.download_media(file=str(part_path))
++            if not part_path.is_file() or part_path.stat().st_size == 0:
++                raise RuntimeError("Telegram returned an empty file")
++            if part_path.stat().st_size > MAX_VIDEO_SIZE_BYTES:
++                raise ValueError("downloaded video exceeds MAX_VIDEO_SIZE_MB")
++            if MAX_STORAGE_BYTES > 0:
++                used = sum(path.stat().st_size for path in VIDEO_DIR.iterdir() if path.is_file())
++                if used > MAX_STORAGE_BYTES:
++                    raise ValueError("video storage quota exceeded")
++            os.replace(part_path, file_path)
++        finally:
++            # Includes network errors and asyncio cancellation.
+             part_path.unlink(missing_ok=True)
+-            raise ValueError("downloaded video exceeds MAX_VIDEO_SIZE_MB")
+-        os.replace(part_path, file_path)
+         counters["downloaded"] += 1
+     size = file_path.stat().st_size
++    if size > MAX_VIDEO_SIZE_BYTES:
++        raise ValueError("stored video exceeds MAX_VIDEO_SIZE_MB")
+     file_hash = sha256(file_path)
+     update_job(conn, message.id, "PROCESSING", file_hash=file_hash, size_bytes=size)
+     preview_name = make_preview(file_path, message.id)
+diff --git a/telegram-importer/tests/test_import_failures.py b/telegram-importer/tests/test_import_failures.py
+new file mode 100644
+index 0000000..ec80e8d
+--- /dev/null
++++ b/telegram-importer/tests/test_import_failures.py
+@@ -0,0 +1,108 @@
++import asyncio
++import os
++from pathlib import Path
++import sys
++import tempfile
++import unittest
++from types import SimpleNamespace
++from unittest.mock import AsyncMock, patch
++
++# Keep module initialization, sessions and SQLite out of the real installation.
++_SANDBOX = tempfile.TemporaryDirectory()
++for name in ('VIDEO_DIR', 'SESSION_DIR', 'DATA_DIR'):
++    os.environ[name] = str(Path(_SANDBOX.name) / name)
++os.environ['IMPORT_TOKEN'] = 'test-only-import-token-at-least-24-chars'
++sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
++import common
++import importer
++
++
++class ImportFailureTests(unittest.IsolatedAsyncioTestCase):
++    def setUp(self):
++        self.directory = tempfile.TemporaryDirectory()
++        self.root = Path(self.directory.name)
++        self.conn = common.db()
++        self.conn.execute('DELETE FROM imported_messages')
++        self.conn.execute('DELETE FROM import_jobs')
++        self.conn.commit()
++        self.counters = dict(downloaded=0, registered=0, skipped=0, previewed=0)
++        self.meta = dict(size=3, original_name='clip.mp4', duration=10)
++        self.message = SimpleNamespace(id=123, download_media=AsyncMock())
++        self.patches = [
++            patch.object(importer, 'VIDEO_DIR', self.root),
++            patch.object(importer, 'get_video_meta', return_value=self.meta),
++            patch.object(importer, 'MAX_STORAGE_BYTES', 0),
++            patch.object(importer, 'MAX_VIDEO_SIZE_BYTES', 100),
++            patch.object(importer, 'make_preview', return_value=None),
++            patch.object(importer, 'make_thumbnail_sheet', return_value=None),
++            patch.object(importer, 'analyze_preview', return_value={}),
++            patch.object(importer, 'send_to_backend', return_value={'saved': True}),
++        ]
++        for p in self.patches:
++            p.start()
++
++    def tearDown(self):
++        for p in reversed(self.patches):
++            p.stop()
++        self.conn.close()
++        self.directory.cleanup()
++
++    async def run_message(self):
++        return await importer.process_message(self.conn, self.message, self.counters)
++
++    async def test_interrupted_download_cleans_part(self):
++        async def download(file):
++            Path(file).write_bytes(b'partial')
++            raise OSError('network interrupted')
++        self.message.download_media.side_effect = download
++        with self.assertRaises(OSError):
++            await self.run_message()
++        self.assertEqual(list(self.root.iterdir()), [])
++
++    async def test_cancelled_download_cleans_part(self):
++        async def download(file):
++            Path(file).write_bytes(b'partial')
++            raise asyncio.CancelledError()
++        self.message.download_media.side_effect = download
++        with self.assertRaises(asyncio.CancelledError):
++            await self.run_message()
++        self.assertEqual(list(self.root.iterdir()), [])
++
++    async def test_oversize_validation_is_recordable_and_retryable(self):
++        self.meta['size'] = 101
++        with self.assertRaises(ValueError):
++            await self.run_message()
++        common.update_job(self.conn, 123, 'FAILED', last_error='too large')
++        self.assertEqual(common.failed_message_ids(self.conn), [123])
++        self.message.download_media.assert_not_called()
++
++    async def test_actual_size_checks_quota_when_metadata_understates_size(self):
++        async def download(file):
++            Path(file).write_bytes(b'123456')
++        self.message.download_media.side_effect = download
++        with patch.object(importer, 'MAX_STORAGE_BYTES', 5):
++            with self.assertRaisesRegex(ValueError, 'quota'):
++                await self.run_message()
++        self.assertEqual(list(self.root.iterdir()), [])
++
++    async def test_retry_reuses_file_at_full_quota(self):
++        (self.root / 'tg_123.mp4').write_bytes(b'123')
++        with patch.object(importer, 'MAX_STORAGE_BYTES', 3):
++            self.assertTrue(await self.run_message())
++        self.message.download_media.assert_not_called()
++        self.assertTrue(common.is_imported(self.conn, 123))
++        self.assertEqual(self.counters['registered'], 1)
++
++    async def test_success_publishes_file_and_marks_job_ready(self):
++        async def download(file):
++            Path(file).write_bytes(b'123')
++        self.message.download_media.side_effect = download
++        await self.run_message()
++        self.assertEqual((self.root / 'tg_123.mp4').read_bytes(), b'123')
++        self.assertFalse((self.root / '.tg_123.mp4.part').exists())
++        self.assertTrue(common.is_imported(self.conn, 123))
++        self.assertEqual(self.counters['downloaded'], 1)
++
++
++if __name__ == '__main__':
++    unittest.main()
+diff --git a/web/Dockerfile b/web/Dockerfile
+index af7f6ae..054a8f4 100644
+--- a/web/Dockerfile
++++ b/web/Dockerfile
+@@ -5,11 +5,11 @@ WORKDIR /app
+ COPY package*.json ./
+ 
+ RUN npm config set registry https://registry.npmjs.org/ \
+-    && npm install --no-audit --no-fund --loglevel=verbose
++    && npm ci --no-audit --no-fund
+ 
+ COPY . .
+ 
+-RUN npm run build
++RUN npm test && npm run build
+ 
+ FROM nginx:1.27-alpine
+ 
+@@ -18,4 +18,4 @@ COPY --from=build /app/dist /usr/share/nginx/html
+ 
+ EXPOSE 80
+ 
+-CMD ["nginx", "-g", "daemon off;"]
+\ No newline at end of file
++CMD ["nginx", "-g", "daemon off;"]
+diff --git a/web/nginx.conf b/web/nginx.conf
+index 3738a6e..930bf58 100644
+--- a/web/nginx.conf
++++ b/web/nginx.conf
+@@ -6,6 +6,8 @@ server {
+     index index.html;
+ 
+     location /api/ {
++        client_max_body_size 501m;
++        proxy_read_timeout 600s;
+         proxy_pass http://backend:8080;
+         proxy_http_version 1.1;
+ 
+@@ -18,4 +20,4 @@ server {
+     location / {
+         try_files $uri $uri/ /index.html;
+     }
+-}
+\ No newline at end of file
++}
+diff --git a/web/package.json b/web/package.json
+index 3c3520b..9b8c78c 100644
+--- a/web/package.json
++++ b/web/package.json
+@@ -8,7 +8,8 @@
+     "build": "tsc && vite build",
+     "generate:api": "node scripts/generate-api-client.mjs",
+     "check:api-client": "node scripts/generate-api-client.mjs && git diff --exit-code -- src/generated/api-client.ts",
+-    "preview": "vite preview --host 0.0.0.0"
++    "preview": "vite preview --host 0.0.0.0",
++    "test": "node --test tests/*.test.mjs"
+   },
+   "dependencies": {
+     "@vitejs/plugin-react": "latest",
+diff --git a/web/src/api/client.ts b/web/src/api/client.ts
+index 6971a71..92feb5a 100644
+--- a/web/src/api/client.ts
++++ b/web/src/api/client.ts
+@@ -7,8 +7,11 @@ export type ApiRequestOptions = {
+   body?: unknown
+ }
+ 
+-export const API_BASE =
+-    import.meta.env.VITE_API_URL ||
+-    `${window.location.protocol}//${window.location.hostname}:8080`
++// nginx (production) and Vite (development) proxy /api to the backend.
++export const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '')
++
++export function apiUrl(path: string): string {
++  return /^https?:\/\//i.test(path) ? path : `${API_BASE}${path.startsWith('/') ? '' : '/'}${path}`
++}
+ 
+ export const apiClient = new ApiClient(API_BASE)
+diff --git a/web/src/api/progress-queue.ts b/web/src/api/progress-queue.ts
+new file mode 100644
+index 0000000..5a79da4
+--- /dev/null
++++ b/web/src/api/progress-queue.ts
+@@ -0,0 +1,56 @@
++export type ProgressQueueItem = {
++  videoId: number
++  positionSec: number
++  durationSec: number | null
++  updatedAt: number
++  revision: string
++}
++
++type QueueStorage = Pick<Storage, 'getItem' | 'setItem'>
++
++// This only chooses a local namespace. The backend still authenticates the JWT.
++export function progressQueueKey(token?: string): string | null {
++  try {
++    if (!token) return null
++    const body = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')
++    const { userId } = JSON.parse(atob(body))
++    return Number.isSafeInteger(userId) && userId > 0 ? `tgfeed_progress_queue:v2:${userId}` : null
++  } catch {
++    return null
++  }
++}
++
++export function readProgressQueue(storage: QueueStorage, token?: string): ProgressQueueItem[] {
++  const key = progressQueueKey(token)
++  if (!key) return []
++  try {
++    const items: unknown = JSON.parse(storage.getItem(key) || '[]')
++    if (!Array.isArray(items)) return []
++    return items.filter((item): item is ProgressQueueItem =>
++      item != null && Number.isSafeInteger(item.videoId) && item.videoId > 0 &&
++      Number.isSafeInteger(item.positionSec) && item.positionSec >= 0 &&
++      (item.durationSec === null || (Number.isSafeInteger(item.durationSec) && item.durationSec > 0)) &&
++      Number.isFinite(item.updatedAt) && typeof item.revision === 'string'
++    ).slice(-200)
++  } catch {
++    return []
++  }
++}
++
++export function enqueueProgress(storage: QueueStorage, token: string, item: ProgressQueueItem): void {
++  const key = progressQueueKey(token)
++  if (!key) return
++  const queue = readProgressQueue(storage, token)
++  if (queue.some((row) => row.videoId === item.videoId && row.updatedAt > item.updatedAt)) return
++  storage.setItem(key, JSON.stringify([...queue.filter((row) => row.videoId !== item.videoId), item].slice(-200)))
++}
++
++export function acknowledgeProgress(storage: QueueStorage, token: string, item: ProgressQueueItem): void {
++  const key = progressQueueKey(token)
++  if (!key) return
++  // Re-read: a newer position or a different video may have been queued in flight.
++  const queue = readProgressQueue(storage, token)
++  storage.setItem(key, JSON.stringify(queue.filter((row) =>
++    row.videoId !== item.videoId || row.revision !== item.revision
++  )))
++}
+diff --git a/web/src/api/video-api.ts b/web/src/api/video-api.ts
+index 3df0153..ed8bddd 100644
+--- a/web/src/api/video-api.ts
++++ b/web/src/api/video-api.ts
+@@ -33,6 +33,10 @@ export function getVideoFeed(limit = 20, options: ApiRequestOptions = {}): Promi
+   return apiClient.request<VideoDto[]>('GET', `/api/videos/feed?limit=${limit}`, options)
+ }
+ 
++export function getVideoById(videoId: number, options: ApiRequestOptions = {}): Promise<VideoDto> {
++  return apiClient.request<VideoDto>('GET', `/api/videos/${videoId}`, options)
++}
++
+ export function getPopularVideos(limit = 20, options: ApiRequestOptions = {}): Promise<VideoDto[]> {
+   return apiClient.request<VideoDto[]>('GET', `/api/videos/popular?limit=${limit}`, options)
+ }
+diff --git a/web/src/main.tsx b/web/src/main.tsx
+index 046df95..77aa0d9 100644
+--- a/web/src/main.tsx
++++ b/web/src/main.tsx
+@@ -2,6 +2,9 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
+ import { createRoot } from 'react-dom/client'
+ import './style.css'
+ import avatar from './assets/avatar.svg'
++import { apiUrl } from './api/client'
++import { acknowledgeProgress, enqueueProgress, readProgressQueue, type ProgressQueueItem } from './api/progress-queue'
++import { isApiError } from './api/errors'
+ import {
+   analyzeVideosWithAi,
+   bulkDeleteVideos as bulkDeleteVideosRequest,
+@@ -31,6 +34,7 @@ import {
+   getLatestVideos,
+   getPopularVideos,
+   getVideoFeed,
++  getVideoById,
+   getWatchHistory,
+   getVideosByCategory,
+   getVideosByTag,
+@@ -276,17 +280,9 @@ type NetworkStatus = {
+   message: string
+ }
+ 
+-type ProgressQueueItem = {
+-  videoId: number
+-  positionSec: number
+-  durationSec: number | null
+-  updatedAt: number
+-}
+-
+ type VideoCollectionSource = string | ((options: { token?: string; signal?: AbortSignal }) => Promise<Video[] | VideoPage>)
+ 
+ const STORAGE_KEY = 'tgfeed_auth'
+-const PROGRESS_QUEUE_KEY = 'tgfeed_progress_queue'
+ 
+ function readAuth(): Auth | null {
+   try {
+@@ -318,28 +314,14 @@ function sleep(ms: number): Promise<void> {
+   return new Promise((resolve) => window.setTimeout(resolve, ms))
+ }
+ 
+-function queuedProgress(): ProgressQueueItem[] {
+-  try {
+-    return JSON.parse(localStorage.getItem(PROGRESS_QUEUE_KEY) || '[]') as ProgressQueueItem[]
+-  } catch {
+-    return []
+-  }
+-}
+-
+-function writeQueuedProgress(items: ProgressQueueItem[]): void {
+-  localStorage.setItem(PROGRESS_QUEUE_KEY, JSON.stringify(items.slice(-200)))
++function queuedProgress(token = readAuth()?.token): ProgressQueueItem[] {
++  return readProgressQueue(localStorage, token)
+ }
+ 
+ function emitNetworkStatus(status: Partial<NetworkStatus>): void {
+   window.dispatchEvent(new CustomEvent('tgfeed:network-status', { detail: status }))
+ }
+ 
+-function queueProgress(item: ProgressQueueItem): void {
+-  const existing = queuedProgress().filter((row) => row.videoId !== item.videoId)
+-  writeQueuedProgress([...existing, item])
+-  emitNetworkStatus({ online: navigator.onLine, retrying: false, message: 'Соединение потеряно. Прогресс сохранён локально.' })
+-}
+-
+ function isRetryableStatus(status: number): boolean {
+   return status === 408 || status === 429 || status >= 500
+ }
+@@ -364,7 +346,7 @@ async function api(path: string, init: ApiInit = {}, token?: string): Promise<Re
+   for (let attempt = 0; attempt <= retries; attempt++) {
+     try {
+       if (!navigator.onLine) throw new TypeError('offline')
+-      const response = await fetch(path, { ...init, headers })
++      const response = await fetch(apiUrl(path), { ...init, headers })
+       if (attempt < retries && isRetryableStatus(response.status)) {
+         emitNetworkStatus({ online: true, retrying: true, message: 'Повторная попытка...' })
+         await sleep(Math.min(5000, 500 * 2 ** attempt))
+@@ -451,26 +433,8 @@ function smartTitle(video: Video): string {
+   return `Видео #${video.telegramMessageId ?? video.id}`
+ }
+ 
+-const API_BASE =
+-    import.meta.env.VITE_API_URL ||
+-    `${window.location.protocol}//${window.location.hostname}:8080`
+-
+ function mediaUrl(source: string): string {
+-  if (!source) return ''
+-
+-  if (/^https?:\/\//i.test(source)) {
+-    return source
+-  }
+-
+-  if (source.startsWith('/api/')) {
+-    return `${API_BASE}${source}`
+-  }
+-
+-  if (source.startsWith('/')) {
+-    return `${API_BASE}${source}`
+-  }
+-
+-  return `${API_BASE}/${source}`
++  return source ? apiUrl(source) : ''
+ }
+ 
+ function WatchProgress({
+@@ -692,6 +656,7 @@ function App() {
+ 
+   useEffect(() => {
+     const handleAuthExpired = () => {
++      authTokenRef.current = undefined
+       saveAuth(null)
+       setAuth(null)
+       setError('Сессия истекла. Войдите снова.')
+@@ -707,6 +672,14 @@ function App() {
+     void loadFeed()
+   }, [])
+ 
++  useEffect(() => {
++    viewedSentRef.current.clear()
++    progressPayloadRef.current.clear()
++    progressSaveAtRef.current.clear()
++    setQueuedProgressCount(queuedProgress(auth?.token).length)
++    if (auth?.token && navigator.onLine) void syncQueuedProgress()
++  }, [auth?.token])
++
+   useEffect(() => {
+     if (auth?.role === 'ADMIN') {
+       void loadStats(auth.token)
+@@ -990,7 +963,7 @@ function App() {
+   async function syncQueuedProgress(): Promise<void> {
+     const token = authTokenRef.current
+     if (!token || progressSyncingRef.current || !navigator.onLine) return
+-    let queue = queuedProgress()
++    const queue = queuedProgress(token)
+     if (queue.length === 0) {
+       setQueuedProgressCount(0)
+       setNetworkStatus((current) => current.online ? { ...current, retrying: false, message: '' } : current)
+@@ -1002,10 +975,18 @@ function App() {
+     setNetworkStatus({ online: true, retrying: true, message: 'Повторная попытка...' })
+     try {
+       for (const item of queue) {
+-        await saveVideoProgressRequest(item.videoId, token, item.positionSec, item.durationSec)
+-        queue = queue.filter((row) => row.videoId !== item.videoId)
+-        writeQueuedProgress(queue)
+-        setQueuedProgressCount(queue.length)
++        if (authTokenRef.current !== token) return
++        const current = queuedProgress(token).find((row) => row.videoId === item.videoId)
++        if (current?.revision !== item.revision) continue
++        try {
++          await saveVideoProgressRequest(item.videoId, token, item.positionSec, item.durationSec)
++        } catch (err) {
++          // Deleted/unavailable videos must not block every later queue item.
++          if (!isApiError(err) || ![400, 403, 404].includes(err.status)) throw err
++        }
++        acknowledgeProgress(localStorage, token, item)
++        if (authTokenRef.current !== token) return
++        setQueuedProgressCount(queuedProgress(token).length)
+       }
+       setNetworkStatus({ online: true, retrying: false, message: 'Прогресс синхронизирован' })
+       window.setTimeout(() => {
+@@ -1018,6 +999,7 @@ function App() {
+     } finally {
+       progressSyncingRef.current = false
+       setQueuedProgressCount(queuedProgress().length)
++      if (authTokenRef.current && authTokenRef.current !== token) void syncQueuedProgress()
+     }
+   }
+ 
+@@ -1044,16 +1026,19 @@ function App() {
+     progressSaveAtRef.current.set(videoId, now)
+     progressPayloadRef.current.set(videoId, payloadKey)
+ 
+-    const queueItem = { videoId, positionSec, durationSec, updatedAt: now }
++    const queueItem = { videoId, positionSec, durationSec, updatedAt: now, revision: `${now}-${Math.random()}` }
++    enqueueProgress(localStorage, token, queueItem)
+     if (!navigator.onLine) {
+-      queueProgress(queueItem)
+-      setQueuedProgressCount(queuedProgress().length)
++      setNetworkStatus({ online: false, retrying: false, message: 'Соединение потеряно. Прогресс сохранён локально.' })
++      setQueuedProgressCount(queuedProgress(token).length)
+       return
+     }
+ 
+     try {
+       const updated = await saveVideoProgressRequest(videoId, token, positionSec, durationSec)
++      acknowledgeProgress(localStorage, token, queueItem)
+       if (authTokenRef.current !== token) return
++      setQueuedProgressCount(queuedProgress(token).length)
+ 
+       setVideos((current) => {
+         if (feedModeRef.current === 'continue' && (updated.progressPercent ?? 0) >= 90) {
+@@ -1065,9 +1050,12 @@ function App() {
+         )
+       })
+     } catch (err) {
++      if (isApiError(err) && [400, 403, 404].includes(err.status)) {
++        acknowledgeProgress(localStorage, token, queueItem)
++      }
++      if (authTokenRef.current !== token) return
+       progressPayloadRef.current.delete(videoId)
+-      queueProgress(queueItem)
+-      setQueuedProgressCount(queuedProgress().length)
++      setQueuedProgressCount(queuedProgress(token).length)
+       if (force) {
+         setMessage('Продолжить с места остановки можно будет после восстановления сети.')
+       }
+@@ -1269,6 +1257,7 @@ function App() {
+   function logout(): void {
+     flushCurrentVideo()
+ 
++    authTokenRef.current = undefined
+     saveAuth(null)
+     setAuth(null)
+     setStats(null)
+@@ -1730,11 +1719,10 @@ function App() {
+     setMessage('')
+ 
+     try {
+-      const data = await getLatestVideos(200, { token: auth?.token })
+-      const nextVideos = Array.isArray(data) ? data : []
+-
+-      setVideos(nextVideos)
+-      selectVideo(videoId)
++      const video = await getVideoById(videoId, { token: auth?.token })
++      flushCurrentVideo()
++      setVideos([video])
++      setSelectedId(video.id)
+     } catch (err) {
+       setError(getUserErrorMessage(err, 'Не удалось открыть видео из жалобы'))
+     } finally {
+@@ -1755,14 +1743,13 @@ function App() {
+     try {
+       await deleteVideoRequest(auth.token, report.videoId)
+ 
+-      await resolveVideoReport(report.id, auth.token, 'close')
+-
+-      setAdminReports((current) => current.filter((item) => item.id !== report.id))
++      // Deletion removes all reports for this video on the backend.
++      setAdminReports((current) => current.filter((item) => item.videoId !== report.videoId))
+       setVideos((current) => current.filter((video) => video.id !== report.videoId))
+       setSelectedId((current) => current === report.videoId ? null : current)
+ 
+       await loadStats(auth.token)
+-      setMessage('Видео удалено, жалоба закрыта.')
++      setMessage('Видео и связанные жалобы удалены.')
+     } catch (err) {
+       setError(getUserErrorMessage(err, 'Не удалось удалить видео из жалобы'))
+     } finally {
+@@ -1852,10 +1839,12 @@ function App() {
+ 
+   async function loadStats(token?: string): Promise<void> {
+     const currentToken = token ?? auth?.token
+-    if (!currentToken) return
++    const currentAuth = readAuth()
++    if (!currentToken || currentAuth?.role !== 'ADMIN' || currentAuth.token !== currentToken) return
+ 
+     try {
+-      setStats(await getAdminStats<AdminStats>(currentToken))
++      const nextStats = await getAdminStats<AdminStats>(currentToken)
++      if (readAuth()?.token === currentToken) setStats(nextStats)
+     } catch (err) {
+       setError(getUserErrorMessage(err, 'Не удалось загрузить статистику'))
+     }
+diff --git a/web/tests/progress-queue.test.mjs b/web/tests/progress-queue.test.mjs
+new file mode 100644
+index 0000000..73b071d
+--- /dev/null
++++ b/web/tests/progress-queue.test.mjs
+@@ -0,0 +1,64 @@
++import test from 'node:test'
++import assert from 'node:assert/strict'
++import { readFile } from 'node:fs/promises'
++import ts from 'typescript'
++
++const source = await readFile(new URL('../src/api/progress-queue.ts', import.meta.url), 'utf8')
++const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 } }).outputText
++const { progressQueueKey, readProgressQueue, enqueueProgress, acknowledgeProgress } =
++  await import(`data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`)
++const token = (id, exp = 100) => `header.${Buffer.from(JSON.stringify({ userId: id, exp })).toString('base64url')}.signature`
++const item = (videoId = 1, updatedAt = 1) => ({ videoId, updatedAt, positionSec: 10, durationSec: 60, revision: `${videoId}:${updatedAt}` })
++function storage() {
++  const data = new Map()
++  return { getItem: (key) => data.get(key) ?? null, setItem: (key, value) => data.set(key, value) }
++}
++
++test('progress is isolated between accounts and unavailable to guests', () => {
++  const s = storage()
++  enqueueProgress(s, token(1), item())
++  assert.equal(readProgressQueue(s, token(1)).length, 1)
++  assert.deepEqual(readProgressQueue(s, token(2)), [])
++  assert.deepEqual(readProgressQueue(s), [])
++})
++test('renewing a token preserves the same account queue', () => {
++  const s = storage()
++  enqueueProgress(s, token(1, 100), item())
++  assert.deepEqual(readProgressQueue(s, token(1, 200)), [item()])
++})
++test('acknowledging an old request preserves newer positions and other videos', () => {
++  const s = storage(), t = token(1)
++  enqueueProgress(s, t, item(1, 1))
++  enqueueProgress(s, t, item(1, 2))
++  enqueueProgress(s, t, item(2, 3))
++  acknowledgeProgress(s, t, item(1, 1))
++  assert.deepEqual(readProgressQueue(s, t), [item(1, 2), item(2, 3)])
++  acknowledgeProgress(s, t, item(1, 2))
++  assert.deepEqual(readProgressQueue(s, t), [item(2, 3)])
++})
++test('late failures cannot overwrite newer positions, including seeking backwards', () => {
++  const s = storage(), t = token(1)
++  const newer = { ...item(1, 20), positionSec: 2 }
++  enqueueProgress(s, t, newer)
++  enqueueProgress(s, t, item(1, 10))
++  assert.deepEqual(readProgressQueue(s, t), [newer])
++})
++test('malformed and legacy unowned data are not replayed', () => {
++  const s = storage(), t = token(1)
++  s.setItem('tgfeed_progress_queue', JSON.stringify([item()]))
++  assert.deepEqual(readProgressQueue(s, t), [])
++  for (const value of ['null', '{}', 'broken', '[null,{},1]']) {
++    s.setItem(progressQueueKey(t), value)
++    assert.deepEqual(readProgressQueue(s, t), [])
++  }
++  assert.equal(progressQueueKey('broken'), null)
++})
++test('queue is bounded and stores the latest item per video', () => {
++  const s = storage(), t = token(1)
++  for (let id = 1; id <= 205; id++) enqueueProgress(s, t, item(id, id))
++  assert.equal(readProgressQueue(s, t).length, 200)
++  assert.equal(readProgressQueue(s, t)[0].videoId, 6)
++  enqueueProgress(s, t, item(205, 300))
++  assert.equal(readProgressQueue(s, t).length, 200)
++  assert.equal(readProgressQueue(s, t).at(-1).updatedAt, 300)
++})
+diff --git a/web/vite.config.ts b/web/vite.config.ts
+index 7a2cbd4..6d4e583 100644
+--- a/web/vite.config.ts
++++ b/web/vite.config.ts
+@@ -5,6 +5,9 @@ export default defineConfig({
+   plugins: [react()],
+   server: {
+     host: '0.0.0.0',
+-    port: 5173
++    port: 5173,
++    proxy: {
++      '/api': { target: 'http://localhost:8080', changeOrigin: true }
++    }
+   }
+ })

@@ -36,7 +36,7 @@ class RateLimitInterceptor(
         response.contentType = MediaType.APPLICATION_JSON_VALUE
         response.setHeader("Retry-After", windowSeconds.toString())
         response.writer.write(
-            "{\"status\":429,\"error\":\"TOO_MANY_REQUESTS\",\"message\":\"Rate limit exceeded\",\"path\":\"${request.requestURI}\"}"
+            "{\"code\":\"TOO_MANY_REQUESTS\",\"message\":\"Rate limit exceeded\",\"timestamp\":\"${Instant.now()}\",\"path\":\"${request.requestURI}\",\"details\":null,\"status\":429,\"error\":\"TOO_MANY_REQUESTS\"}"
         )
         return false
     }

@@ -11,5 +11,6 @@ object VideoScoring {
 
     fun isCompleted(positionSec: Int, durationSec: Int?): Boolean =
         durationSec != null && durationSec > 0 &&
-            (positionSec >= kotlin.math.ceil(durationSec * 0.9).toInt() || durationSec - positionSec <= 5)
+            (positionSec >= kotlin.math.ceil(durationSec * 0.9).toInt() ||
+                (durationSec > 10 && durationSec - positionSec <= 5))
 }
