@@ -439,14 +439,21 @@ class VideoService(
         row.positionSec = position
         row.durationSec = duration
         row.maxPositionSec = maxOf(row.maxPositionSec, position)
+        if (request.watchedSec != null) {
+            row.watchedSec = maxOf(row.watchedSec ?: 0.0, request.watchedSec).coerceAtMost(86_400.0)
+        }
         row.lastOpenedAt = now
         row.updatedAt = now
-        val completedNow = VideoScoring.isCompleted(row.maxPositionSec, duration)
+        val completedNow = VideoScoring.isCompletedPlayback(row.maxPositionSec, row.watchedSec, duration)
         if (completedNow && !row.completed) row.completedAt = now
         row.completed = row.completed || completedNow
-        val percent = VideoScoring.progressPercent(row.maxPositionSec, duration) ?: 0
-        preferences.rewardProgress(user, video, row, percent)
+        val positionPercent = VideoScoring.progressPercent(row.maxPositionSec, duration) ?: 0
+        val engagementPercent = VideoScoring.watchedPercent(row.watchedSec, duration)?.coerceAtMost(positionPercent)
+            ?: positionPercent
+        preferences.rewardProgress(user, video, row, engagementPercent)
         progress.save(row)
+
+        recordInitialViewIfEligible(video, user, row, duration)
 
         if (video.durationSec == null && duration != null) {
             video.durationSec = duration
@@ -454,6 +461,22 @@ class VideoService(
             videos.save(video)
         }
         return mapper.toDto(video, user)
+    }
+
+    private fun recordInitialViewIfEligible(video: Video, user: User, row: VideoProgress, durationSec: Int?) {
+        val watchedSec = row.watchedSec ?: return
+        val videoId = requireNotNull(video.id)
+        if (!VideoScoring.hasMinimumWatch(watchedSec, durationSec)) return
+        if (views.existsByUserIdAndVideoId(user.id, videoId)) return
+
+        val decision = abuse.classifyView(user.id, videoId, durationSec, row)
+        viewEvents.save(VideoViewEvent(userId = user.id, videoId = videoId, suspicious = decision.suspicious))
+        if (decision.suspicious) return
+
+        views.save(VideoView(userId = user.id, videoId = videoId))
+        video.views += 1
+        preferences.view(user, video, false)
+        videos.save(video)
     }
 
     @Transactional

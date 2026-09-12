@@ -35,4 +35,23 @@ class VideoScoringTest {
         assertEquals(100, VideoScoring.progressPercent(40, 30))
         assertNull(VideoScoring.progressPercent(1, null))
     }
+
+    @Test
+    fun `minimum trusted watch adapts to clip duration`() {
+        assertEquals(2, VideoScoring.minimumWatchSec(2))
+        assertEquals(3, VideoScoring.minimumWatchSec(10))
+        assertEquals(5, VideoScoring.minimumWatchSec(45))
+        assertEquals(8, VideoScoring.minimumWatchSec(120))
+        assertFalse(VideoScoring.hasMinimumWatch(7.99, 120))
+        assertTrue(VideoScoring.hasMinimumWatch(8.0, 120))
+    }
+
+    @Test
+    fun `completion and engagement require real playback for current clients`() {
+        assertFalse(VideoScoring.isCompletedPlayback(120, 1.0, 120))
+        assertTrue(VideoScoring.isCompletedPlayback(120, 108.0, 120))
+        assertTrue(VideoScoring.isCompletedPlayback(26, 25.0, 30))
+        assertTrue(VideoScoring.isCompletedPlayback(90, null, 100))
+        assertEquals(50, VideoScoring.watchedPercent(15.0, 30))
+    }
 }

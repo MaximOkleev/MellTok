@@ -46,14 +46,9 @@ class AbuseProtectionService {
 
     fun classifyView(userId: Long, videoId: Long, durationSec: Int?, progress: VideoProgress?): ViewAbuseDecision {
         requireAllowed(userId, "view")
-        val watched = progress?.maxPositionSec ?: 0
-        val minimumWatchSec = when {
-            durationSec == null -> 5
-            durationSec <= 15 -> durationSec.coerceIn(1, 3)
-            durationSec <= 60 -> 5
-            else -> 8
-        }
-        if (watched < minimumWatchSec) {
+        // null marks progress created by a legacy client; keep the old fallback only for it.
+        val watched = progress?.watchedSec ?: progress?.maxPositionSec?.toDouble() ?: 0.0
+        if (!VideoScoring.hasMinimumWatch(watched, durationSec)) {
             return ViewAbuseDecision(true, "short_watch")
         }
 

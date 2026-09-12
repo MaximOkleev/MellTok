@@ -2,6 +2,7 @@ export type ProgressQueueItem = {
   videoId: number
   positionSec: number
   durationSec: number | null
+  watchedSec?: number
   updatedAt: number
   revision: string
 }
@@ -30,6 +31,7 @@ export function readProgressQueue(storage: QueueStorage, token?: string): Progre
       item != null && Number.isSafeInteger(item.videoId) && item.videoId > 0 &&
       Number.isSafeInteger(item.positionSec) && item.positionSec >= 0 &&
       (item.durationSec === null || (Number.isSafeInteger(item.durationSec) && item.durationSec > 0)) &&
+      (item.watchedSec === undefined || (Number.isFinite(item.watchedSec) && item.watchedSec >= 0)) &&
       Number.isFinite(item.updatedAt) && typeof item.revision === 'string'
     ).slice(-200)
   } catch {

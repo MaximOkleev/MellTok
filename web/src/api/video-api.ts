@@ -27,6 +27,7 @@ export type VideoDto = {
   categorySource?: string
   tagsSource?: string
   maxProgressSec?: number | null
+  watchedSec?: number | null
 }
 
 export function getVideoFeed(limit = 20, options: ApiRequestOptions = {}): Promise<VideoDto[]> {
@@ -80,12 +81,13 @@ export function saveVideoProgress(
   token: string,
   positionSec: number,
   durationSec: number | null,
+  watchedSec: number | null,
   options: Pick<ApiRequestOptions, 'headers' | 'signal'> = {}
 ): Promise<VideoDto> {
   return apiClient.request<VideoDto>('POST', `/api/videos/${videoId}/progress`, {
     ...options,
     token,
-    body: { positionSec, durationSec }
+    body: { positionSec, durationSec, watchedSec }
   })
 }
 

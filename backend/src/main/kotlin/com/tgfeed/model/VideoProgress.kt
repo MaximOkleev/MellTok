@@ -32,6 +32,9 @@ class VideoProgress(
     @Column(name = "max_position_sec", nullable = false)
     var maxPositionSec: Int = 0,
 
+    @Column(name = "watched_sec")
+    var watchedSec: Double? = null,
+
     @Column(nullable = false)
     var completed: Boolean = false,
 

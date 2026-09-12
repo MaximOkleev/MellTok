@@ -51,6 +51,8 @@ data class VideoDto(
     val progressPercent: Int? = null,
     @field:Schema(description = "Максимальная достигнутая позиция просмотра в секундах", nullable = true, example = "18")
     val maxProgressSec: Int? = null,
+    @field:Schema(description = "Фактически проигранное время без перемоток и буферизации", nullable = true, example = "14")
+    val watchedSec: Double? = null,
     @field:Schema(description = "Длительность видео в секундах", nullable = true, example = "31")
     val durationSec: Int?,
     @field:Schema(description = "Категория видео", nullable = true, maxLength = 50, example = "Животные")
@@ -122,7 +124,11 @@ data class VideoProgressRequest(
     @field:Schema(description = "Длительность видео в секундах", nullable = true, minimum = "1", maximum = "86400", example = "42")
     @field:Min(1)
     @field:Max(86400)
-    val durationSec: Int? = null
+    val durationSec: Int? = null,
+    @field:Schema(description = "Монотонное фактически проигранное время без перемоток", nullable = true, minimum = "0", maximum = "86400", example = "14")
+    @field:DecimalMin("0.0")
+    @field:DecimalMax("86400.0")
+    val watchedSec: Double? = null
 )
 
 @Schema(description = "Запрос создания жалобы на видео")

@@ -60,7 +60,7 @@ class AdminStatsService(
             .map { (name, categoryVideos) ->
                 val categoryDtos = categoryVideos.mapNotNull { dtos[it.id] }
                 val percentages = categoryVideos.flatMap { video ->
-                    progressRows[video.id].orEmpty().mapNotNull { VideoScoring.progressPercent(it.maxPositionSec, it.durationSec ?: video.durationSec) }
+                    progressRows[video.id].orEmpty().mapNotNull { watchedPercent(it, it.durationSec ?: video.durationSec) }
                 }
                 CategoryAnalyticsDto(
                     name = name,
@@ -235,7 +235,7 @@ class AdminStatsService(
     private fun funnelStats(now: Instant, rows: List<com.tgfeed.model.VideoProgress>, likesCount: Long, favoritesCount: Long): FunnelStatsDto =
         FunnelStatsDto(
             shown = impressions.countByShownAtAfter(now.minus(30, ChronoUnit.DAYS)),
-            playbackStarted = rows.count { it.maxPositionSec > 0 }.toLong(),
+            playbackStarted = rows.count { (it.watchedSec ?: it.maxPositionSec.toDouble()) > 0.0 }.toLong(),
             watched25 = rows.count { progressPercent(it) >= 25 }.toLong(),
             watched50 = rows.count { progressPercent(it) >= 50 }.toLong(),
             watched90 = rows.count { progressPercent(it) >= 90 }.toLong(),
@@ -250,7 +250,7 @@ class AdminStatsService(
         val byVideo = rows.associateBy { it.id }
         return progressRows.groupBy { byVideo[it.videoId]?.category?.trim()?.ifBlank { "Без категории" } ?: "Без категории" }
             .map { (category, items) ->
-                val total = items.sumOf { it.maxPositionSec.toLong() }
+                val total = items.sumOf { (it.watchedSec ?: it.maxPositionSec.toDouble()).toLong() }
                 CategoryWatchTimeDto(
                     name = category,
                     averageWatchTimeSec = if (items.isEmpty()) 0.0 else total.toDouble() / items.size,
@@ -319,7 +319,11 @@ class AdminStatsService(
     }
 
     private fun progressPercent(row: com.tgfeed.model.VideoProgress): Int =
-        VideoScoring.progressPercent(row.maxPositionSec, row.durationSec) ?: 0
+        watchedPercent(row, row.durationSec) ?: 0
+
+    private fun watchedPercent(row: com.tgfeed.model.VideoProgress, durationSec: Int?): Int? =
+        VideoScoring.watchedPercent(row.watchedSec, durationSec)
+            ?: VideoScoring.progressPercent(row.maxPositionSec, durationSec)
 
     private fun percent(part: Long, total: Long): Double =
         if (total <= 0) 0.0 else ((part * 1000.0 / total).roundToLong() / 10.0)

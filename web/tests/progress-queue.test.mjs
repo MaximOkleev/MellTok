@@ -19,7 +19,7 @@ try {
 const { progressQueueKey, readProgressQueue, enqueueProgress, acknowledgeProgress } =
   await import(`data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`)
 const token = (id, exp = 100) => `header.${Buffer.from(JSON.stringify({ userId: id, exp })).toString('base64url')}.signature`
-const item = (videoId = 1, updatedAt = 1) => ({ videoId, updatedAt, positionSec: 10, durationSec: 60, revision: `${videoId}:${updatedAt}` })
+const item = (videoId = 1, updatedAt = 1) => ({ videoId, updatedAt, positionSec: 10, durationSec: 60, watchedSec: 5, revision: `${videoId}:${updatedAt}` })
 function storage() {
   const data = new Map()
   return { getItem: (key) => data.get(key) ?? null, setItem: (key, value) => data.set(key, value) }
@@ -63,6 +63,13 @@ test('malformed and legacy unowned data are not replayed', () => {
     assert.deepEqual(readProgressQueue(s, t), [])
   }
   assert.equal(progressQueueKey('broken'), null)
+})
+test('owned queue entries from before watched-time tracking remain replayable', () => {
+  const s = storage(), t = token(1)
+  const legacy = { ...item() }
+  delete legacy.watchedSec
+  s.setItem(progressQueueKey(t), JSON.stringify([legacy]))
+  assert.deepEqual(readProgressQueue(s, t), [legacy])
 })
 test('queue is bounded and stores the latest item per video', () => {
   const s = storage(), t = token(1)

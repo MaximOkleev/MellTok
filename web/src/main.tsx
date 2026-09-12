@@ -30,6 +30,7 @@ import { getVideoReports, reportVideo, resolveVideoReport } from './api/report-a
 import { searchVideos } from './api/search-api'
 import { nextShortsBatch } from './api/shorts-pagination'
 import { playbackRates, readPlayerSettings, savePlayerSettings } from './api/player-settings'
+import { advancePlayback, minimumWatchSeconds, playbackSample, type PlaybackSample } from './api/playback-tracker'
 import {
   getFavoriteVideos,
   getContinueWatchingVideos,
@@ -40,7 +41,6 @@ import {
   getWatchHistory,
   getVideosByCategory,
   getVideosByTag,
-  recordVideoView,
   removeVideoFromHistory,
   saveVideoProgress as saveVideoProgressRequest,
   toggleVideoFavorite,
@@ -188,6 +188,7 @@ type Video = {
   categorySource?: string
   tagsSource?: string
   maxProgressSec?: number | null
+  watchedSec?: number | null
 }
 
 type VideoPage = {
@@ -590,8 +591,8 @@ function App() {
   const shortsModeRef = useRef(false)
   const progressSaveAtRef = useRef<Map<number, number>>(new Map())
   const progressPayloadRef = useRef<Map<number, string>>(new Map())
-  const viewedSentRef = useRef<Set<number>>(new Set())
-  const viewTimerRef = useRef<number | null>(null)
+  const watchedSecondsRef = useRef<Map<number, number>>(new Map())
+  const playbackSamplesRef = useRef<Map<number, PlaybackSample>>(new Map())
   const undoToastTimerRef = useRef<number | null>(null)
   const optimisticActionIdsRef = useRef<Set<string>>(new Set())
   const feedAbortRef = useRef<AbortController | null>(null)
@@ -684,7 +685,8 @@ function App() {
   }, [])
 
   useEffect(() => {
-    viewedSentRef.current.clear()
+    watchedSecondsRef.current.clear()
+    playbackSamplesRef.current.clear()
     progressPayloadRef.current.clear()
     progressSaveAtRef.current.clear()
     setQueuedProgressCount(queuedProgress(auth?.token).length)
@@ -816,10 +818,12 @@ function App() {
       const durationSec = Number.isFinite(player.duration) && player.duration > 0
           ? Math.round(player.duration)
           : video.durationSec
+      trackPlayback(video.id, player)
+      const watchedSec = Math.min(86400, Math.max(0, watchedSecondsRef.current.get(video.id) ?? video.watchedSec ?? 0))
 
       void api(`/api/videos/${video.id}/progress`, {
         method: 'POST',
-        body: JSON.stringify({ positionSec, durationSec }),
+        body: JSON.stringify({ positionSec, durationSec, watchedSec }),
         keepalive: true
       }, token).catch(() => undefined)
     }
@@ -827,7 +831,8 @@ function App() {
     const handleVisibilityChange = (): void => {
       const player = videoRef.current
       if (document.visibilityState === 'hidden') {
-        clearViewTimer()
+        if (player && selectedVideoRef.current) trackPlayback(selectedVideoRef.current.id, player)
+        clearPlaybackTracking()
         if (player && !player.paused) {
           pausedByVisibilityRef.current = true
           if (shortsModeRef.current) suppressShortsPauseRef.current = true
@@ -849,7 +854,6 @@ function App() {
   }, [])
 
   useEffect(() => () => {
-    if (viewTimerRef.current != null) window.clearTimeout(viewTimerRef.current)
     feedAbortRef.current?.abort()
     shortsRequestRef.current?.abort()
   }, [])
@@ -884,7 +888,7 @@ function App() {
         if (shortsPausedByUser) {
           player.pause()
         } else {
-          void player.play().then(() => scheduleView(player)).catch(() => undefined)
+          void player.play().then(() => beginPlaybackTracking(player)).catch(() => undefined)
         }
       } else {
         player.pause()
@@ -1072,7 +1076,7 @@ function App() {
         const current = queuedProgress(token).find((row) => row.videoId === item.videoId)
         if (current?.revision !== item.revision) continue
         try {
-          await saveVideoProgressRequest(item.videoId, token, item.positionSec, item.durationSec)
+          await saveVideoProgressRequest(item.videoId, token, item.positionSec, item.durationSec, item.watchedSec ?? null)
         } catch (err) {
           // Deleted/unavailable videos must not block every later queue item.
           if (!isApiError(err) || ![400, 403, 404].includes(err.status)) throw err
@@ -1109,9 +1113,13 @@ function App() {
     const durationSec = duration != null && Number.isFinite(duration) && duration > 0
         ? Math.round(duration)
         : null
+    const selectedWatchedSec = selectedVideoRef.current?.id === videoId
+        ? selectedVideoRef.current.watchedSec ?? 0
+        : 0
+    const watchedSec = Math.min(86400, Math.max(0, watchedSecondsRef.current.get(videoId) ?? selectedWatchedSec))
     const now = Date.now()
     const previousSaveAt = progressSaveAtRef.current.get(videoId) ?? 0
-    const payloadKey = `${positionSec}:${durationSec ?? ''}`
+    const payloadKey = `${positionSec}:${durationSec ?? ''}:${watchedSec}`
 
     if (!force && now - previousSaveAt < 5000) return
     if (force && progressPayloadRef.current.get(videoId) === payloadKey) return
@@ -1119,7 +1127,7 @@ function App() {
     progressSaveAtRef.current.set(videoId, now)
     progressPayloadRef.current.set(videoId, payloadKey)
 
-    const queueItem = { videoId, positionSec, durationSec, updatedAt: now, revision: `${now}-${Math.random()}` }
+    const queueItem = { videoId, positionSec, durationSec, watchedSec, updatedAt: now, revision: `${now}-${Math.random()}` }
     const queued = enqueueProgress(localStorage, token, queueItem)
     if (!navigator.onLine) {
       setNetworkStatus({ online: false, retrying: false, message: queued ? 'Соединение потеряно. Прогресс сохранён локально.' : 'Не удалось сохранить прогресс: сеть и локальное хранилище недоступны.' })
@@ -1128,12 +1136,10 @@ function App() {
     }
 
     try {
-      const updated = await saveVideoProgressRequest(videoId, token, positionSec, durationSec)
+      const updated = await saveVideoProgressRequest(videoId, token, positionSec, durationSec, watchedSec)
       acknowledgeProgress(localStorage, token, queueItem)
       if (authTokenRef.current !== token) return
-      const knownDuration = updated.durationSec ?? durationSec
-      const minimumWatch = knownDuration == null ? 5 : knownDuration <= 15 ? Math.min(3, knownDuration) : knownDuration <= 60 ? 5 : 8
-      if (positionSec >= minimumWatch) sendView(videoId)
+      watchedSecondsRef.current.set(videoId, Math.max(watchedSec, updated.watchedSec ?? 0))
       setQueuedProgressCount(queuedProgress(token).length)
 
       setVideos((current) => {
@@ -1158,56 +1164,42 @@ function App() {
     }
   }
 
-  function clearViewTimer(): void {
-    if (viewTimerRef.current == null) return
-    window.clearTimeout(viewTimerRef.current)
-    viewTimerRef.current = null
+  function clearPlaybackTracking(videoId = selectedVideoRef.current?.id): void {
+    if (videoId != null) playbackSamplesRef.current.delete(videoId)
   }
 
-  function sendView(videoId: number): void {
-    const token = authTokenRef.current
-    if (document.visibilityState === 'hidden') return
-    if (!token || viewedSentRef.current.has(videoId)) return
-
-    viewedSentRef.current.add(videoId)
-
-    void recordVideoView(videoId, token)
-        .then((updated) => {
-          if (authTokenRef.current !== token) return
-          setVideos((current) =>
-              current.map((video) => video.id === videoId ? { ...video, ...updated } : video)
-          )
-        })
-        .catch(() => {
-          viewedSentRef.current.delete(videoId)
-        })
-  }
-
-  function scheduleView(player: HTMLVideoElement): void {
+  function beginPlaybackTracking(player: HTMLVideoElement): void {
     const video = selectedVideoRef.current
     if (document.visibilityState === 'hidden') return
-    if (!video || !authTokenRef.current || viewedSentRef.current.has(video.id)) return
+    if (!video || !authTokenRef.current) return
+    if (!watchedSecondsRef.current.has(video.id)) {
+      watchedSecondsRef.current.set(video.id, video.watchedSec ?? 0)
+    }
+    playbackSamplesRef.current.set(video.id, playbackSample(player.currentTime))
+  }
 
-    clearViewTimer()
-    const duration = Number.isFinite(player.duration) && player.duration > 0
-        ? player.duration
-        : video.durationSec
-    const thresholdMs = (duration == null ? 5 : duration <= 15 ? Math.min(3, duration) : duration <= 60 ? 5 : 8) * 1000
+  function trackPlayback(videoId: number, player: HTMLVideoElement): { before: number; after: number } {
+    const previous = playbackSamplesRef.current.get(videoId)
+    const advanced = advancePlayback(previous, player.currentTime, performance.now(), player.playbackRate)
+    playbackSamplesRef.current.set(videoId, advanced.sample)
+    const baseline = watchedSecondsRef.current.get(videoId) ?? selectedVideoRef.current?.watchedSec ?? 0
+    if (advanced.watchedDeltaSec <= 0) return { before: baseline, after: baseline }
+    const after = baseline + advanced.watchedDeltaSec
+    watchedSecondsRef.current.set(videoId, after)
+    return { before: baseline, after }
+  }
 
-    viewTimerRef.current = window.setTimeout(() => {
-      viewTimerRef.current = null
-      if (document.visibilityState === 'visible' && !player.paused && selectedVideoRef.current?.id === video.id) {
-        void saveVideoProgress(video.id, player.currentTime, player.duration, true)
-      }
-    }, thresholdMs)
+  function resetPlaybackAfterSeek(videoId: number, player: HTMLVideoElement): void {
+    playbackSamplesRef.current.set(videoId, playbackSample(player.currentTime))
   }
 
   function flushCurrentVideo(): void {
     const player = videoRef.current
     const currentVideo = selectedVideoRef.current
 
-    clearViewTimer()
     if (!player || !currentVideo) return
+    if (document.visibilityState === 'visible') trackPlayback(currentVideo.id, player)
+    clearPlaybackTracking(currentVideo.id)
 
     if (shortsMode) suppressShortsPauseRef.current = true
     player.pause()
@@ -1375,7 +1367,8 @@ function App() {
     saveAuth(null)
     setAuth(null)
     setStats(null)
-    viewedSentRef.current.clear()
+    watchedSecondsRef.current.clear()
+    playbackSamplesRef.current.clear()
     setMessage('Сессия очищена.')
     setError('')
     void loadFeed(null)
@@ -2626,7 +2619,10 @@ function App() {
                                           return
                                         }
                                         setShortsPausedByUser(false)
-                                        scheduleView(event.currentTarget)
+                                        beginPlaybackTracking(event.currentTarget)
+                                      }}
+                                      onSeeking={(event) => {
+                                        if (isActive) resetPlaybackAfterSeek(video.id, event.currentTarget)
                                       }}
                                       onTimeUpdate={(event) => {
                                         if (!isActive) return
@@ -2635,20 +2631,24 @@ function App() {
                                         const duration = Number.isFinite(player.duration) && player.duration > 0
                                             ? player.duration
                                             : video.durationSec
+                                        const tracked = trackPlayback(video.id, player)
                                         if (player.currentTime > 0) {
-                                          void saveVideoProgress(video.id, player.currentTime, duration, false)
+                                          const threshold = minimumWatchSeconds(duration)
+                                          const crossedViewThreshold = tracked.before < threshold && tracked.after >= threshold
+                                          void saveVideoProgress(video.id, player.currentTime, duration, crossedViewThreshold)
                                         }
                                       }}
                                       onPause={(event) => {
                                         if (!isActive) return
+                                        trackPlayback(video.id, event.currentTarget)
                                         if (suppressShortsPauseRef.current) {
                                           suppressShortsPauseRef.current = false
                                         } else if (pausedByVisibilityRef.current) {
-                                          clearViewTimer()
+                                          // Visibility handling resumes playback without marking a user pause.
                                         } else if (!event.currentTarget.ended) {
                                           setShortsPausedByUser(true)
                                         }
-                                        clearViewTimer()
+                                        clearPlaybackTracking(video.id)
                                         if (document.visibilityState === 'visible') {
                                           void saveVideoProgress(video.id, event.currentTarget.currentTime, event.currentTarget.duration, true)
                                         }
@@ -2656,7 +2656,8 @@ function App() {
                                       onEnded={(event) => {
                                         if (!isActive) return
                                         if (document.visibilityState === 'hidden') return
-                                        clearViewTimer()
+                                        trackPlayback(video.id, event.currentTarget)
+                                        clearPlaybackTracking(video.id)
                                         void saveVideoProgress(video.id, event.currentTarget.duration, event.currentTarget.duration, true)
                                         moveShort(1)
                                       }}
@@ -2788,7 +2789,10 @@ function App() {
                             event.currentTarget.pause()
                             return
                           }
-                          scheduleView(event.currentTarget)
+                          beginPlaybackTracking(event.currentTarget)
+                        }}
+                        onSeeking={(event: React.SyntheticEvent<HTMLVideoElement>) => {
+                          resetPlaybackAfterSeek(selectedVideo.id, event.currentTarget)
                         }}
                         onTimeUpdate={(event: React.SyntheticEvent<HTMLVideoElement>) => {
                           if (document.visibilityState === 'hidden') return
@@ -2797,9 +2801,12 @@ function App() {
                               ? player.duration
                               : selectedVideo.durationSec
                           const position = player.currentTime
+                          const tracked = trackPlayback(selectedVideo.id, player)
 
                           if (position > 0) {
-                            void saveVideoProgress(selectedVideo.id, position, duration, false)
+                            const threshold = minimumWatchSeconds(duration)
+                            const crossedViewThreshold = tracked.before < threshold && tracked.after >= threshold
+                            void saveVideoProgress(selectedVideo.id, position, duration, crossedViewThreshold)
 
                             if (duration && duration > 0) {
                               const progressPercent = Math.min(100, Math.floor((position / duration) * 100))
@@ -2814,7 +2821,8 @@ function App() {
                           }
                         }}
                         onPause={(event: React.SyntheticEvent<HTMLVideoElement>) => {
-                          clearViewTimer()
+                          trackPlayback(selectedVideo.id, event.currentTarget)
+                          clearPlaybackTracking(selectedVideo.id)
                           if (document.visibilityState === 'visible') {
                             void saveVideoProgress(
                                 selectedVideo.id,
@@ -2826,7 +2834,8 @@ function App() {
                         }}
                         onEnded={(event: React.SyntheticEvent<HTMLVideoElement>) => {
                           if (document.visibilityState === 'hidden') return
-                          clearViewTimer()
+                          trackPlayback(selectedVideo.id, event.currentTarget)
+                          clearPlaybackTracking(selectedVideo.id)
                           void saveVideoProgress(
                               selectedVideo.id,
                               event.currentTarget.duration,
