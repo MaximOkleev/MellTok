@@ -19,6 +19,10 @@ export function loginUser(username: string, password: string): Promise<AuthRespo
   })
 }
 
+export function deleteOwnAccount(token: string): Promise<void> {
+  return apiClient.request<void>('DELETE', '/api/auth/me', { token })
+}
+
 export function changeUserPassword(token: string, oldPassword: string, newPassword: string): Promise<AuthResponse> {
   return apiClient.request<AuthResponse>('POST', '/api/auth/change-password', {
     token,
@@ -32,4 +36,3 @@ export function saveOnboardingInterests(token: string, interests: string[]): Pro
     body: { interests }
   })
 }
-

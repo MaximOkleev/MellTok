@@ -26,6 +26,13 @@ class AuthController(private val authService: AuthService) {
     fun me(@RequestHeader("Authorization", required = false) authorization: String?): CurrentUserDto =
         authService.currentUser(authorization)
 
+    @Operation(summary = "Удалить свой аккаунт", operationId = "deleteOwnAccount")
+    @DeleteMapping("/me")
+    @ResponseStatus(org.springframework.http.HttpStatus.NO_CONTENT)
+    fun deleteOwnAccount(@RequestHeader("Authorization", required = false) authorization: String?) {
+        authService.deleteOwnAccount(authorization)
+    }
+
     @Operation(summary = "Сменить пароль", operationId = "changePassword")
     @PostMapping("/change-password")
     fun changePassword(

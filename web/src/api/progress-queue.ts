@@ -37,20 +37,30 @@ export function readProgressQueue(storage: QueueStorage, token?: string): Progre
   }
 }
 
-export function enqueueProgress(storage: QueueStorage, token: string, item: ProgressQueueItem): void {
+export function enqueueProgress(storage: QueueStorage, token: string, item: ProgressQueueItem): boolean {
   const key = progressQueueKey(token)
-  if (!key) return
+  if (!key) return false
   const queue = readProgressQueue(storage, token)
-  if (queue.some((row) => row.videoId === item.videoId && row.updatedAt > item.updatedAt)) return
-  storage.setItem(key, JSON.stringify([...queue.filter((row) => row.videoId !== item.videoId), item].slice(-200)))
+  if (queue.some((row) => row.videoId === item.videoId && row.updatedAt > item.updatedAt)) return true
+  return writeQueue(storage, key, [...queue.filter((row) => row.videoId !== item.videoId), item].slice(-200))
 }
 
-export function acknowledgeProgress(storage: QueueStorage, token: string, item: ProgressQueueItem): void {
+export function acknowledgeProgress(storage: QueueStorage, token: string, item: ProgressQueueItem): boolean {
   const key = progressQueueKey(token)
-  if (!key) return
+  if (!key) return false
   // Re-read: a newer position or a different video may have been queued in flight.
   const queue = readProgressQueue(storage, token)
-  storage.setItem(key, JSON.stringify(queue.filter((row) =>
+  return writeQueue(storage, key, queue.filter((row) =>
     row.videoId !== item.videoId || row.revision !== item.revision
-  )))
+  ))
+}
+
+function writeQueue(storage: QueueStorage, key: string, items: ProgressQueueItem[]): boolean {
+  try {
+    storage.setItem(key, JSON.stringify(items))
+    return true
+  } catch {
+    // Online saves must still be attempted when local persistence fails.
+    return false
+  }
 }

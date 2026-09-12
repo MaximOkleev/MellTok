@@ -73,3 +73,9 @@ test('queue is bounded and stores the latest item per video', () => {
   assert.equal(readProgressQueue(s, t).length, 200)
   assert.equal(readProgressQueue(s, t).at(-1).updatedAt, 300)
 })
+
+test('queue operations report storage quota failures without throwing', () => {
+  const broken = { getItem: () => null, setItem: () => { throw new DOMException('Full', 'QuotaExceededError') } }
+  assert.equal(enqueueProgress(broken, token(1), item()), false)
+  assert.equal(acknowledgeProgress(broken, token(1), item()), false)
+})

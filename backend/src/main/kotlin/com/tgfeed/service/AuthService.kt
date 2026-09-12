@@ -196,13 +196,25 @@ class AuthService(
 
     @Transactional
     fun deleteUser(authHeader: String?, userId: Long) {
-        val admin = lockAdminMutation(authHeader)
-        if (admin.id == userId) throw ConflictException("You cannot delete yourself")
+        lockAdminMutation(authHeader)
         val user = userRepository.findById(userId).orElseThrow { NotFoundException("User not found") }
         entityManager.refresh(user, LockModeType.PESSIMISTIC_WRITE)
         protectLastAdmin(user)
         userDataService.deleteUserData(userId)
         userRepository.deleteById(userId)
+    }
+
+    @Transactional
+    fun deleteOwnAccount(authHeader: String?) {
+        val current = requireUser(authHeader)
+        checkNotNull(adminGuard.lockGuard()) { "Admin guard migration has not been applied" }
+        entityManager.detach(current)
+        val user = requireUser(authHeader)
+        entityManager.refresh(user, LockModeType.PESSIMISTIC_WRITE)
+        requireUser(authHeader)
+        protectLastAdmin(user)
+        userDataService.deleteUserData(user.id)
+        userRepository.delete(user)
     }
 
     private fun lockAdminMutation(authHeader: String?): User {

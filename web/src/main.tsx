@@ -23,7 +23,7 @@ import {
   updateVideoMetadata,
   updateVideoStatus
 } from './api/admin-api'
-import { changeUserPassword, loginUser, registerUser, saveOnboardingInterests } from './api/auth-api'
+import { deleteOwnAccount, changeUserPassword, loginUser, registerUser, saveOnboardingInterests } from './api/auth-api'
 import { apiErrorFromResponse, getUserErrorMessage } from './api/errors'
 import { getRecommendedVideos } from './api/recommendation-api'
 import { getVideoReports, reportVideo, resolveVideoReport } from './api/report-api'
@@ -570,7 +570,7 @@ function App() {
   const [shortsMode, setShortsMode] = useState(false)
   const [shortsPausedByUser, setShortsPausedByUser] = useState(false)
   const [shortsLoading, setShortsLoading] = useState(false)
-  const [shortsHasMore, setShortsHasMore] = useState(true)
+  const [shortsHasMore, setShortsHasMore] = useState(false)
   const [shortsLoadError, setShortsLoadError] = useState('')
   const shortsPageRef = useRef(0)
   const shortsRequestRef = useRef<AbortController | null>(null)
@@ -664,7 +664,9 @@ function App() {
   authTokenRef.current = auth?.token
 
   useEffect(() => {
-    const handleAuthExpired = () => {
+    const handleAuthExpired = (event: Event) => {
+      const token = (event as CustomEvent<{ token?: string }>).detail?.token
+      if (!token || token !== authTokenRef.current || token !== readAuth()?.token) return
       authTokenRef.current = undefined
       saveAuth(null)
       setAuth(null)
@@ -904,7 +906,8 @@ function App() {
       source: VideoCollectionSource,
       nextMode: FeedMode,
       emptyMessage: string,
-      tokenOverride?: string | null
+      tokenOverride?: string | null,
+      allowCataloguePagination = false
   ): Promise<void> {
     flushCurrentVideo()
     resetShortsPagination()
@@ -931,6 +934,7 @@ function App() {
       setSelectedId(nextVideos[0]?.id ?? null)
       setSelectedVideos([])
       setFeedMode(nextMode)
+      setShortsHasMore(allowCataloguePagination)
       setSearchPage(Array.isArray(data) ? 0 : data.page)
       setSearchHasMore(Array.isArray(data) ? false : data.hasMore)
 
@@ -960,7 +964,7 @@ function App() {
     shortsPageRef.current = 0
     shortsAdvanceFromRef.current = null
     setShortsLoading(false)
-    setShortsHasMore(true)
+    setShortsHasMore(false)
     setShortsLoadError('')
   }
 
@@ -1020,7 +1024,8 @@ function App() {
         auth?.role === 'ADMIN'
             ? 'Лента пока пустая. Откройте «Контент-центр» и запустите импорт.'
             : 'Лента пока пустая.',
-        tokenOverride
+        tokenOverride,
+        !hasSearch
     )
   }
 
@@ -1115,9 +1120,9 @@ function App() {
     progressPayloadRef.current.set(videoId, payloadKey)
 
     const queueItem = { videoId, positionSec, durationSec, updatedAt: now, revision: `${now}-${Math.random()}` }
-    enqueueProgress(localStorage, token, queueItem)
+    const queued = enqueueProgress(localStorage, token, queueItem)
     if (!navigator.onLine) {
-      setNetworkStatus({ online: false, retrying: false, message: 'Соединение потеряно. Прогресс сохранён локально.' })
+      setNetworkStatus({ online: false, retrying: false, message: queued ? 'Соединение потеряно. Прогресс сохранён локально.' : 'Не удалось сохранить прогресс: сеть и локальное хранилище недоступны.' })
       setQueuedProgressCount(queuedProgress(token).length)
       return
     }
@@ -1374,6 +1379,27 @@ function App() {
     setMessage('Сессия очищена.')
     setError('')
     void loadFeed(null)
+  }
+
+  async function deleteMyAccount(): Promise<void> {
+    if (!auth?.token || busy) return
+    if (!window.confirm('Удалить свой аккаунт навсегда? История, избранное и настройки будут удалены. Отменить это действие нельзя.')) return
+    const token = auth.token
+    setBusy(true)
+    setError('')
+    try {
+      await deleteOwnAccount(token)
+      if (authTokenRef.current !== token) return
+      authTokenRef.current = undefined
+      logout()
+      setMessage('Ваш аккаунт удалён.')
+    } catch (err) {
+      setError(isApiError(err) && err.status === 409
+        ? 'Нельзя удалить последнего администратора. Сначала назначьте другого администратора.'
+        : getUserErrorMessage(err, 'Не удалось удалить аккаунт'))
+    } finally {
+      setBusy(false)
+    }
   }
 
   async function changePassword(): Promise<void> {
@@ -1984,7 +2010,14 @@ function App() {
     if (!ok) return
 
     try {
+      const deletingSelf = adminUsers.find((user) => user.id === userId)?.username === auth.username
       await deleteUserRequest(auth.token, userId)
+      if (deletingSelf) {
+        authTokenRef.current = undefined
+        logout()
+        setMessage('Ваш аккаунт удалён.')
+        return
+      }
 
       setAdminUsers((current) => current.filter((user) => user.id !== userId))
       await loadStats(auth.token)
@@ -2019,6 +2052,7 @@ function App() {
   }
 
   async function loadAdminVideos(issue = adminIssue, status = ''): Promise<void> {
+    resetShortsPagination()
     if (!auth?.token || auth.role !== 'ADMIN') return
     setBusy(true)
     setError('')
@@ -2080,6 +2114,7 @@ function App() {
   }
 
   async function loadQuickCategory(category: string): Promise<void> {
+    resetShortsPagination()
     flushCurrentVideo()
     setBulkFilterCategory(category)
     setBusy(true)
@@ -2102,6 +2137,7 @@ function App() {
   }
 
   async function loadQuickTag(tag: string): Promise<void> {
+    resetShortsPagination()
     flushCurrentVideo()
     setBulkFilterTag(tag)
     setBusy(true)
@@ -2124,6 +2160,7 @@ function App() {
   }
 
   async function loadVideosByCategory(): Promise<void> {
+    resetShortsPagination()
     const category = bulkFilterCategory.trim()
     if (!category) {
       setError('Введите категорию для поиска.')
@@ -2151,6 +2188,7 @@ function App() {
   }
 
   async function loadVideosByTag(): Promise<void> {
+    resetShortsPagination()
     const tag = bulkFilterTag.trim()
     if (!tag) {
       setError('Введите тег для поиска.')
@@ -2447,6 +2485,9 @@ function App() {
 
                     <button className="btn btn-secondary" type="button" onClick={() => void changePassword()} disabled={busy}>
                       Изменить пароль
+                    </button>
+                    <button className="btn btn-danger" type="button" onClick={() => void deleteMyAccount()} disabled={busy}>
+                      Удалить мой аккаунт
                     </button>
                   </div>
                 </div>

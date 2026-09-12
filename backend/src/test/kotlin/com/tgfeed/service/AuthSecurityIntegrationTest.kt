@@ -6,11 +6,15 @@ import com.tgfeed.model.AdminGuard
 import com.tgfeed.model.UserRole
 import com.tgfeed.repository.AdminGuardRepository
 import com.tgfeed.repository.UserRepository
+import com.tgfeed.repository.UserPreferenceRepository
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc
+import org.springframework.test.web.servlet.MockMvc
+import org.springframework.test.web.servlet.delete
 import java.util.Base64
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -19,10 +23,13 @@ import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
 @SpringBootTest
+@AutoConfigureMockMvc
 class AuthSecurityIntegrationTest @Autowired constructor(
     private val auth: AuthService,
     private val users: UserRepository,
-    private val guard: AdminGuardRepository
+    private val guard: AdminGuardRepository,
+    private val mvc: MockMvc,
+    private val preferences: UserPreferenceRepository
 ) {
     @BeforeEach
     fun prepare() {
@@ -87,6 +94,53 @@ class AuthSecurityIntegrationTest @Autowired constructor(
         auth.updateUserRole(token, second, "ADMIN")
         auth.deleteUser(token, second)
         assertFalse(users.existsById(second))
+        assertEquals(1L, users.countByRole(UserRole.ADMIN))
+    }
+
+    @Test
+    fun `user can delete own account through API and token is revoked`() {
+        val (id, token) = account("self-delete")
+        val (otherId, otherToken) = account("keep-other")
+        auth.onboarding(token, listOf("Music", "Sport", "Games"))
+        assertFalse(preferences.findAllByUserIdOrderByScoreDesc(id).isEmpty())
+        mvc.delete("/api/auth/me").andExpect { status { isUnauthorized() } }
+        mvc.delete("/api/auth/me") {
+            header("Authorization", token)
+        }.andExpect { status { isNoContent() } }
+        assertFalse(users.existsById(id))
+        assertTrue(preferences.findAllByUserIdOrderByScoreDesc(id).isEmpty())
+        assertThrows(UnauthorizedException::class.java) { auth.requireUser(token) }
+        assertEquals(otherId, auth.requireUser(otherToken).id)
+    }
+
+    @Test
+    fun `last administrator cannot delete own account through API`() {
+        val (id, token) = account("last-self-admin", true)
+        mvc.delete("/api/auth/me") {
+            header("Authorization", token)
+        }.andExpect { status { isConflict() } }
+        assertTrue(users.existsById(id))
+    }
+
+    @Test
+    fun `admin can delete self through admin endpoint when another admin remains`() {
+        val (id, token) = account("self-admin", true)
+        account("remaining-admin", true)
+        auth.deleteUser(token, id)
+        assertFalse(users.existsById(id))
+        assertEquals(1L, users.countByRole(UserRole.ADMIN))
+    }
+
+    @Test
+    fun `concurrent self deletions preserve the last administrator`() {
+        val (_, firstToken) = account("self-race-first", true)
+        val (_, secondToken) = account("self-race-second", true)
+        val outcomes = concurrently(
+            { auth.deleteOwnAccount(firstToken) },
+            { auth.deleteOwnAccount(secondToken) }
+        )
+        assertEquals(1, outcomes.count { it == null })
+        assertEquals(1, outcomes.count { it is ConflictException })
         assertEquals(1L, users.countByRole(UserRole.ADMIN))
     }
 
