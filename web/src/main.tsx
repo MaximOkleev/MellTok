@@ -12,6 +12,7 @@ import {
   deleteUser as deleteUserRequest,
   deleteVideo as deleteVideoRequest,
   getAdminStats,
+  getAdminMediaVideo,
   getAdminUsers,
   getAdminVideos,
   getSystemDiagnostics,
@@ -26,7 +27,7 @@ import {
 import { deleteOwnAccount, changeUserPassword, loginUser, registerUser, saveOnboardingInterests } from './api/auth-api'
 import { apiErrorFromResponse, getUserErrorMessage } from './api/errors'
 import { getRecommendedVideos } from './api/recommendation-api'
-import { getVideoReports, reportVideo, resolveVideoReport } from './api/report-api'
+import { getVideoReports, reportVideo, resolveVideoReport, restoreReportedVideo as restoreReportedVideoRequest } from './api/report-api'
 import { searchVideos } from './api/search-api'
 import { nextShortsBatch } from './api/shorts-pagination'
 import { playbackRates, readPlayerSettings, savePlayerSettings } from './api/player-settings'
@@ -240,6 +241,7 @@ type VideoReport = {
   createdAt: string
   videoCaption?: string | null
   videoPreviewUrl?: string | null
+  videoStatus?: string | null
   videoCategory?: string | null
   videoTags?: string | null
 }
@@ -1828,18 +1830,13 @@ function App() {
   async function openReportedVideo(videoId: number): Promise<void> {
     setShowReports(false)
 
-    const alreadyLoaded = videos.find((video) => video.id === videoId)
-    if (alreadyLoaded) {
-      selectVideo(videoId)
-      return
-    }
-
     setBusy(true)
     setError('')
     setMessage('')
 
     try {
-      const video = await getVideoById(videoId, { token: auth?.token })
+      if (!auth?.token || auth.role !== 'ADMIN') return
+      const video = await getAdminMediaVideo(auth.token, videoId)
       flushCurrentVideo()
       setVideos([video])
       setSelectedId(video.id)
@@ -1847,6 +1844,22 @@ function App() {
       setError(getUserErrorMessage(err, 'Не удалось открыть видео из жалобы'))
     } finally {
       setBusy(false)
+    }
+  }
+
+  async function restoreReportedVideo(report: VideoReport): Promise<void> {
+    if (!auth?.token || auth.role !== 'ADMIN') return
+    const ok = window.confirm(`Вернуть видео #${report.videoId} в публичную ленту и отклонить все открытые жалобы на него?`)
+    if (!ok) return
+
+    try {
+      await restoreReportedVideoRequest(report.id, auth.token)
+      setAdminReports((current) => current.filter((item) => item.videoId !== report.videoId))
+      setVideos((current) => current.map((video) => video.id === report.videoId ? { ...video, status: 'ACTIVE' } : video))
+      setMessage(`Видео #${report.videoId} возвращено в ленту.`)
+      await loadStats(auth.token)
+    } catch (err) {
+      setError(getUserErrorMessage(err, 'Не удалось вернуть видео в ленту'))
     }
   }
 
@@ -3328,6 +3341,12 @@ function App() {
                           <button className="btn btn-secondary" type="button" onClick={() => void closeReport(report.id)}>
                             Закрыть
                           </button>
+
+                          {report.videoStatus === 'QUARANTINED' && (
+                              <button className="btn btn-primary" type="button" onClick={() => void restoreReportedVideo(report)}>
+                                Вернуть в ленту
+                              </button>
+                          )}
 
                           <button className="btn btn-danger" type="button" onClick={() => void deleteReportedVideo(report)}>
                             Удалить видео

@@ -8,6 +8,7 @@ import com.tgfeed.model.VideoReportStatus
 import com.tgfeed.repository.VideoReportRepository
 import com.tgfeed.repository.VideoRepository
 import com.tgfeed.service.AuthService
+import com.tgfeed.service.ReportModerationService
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.tags.Tag
 import jakarta.validation.Valid
@@ -20,7 +21,8 @@ import java.time.Instant
 class AdminReportController(
     private val authService: AuthService,
     private val reports: VideoReportRepository,
-    private val videos: VideoRepository
+    private val videos: VideoRepository,
+    private val moderation: ReportModerationService
 ) {
     @Operation(summary = "Получить жалобы на видео", operationId = "getVideoReports")
     @GetMapping
@@ -46,7 +48,9 @@ class AdminReportController(
                 status = report.status.name,
                 createdAt = report.createdAt.toString(),
                 videoCaption = video?.caption,
-                videoPreviewUrl = video?.previewFileName?.let { "/api/videos/${video.id}/preview" },
+                videoPreviewUrl = video?.takeIf { it.status == com.tgfeed.model.VideoStatus.ACTIVE }
+                    ?.previewFileName?.let { "/api/videos/${video.id}/preview" },
+                videoStatus = video?.status?.name,
                 videoCategory = video?.category,
                 videoTags = video?.tags,
                 resolution = report.resolution,
@@ -71,5 +75,16 @@ class AdminReportController(
         report.resolvedAt = Instant.now()
         reports.save(report)
         return mapOf("status" to report.status.name.lowercase())
+    }
+
+    @Operation(summary = "Вернуть видео в ленту и отклонить открытые жалобы", operationId = "restoreReportedVideo")
+    @PostMapping("/{id}/restore")
+    fun restore(
+        @PathVariable id: Long,
+        @RequestHeader("Authorization", required = false) authorization: String?,
+        @Valid @RequestBody(required = false) request: ResolveReportRequest?
+    ): Map<String, Any> {
+        authService.requireAdmin(authorization)
+        return moderation.restoreVideo(id, request?.resolution)
     }
 }

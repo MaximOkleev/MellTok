@@ -20,6 +20,8 @@ data class AdminVideoReportDto(
     val videoCaption: String?,
     @field:Schema(description = "URL превью видео", nullable = true)
     val videoPreviewUrl: String?,
+    @field:Schema(description = "Статус видео", nullable = true)
+    val videoStatus: String?,
     @field:Schema(description = "Категория видео", nullable = true)
     val videoCategory: String?,
     @field:Schema(description = "Теги видео", nullable = true)

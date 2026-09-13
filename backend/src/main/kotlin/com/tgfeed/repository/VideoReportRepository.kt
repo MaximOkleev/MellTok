@@ -11,6 +11,7 @@ interface VideoReportRepository : JpaRepository<VideoReport, Long> {
     fun countByStatus(status: VideoReportStatus): Long
     fun existsByUserIdAndVideoIdAndStatus(userId: Long, videoId: Long, status: VideoReportStatus): Boolean
     fun findAllByUserIdAndStatus(userId: Long, status: VideoReportStatus): List<VideoReport>
+    fun findAllByVideoIdAndStatus(videoId: Long, status: VideoReportStatus): List<VideoReport>
     fun deleteAllByUserId(userId: Long)
     fun deleteAllByVideoId(videoId: Long)
 

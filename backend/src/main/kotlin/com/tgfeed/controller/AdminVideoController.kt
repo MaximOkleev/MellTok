@@ -2,6 +2,7 @@ package com.tgfeed.controller
 
 import com.tgfeed.dto.*
 import com.tgfeed.service.AuthService
+import com.tgfeed.service.AdminMediaGrantService
 import com.tgfeed.service.VideoService
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.tags.Tag
@@ -19,7 +20,8 @@ import org.springframework.web.multipart.MultipartFile
 @RequestMapping("/api/admin/videos")
 class AdminVideoController(
     private val authService: AuthService,
-    private val videoService: VideoService
+    private val videoService: VideoService,
+    private val mediaGrants: AdminMediaGrantService
 ) {
     @Operation(summary = "Получить список видео для администрирования", operationId = "getAdminVideos")
     @GetMapping
@@ -30,6 +32,23 @@ class AdminVideoController(
         @RequestParam(defaultValue = "0") @Min(0) page: Int,
         @RequestParam(defaultValue = "50") @Min(1) @Max(100) size: Int
     ): VideoPageDto = videoService.adminVideos(status, issue, page, size, authService.requireAdmin(authorization))
+
+    @Operation(summary = "Получить краткоживущий доступ к медиа для модерации", operationId = "grantAdminVideoMediaAccess")
+    @PostMapping("/{id}/media-access")
+    fun mediaAccess(
+        @PathVariable id: Long,
+        @RequestHeader("Authorization", required = false) authorization: String?
+    ): VideoDto {
+        val user = authService.requireAdmin(authorization)
+        val video = videoService.getAdminVideoById(id, user)
+        val grant = mediaGrants.issue(id)
+        val base = "/api/admin/media/$id"
+        return video.copy(
+            url = "$base/file?grant=$grant",
+            previewUrl = video.previewUrl?.let { "$base/preview?grant=$grant" },
+            thumbnailSheetUrl = video.thumbnailSheetUrl?.let { "$base/thumbnail-sheet?grant=$grant" }
+        )
+    }
 
     @Operation(summary = "Обновить метаданные видео", operationId = "updateVideoMetadata")
     @PatchMapping("/{id}")

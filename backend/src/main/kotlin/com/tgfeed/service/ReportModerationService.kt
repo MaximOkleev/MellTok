@@ -1,0 +1,40 @@
+package com.tgfeed.service
+
+import com.tgfeed.exception.ConflictException
+import com.tgfeed.exception.NotFoundException
+import com.tgfeed.model.VideoReportStatus
+import com.tgfeed.model.VideoProcessingStatus
+import com.tgfeed.model.VideoStatus
+import com.tgfeed.repository.VideoReportRepository
+import com.tgfeed.repository.VideoRepository
+import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Transactional
+import java.time.Instant
+
+@Service
+class ReportModerationService(
+    private val reports: VideoReportRepository,
+    private val videos: VideoRepository
+) {
+    @Transactional
+    fun restoreVideo(reportId: Long, resolution: String?): Map<String, Any> {
+        val report = reports.findById(reportId).orElseThrow { NotFoundException("Report not found") }
+        val video = videos.findById(report.videoId).orElseThrow { NotFoundException("Video not found") }
+        if (video.status == VideoStatus.DELETED) throw ConflictException("Deleted video cannot be restored")
+        if (video.processingStatus != VideoProcessingStatus.READY) throw ConflictException("Video is not ready for the feed")
+
+        val now = Instant.now()
+        val message = resolution?.trim()?.takeIf { it.isNotBlank() } ?: "Видео возвращено в ленту"
+        val openReports = reports.findAllByVideoIdAndStatus(report.videoId, VideoReportStatus.OPEN)
+        openReports.forEach {
+            it.status = VideoReportStatus.REJECTED
+            it.resolution = message
+            it.resolvedAt = now
+        }
+        reports.saveAll(openReports)
+        video.status = VideoStatus.ACTIVE
+        video.updatedAt = now
+        videos.save(video)
+        return mapOf("status" to "active", "resolvedReports" to openReports.size)
+    }
+}

@@ -82,6 +82,8 @@ class VideoService(
 
     fun getById(videoId: Long, user: User?): VideoDto = mapper.toDto(requireActiveVideo(videoId), user)
 
+    fun getAdminVideoById(videoId: Long, user: User): VideoDto = mapper.toDto(requireAdminMedia(videoId), user)
+
     fun feed(limit: Int, user: User?): List<VideoDto> {
         val selected = filterVisible(videos.randomVideos(safeLimit(limit, 50) * 3), user).take(safeLimit(limit, 50))
         recordImpressions(selected, user, "feed")
@@ -612,6 +614,18 @@ class VideoService(
         return files.resolveExisting(name)
     }
 
+    fun adminFile(videoId: Long): Path = files.resolveExisting(requireAdminMedia(videoId).storedFileName)
+
+    fun adminPreview(videoId: Long): Path {
+        val name = requireAdminMedia(videoId).previewFileName ?: throw NotFoundException("Preview not found")
+        return files.resolveExisting(name)
+    }
+
+    fun adminThumbnailSheet(videoId: Long): Path {
+        val name = requireAdminMedia(videoId).thumbnailSheetFileName ?: throw NotFoundException("Thumbnail sheet not found")
+        return files.resolveExisting(name)
+    }
+
     fun reportReasonCounts(videoId: Long): List<AdminStatItemDto> =
         reports.reasonCounts(videoId, VideoReportStatus.OPEN).map { AdminStatItemDto(it.name, it.total) }
 
@@ -780,6 +794,10 @@ class VideoService(
         if (it.status != VideoStatus.ACTIVE || it.processingStatus != VideoProcessingStatus.READY) {
             throw NotFoundException("Video not found")
         }
+    }
+
+    private fun requireAdminMedia(id: Long): Video = requireVideo(id).also {
+        if (it.status == VideoStatus.DELETED) throw NotFoundException("Video not found")
     }
 
     private fun parseStatus(value: String): VideoStatus = runCatching { VideoStatus.valueOf(value.uppercase()) }

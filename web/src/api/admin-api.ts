@@ -66,6 +66,10 @@ export function getAdminVideos(
   return apiClient.request<AdminVideoPageDto>('GET', `/api/admin/videos?${query}`, { token })
 }
 
+export function getAdminMediaVideo(token: string, videoId: number): Promise<VideoDto> {
+  return apiClient.request<VideoDto>('POST', `/api/admin/videos/${videoId}/media-access`, { token })
+}
+
 export function updateVideoMetadata(
   token: string,
   videoId: number,
