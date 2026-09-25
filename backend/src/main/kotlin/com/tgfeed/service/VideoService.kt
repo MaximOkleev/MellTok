@@ -2,7 +2,6 @@ package com.tgfeed.service
 
 import com.tgfeed.dto.*
 import com.tgfeed.exception.ConflictException
-import com.tgfeed.exception.ExternalServiceException
 import com.tgfeed.exception.NotFoundException
 import com.tgfeed.exception.ValidationException
 import com.tgfeed.model.*
@@ -13,14 +12,10 @@ import org.springframework.beans.factory.annotation.Value
 import org.springframework.data.domain.PageRequest
 import org.springframework.data.domain.Sort
 import org.springframework.data.jpa.domain.Specification
-import org.springframework.http.HttpEntity
-import org.springframework.http.HttpHeaders
-import org.springframework.http.MediaType
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import org.springframework.transaction.support.TransactionSynchronization
 import org.springframework.transaction.support.TransactionSynchronizationManager
-import org.springframework.web.client.RestTemplate
 import org.springframework.web.multipart.MultipartFile
 import java.nio.file.Files
 import java.nio.file.Path
@@ -44,10 +39,8 @@ class VideoService(
     private val quality: VideoQualityService,
     private val abuse: AbuseProtectionService,
     private val files: VideoFileService,
-    private val restTemplate: RestTemplate,
+    private val ai: VideoAiService,
     private val registry: MeterRegistry,
-    @Value("\${importer.url:http://telegram-importer:8090}") private val importerUrl: String,
-    @Value("\${importer.token:}") private val importToken: String,
     @Value("\${app.quarantine-report-threshold:5}") private val quarantineReportThreshold: Long
 ) {
     fun search(
@@ -503,73 +496,10 @@ class VideoService(
         return mapper.toDto(videos.save(video), user)
     }
 
-    @Transactional
-    fun analyzeVideos(videoIds: List<Long>, user: User, reprocess: Boolean = false): Map<String, Any> {
-        val rows = videos.findAllById(videoIds.distinct().take(100))
-        if (rows.isEmpty()) return mapOf("status" to "empty", "updated" to 0, "videos" to emptyList<VideoDto>())
-        rows.forEach { it.processingStatus = VideoProcessingStatus.PROCESSING; it.lastProcessingError = null }
-        videos.saveAll(rows)
+    fun analyzeVideos(videoIds: List<Long>, user: User, reprocess: Boolean = false): Map<String, Any> =
+        ai.analyzeVideos(videoIds, user, reprocess)
 
-        return try {
-            val endpoint = if (reprocess) "/reprocess-existing" else "/analyze-existing"
-            val analysisStarted = System.nanoTime()
-            val response = try {
-                restTemplate.postForObject(
-                    "${importerUrl.trimEnd('/')}$endpoint",
-                    HttpEntity(mapOf("videos" to rows.map(::analysisPayload)), importHeaders()),
-                    Map::class.java
-                ) ?: emptyMap<Any, Any>()
-            } finally {
-                registry.timer("ai_analysis_seconds", "endpoint", endpoint.removePrefix("/"))
-                    .record(System.nanoTime() - analysisStarted, TimeUnit.NANOSECONDS)
-            }
-            val items = (response["videos"] as? List<*>).orEmpty()
-            val byId = rows.associateBy { it.id }
-            items.forEach { raw ->
-                val item = raw as? Map<*, *> ?: return@forEach
-                val id = (item["id"] as? Number)?.toLong() ?: return@forEach
-                val video = byId[id] ?: return@forEach
-                val confidence = (item["confidence"] as? Number)?.toDouble()?.coerceIn(0.0, 1.0)
-                if (video.categorySource != MetadataSource.MANUAL) {
-                    video.category = MetadataNormalizer.category(item["category"]?.toString(), confidence)
-                    video.categorySource = MetadataSource.AI
-                }
-                if (video.tagsSource != MetadataSource.MANUAL) {
-                    video.tags = MetadataNormalizer.tags(item["tags"]?.toString())
-                    video.tagsSource = MetadataSource.AI
-                }
-                (item["previewFileName"]?.toString())?.takeIf { it.isNotBlank() }?.let { preview ->
-                    files.resolveExisting(preview)
-                    video.previewFileName = preview
-                }
-                (item["thumbnailSheetFileName"]?.toString())?.takeIf { it.isNotBlank() }?.let { sheet ->
-                    files.resolveExisting(sheet)
-                    video.thumbnailSheetFileName = sheet
-                }
-                (item["durationSec"] as? Number)?.toInt()?.takeIf { it > 0 }?.let { video.durationSec = it }
-                video.aiConfidence = confidence
-                video.processingStatus = VideoProcessingStatus.READY
-                video.lastProcessingError = null
-                video.updatedAt = Instant.now()
-            }
-            val receivedIds = items.mapNotNull { ((it as? Map<*, *>)?.get("id") as? Number)?.toLong() }.toSet()
-            rows.filter { it.id !in receivedIds }.forEach {
-                it.processingStatus = VideoProcessingStatus.FAILED
-                it.lastProcessingError = "Importer returned no result"
-            }
-            videos.saveAll(rows)
-            mapOf("status" to "analyzed", "updated" to receivedIds.size, "videos" to mapper.toDtos(rows, user))
-        } catch (e: Exception) {
-            rows.forEach {
-                it.processingStatus = VideoProcessingStatus.FAILED
-                it.lastProcessingError = (e.message ?: e.javaClass.simpleName).take(2000)
-            }
-            videos.saveAll(rows)
-            throw ExternalServiceException("AI processing failed")
-        }
-    }
-
-    fun reprocess(videoId: Long, user: User): Map<String, Any> = analyzeVideos(listOf(videoId), user, true)
+    fun reprocess(videoId: Long, user: User): Map<String, Any> = ai.reprocess(videoId, user)
 
     @Transactional
     fun deleteVideo(videoId: Long) {
@@ -756,19 +686,6 @@ class VideoService(
         "oldest" -> Sort.by(Sort.Direction.ASC, "createdAt")
         else -> Sort.by(Sort.Direction.DESC, "createdAt")
     }).and(Sort.by(Sort.Direction.DESC, "id"))
-
-    private fun analysisPayload(video: Video): Map<String, Any?> = mapOf(
-        "id" to video.id,
-        "telegramMessageId" to video.telegramMessageId,
-        "storedFileName" to video.storedFileName,
-        "previewFileName" to video.previewFileName,
-        "thumbnailSheetFileName" to video.thumbnailSheetFileName
-    )
-
-    private fun importHeaders() = HttpHeaders().apply {
-        contentType = MediaType.APPLICATION_JSON
-        set("X-Import-Token", importToken)
-    }
 
     private fun registerFileFinalization(staged: StagedFiles) {
         if (!TransactionSynchronizationManager.isSynchronizationActive()) {

@@ -29,9 +29,8 @@ class VideoServiceFailureTest {
         progress = mock(), favorites = mock(), reports = mock(), hidden = mock(),
         impressions = mock(), searchEvents = mock(), mapper = mapper,
         preferences = mock(), quality = mock(), abuse = mock(),
-        files = VideoFileService(directory.toString(), 0), restTemplate = mock(),
-        registry = SimpleMeterRegistry(), importerUrl = "http://localhost:18090",
-        importToken = "test-import-token-at-least-24-chars", quarantineReportThreshold = 5
+        files = VideoFileService(directory.toString(), 0), ai = mock(),
+        registry = SimpleMeterRegistry(), quarantineReportThreshold = 5
     )
 
     private fun upload(service: VideoService, category: String? = null) = service.upload(
