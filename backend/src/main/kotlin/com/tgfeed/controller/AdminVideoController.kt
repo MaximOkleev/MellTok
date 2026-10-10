@@ -12,6 +12,7 @@ import jakarta.validation.constraints.Max
 import jakarta.validation.constraints.Min
 import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
+import org.springframework.http.HttpStatus
 import org.springframework.validation.annotation.Validated
 import org.springframework.web.bind.annotation.*
 import org.springframework.web.multipart.MultipartFile
@@ -81,6 +82,7 @@ class AdminVideoController(
 
     @Operation(summary = "Повторно обработать видео", operationId = "reprocessVideo")
     @PostMapping("/{id}/reprocess")
+    @ResponseStatus(HttpStatus.ACCEPTED)
     fun reprocess(
         @PathVariable id: Long,
         @RequestHeader("Authorization", required = false) authorization: String?
@@ -142,6 +144,7 @@ class AdminVideoController(
 
     @Operation(summary = "Запустить AI-анализ видео", operationId = "analyzeVideosWithAi")
     @PostMapping("/ai-analyze")
+    @ResponseStatus(HttpStatus.ACCEPTED)
     fun aiAnalyze(
         @RequestHeader("Authorization", required = false) authorization: String?,
         @Valid @RequestBody request: AiAnalyzeVideosRequest

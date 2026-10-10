@@ -16,11 +16,11 @@ class VideoAiJobWorker(
     fun runNext() {
         val job = jobs.claimNext() ?: return
         try {
-            val completion = ai.process(job.videoIds, job.reprocess)
-            jobs.complete(job.id, completion.updated)
+            val targets = jobs.start(job) ?: return
+            jobs.complete(job, ai.analyzeTargets(targets, job.reprocess))
         } catch (e: Exception) {
             logger.error("AI job {} failed", job.id, e)
-            jobs.fail(job.id, e.message ?: e.javaClass.simpleName)
+            jobs.fail(job, e.message ?: e.javaClass.simpleName)
         }
     }
 

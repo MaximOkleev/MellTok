@@ -619,12 +619,12 @@ Fallback tag: `видео`.
 - Preview создается командой `ffmpeg`.
 - Кадр берется примерно с 1-й секунды.
 - Preview сохраняется как `preview_{identity}.jpg`.
-- Для reprocess используется имя `preview_re_{videoId}.jpg`.
+- Для reprocess используется новое имя `preview_re_{videoId}_{uuid}.jpg` на каждый запуск.
 - Thumbnail sheet создается командой `ffmpeg`.
 - Thumbnail sheet содержит 10 кадров в одну горизонтальную строку.
 - Каждый кадр sheet-а приводится к 160x90.
 - Thumbnail sheet сохраняется как `thumbs_{identity}.jpg`.
-- Для reprocess используется имя `thumbs_re_{videoId}.jpg`.
+- Для reprocess используется новое имя `thumbs_re_{videoId}_{uuid}.jpg` на каждый запуск.
 - Duration определяется через `ffprobe`.
 - Старые временные файлы `.part`, `.tmp` и `.tmp.*` удаляются cleanup-ом.
 

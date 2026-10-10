@@ -12,9 +12,51 @@ _SANDBOX = tempfile.TemporaryDirectory()
 for name in ('VIDEO_DIR', 'SESSION_DIR', 'DATA_DIR'):
     os.environ[name] = str(Path(_SANDBOX.name) / name)
 os.environ['IMPORT_TOKEN'] = 'test-only-import-token-at-least-24-chars'
+os.environ['AUTO_IMPORT_ENABLED'] = 'false'
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import common
 import importer
+import server
+
+
+class ReprocessTests(unittest.TestCase):
+    def test_reprocess_generates_fresh_media_names_every_time(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'video.mp4').write_bytes(b'video')
+            item = {'id': 1, 'storedFileName': 'video.mp4', 'previewFileName': 'old.jpg', 'thumbnailSheetFileName': 'old-sheet.jpg'}
+            with patch.object(importer, 'VIDEO_DIR', root), \
+                 patch.object(importer, 'make_preview', return_value='new.jpg') as preview, \
+                 patch.object(importer, 'make_thumbnail_sheet', return_value='new-sheet.jpg') as sheet, \
+                 patch.object(importer, 'probe_duration', return_value=10), \
+                 patch.object(importer, 'analyze_preview', return_value={'category': 'Другое', 'tags': 'видео', 'confidence': 0.3}):
+                importer.analyze_existing_items([item], reprocess=True)
+                importer.analyze_existing_items([item], reprocess=True)
+                self.assertNotEqual(preview.call_args_list[0].args[1], preview.call_args_list[1].args[1])
+                self.assertNotEqual(sheet.call_args_list[0].args[1], sheet.call_args_list[1].args[1])
+
+
+class ImportApiTests(unittest.TestCase):
+    def test_malformed_analysis_batch_is_rejected_before_processing(self):
+        client = server.app.test_client()
+        headers = {'X-Import-Token': common.IMPORT_TOKEN}
+        for endpoint in ('/analyze-existing', '/reprocess-existing'):
+            for body in ([], {'videos': 'invalid'}, {'videos': [{'id': 'invalid'}]}):
+                with patch.object(server, 'analyze_existing_items') as analyze:
+                    response = client.post(endpoint, json=body, headers=headers)
+                    self.assertEqual(response.status_code, 400)
+                    analyze.assert_not_called()
+
+    def test_invalid_retry_limit_and_non_object_body_return_bad_request(self):
+        client = server.app.test_client()
+        headers = {'X-Import-Token': common.IMPORT_TOKEN}
+        for body in ({'limit': 'invalid'}, ['invalid']):
+            response = client.post('/retry-failed', json=body, headers=headers)
+            self.assertEqual(response.status_code, 400)
+
+    def test_unknown_route_preserves_not_found_status(self):
+        response = server.app.test_client().get('/missing', headers={'X-Import-Token': common.IMPORT_TOKEN})
+        self.assertEqual(response.status_code, 404)
 
 
 class ImportFailureTests(unittest.IsolatedAsyncioTestCase):

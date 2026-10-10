@@ -1,0 +1,26 @@
+package com.tgfeed.controller
+
+import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.test.web.servlet.MockMvc
+import org.springframework.test.web.servlet.get
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.charset.StandardCharsets
+
+@SpringBootTest
+@AutoConfigureMockMvc
+class OpenApiContractTest @Autowired constructor(private val mvc: MockMvc) {
+    @Test
+    fun `job endpoints are published in the API contract`() {
+        val result = mvc.get("/api-docs").andExpect {
+            status { isOk() }
+            jsonPath("$.paths['/api/admin/videos/ai-jobs/{jobId}'].get.operationId") { value("getVideoAiJob") }
+            jsonPath("$.paths['/api/admin/videos/ai-analyze'].post.responses['202']") { exists() }
+        }.andReturn()
+        Files.createDirectories(Path.of("build"))
+        Files.writeString(Path.of("build/openapi.json"), result.response.getContentAsString(StandardCharsets.UTF_8))
+    }
+}

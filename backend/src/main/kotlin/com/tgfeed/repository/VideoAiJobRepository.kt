@@ -11,7 +11,12 @@ import org.springframework.data.repository.query.Param
 import java.time.Instant
 
 interface VideoAiJobRepository : JpaRepository<VideoAiJob, String> {
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select j from VideoAiJob j where j.id = :id")
+    fun lockById(@Param("id") id: String): VideoAiJob?
+
     fun findByActiveKey(activeKey: String): VideoAiJob?
+    fun findAllByStatusIn(statuses: Collection<VideoAiJobStatus>): List<VideoAiJob>
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query(

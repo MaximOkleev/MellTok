@@ -12,6 +12,8 @@ import com.tgfeed.repository.VideoRepository
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertThrows
+import com.tgfeed.exception.ConflictException
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
@@ -127,4 +129,40 @@ class VideoAiJobIntegrationTest @Autowired constructor(
     private fun video(): Video = videos.saveAndFlush(
         Video(storedFileName = "job-${UUID.randomUUID()}.mp4")
     ).also { createdVideoIds += requireNotNull(it.id) }
+
+    @Test
+    fun `old worker cannot overwrite a reclaimed attempt or its video metadata`() {
+        val video = video()
+        val queued = service.enqueue(listOf(video.id!!), false, admin)
+        createdJobIds += queued.id
+        val old = requireNotNull(service.claimNext())
+        service.start(old)
+        val expired = jobs.findById(queued.id).orElseThrow()
+        expired.leaseUntil = Instant.now().minusSeconds(1)
+        jobs.saveAndFlush(expired)
+        val current = requireNotNull(service.claimNext())
+        service.start(current)
+        service.complete(current, listOf(VideoAiResult(video.id!!, "Музыка", "новое", 0.9, null, null, 42)))
+        service.complete(old, listOf(VideoAiResult(video.id!!, "Еда", "старое", 0.9, null, null, 10)))
+        service.fail(old, "late failure")
+        val stored = videos.findById(video.id!!).orElseThrow()
+        assertEquals("Музыка", stored.category)
+        assertEquals(42, stored.durationSec)
+        assertEquals(VideoProcessingStatus.READY, stored.processingStatus)
+        assertEquals(VideoAiJobStatus.READY, jobs.findById(queued.id).orElseThrow().status)
+    }
+
+    @Test
+    fun `overlapping requests cannot process the same video concurrently`() {
+        val first = video()
+        val second = video()
+        val queued = service.enqueue(listOf(first.id!!), false, admin)
+        createdJobIds += queued.id
+        assertThrows(ConflictException::class.java) {
+            service.enqueue(listOf(first.id!!, second.id!!), false, admin)
+        }
+        assertThrows(ConflictException::class.java) {
+            service.enqueue(listOf(first.id!!), true, admin)
+        }
+    }
 }

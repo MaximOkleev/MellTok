@@ -5,6 +5,7 @@ import hashlib
 import os
 import subprocess
 import time
+import uuid
 from pathlib import Path
 
 import requests
@@ -254,11 +255,11 @@ def analyze_existing_items(items: list[dict], reprocess: bool = False):
             continue
         preview_name = item.get("previewFileName")
         if reprocess or not preview_name:
-            preview_name = make_preview(video_path, f"re_{video_id}")
+            preview_name = make_preview(video_path, f"re_{video_id}_{uuid.uuid4().hex}" if reprocess else f"re_{video_id}")
         thumbnail_sheet_name = item.get("thumbnailSheetFileName")
         duration = probe_duration(video_path)
         if reprocess or not thumbnail_sheet_name:
-            thumbnail_sheet_name = make_thumbnail_sheet(video_path, f"re_{video_id}", duration)
+            thumbnail_sheet_name = make_thumbnail_sheet(video_path, f"re_{video_id}_{uuid.uuid4().hex}" if reprocess else f"re_{video_id}", duration)
         metadata = analyze_preview(preview_name, item.get("telegramMessageId") or video_id)
         result.append({
             "id": video_id,

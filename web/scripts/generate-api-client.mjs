@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 
 const openApiUrl = process.env.OPENAPI_URL ?? 'http://localhost:8080/api-docs'
 const outputUrl = new URL('../src/generated/api-client.ts', import.meta.url)
@@ -77,7 +77,8 @@ function contentSchema(content) {
 
 function responseType(operation) {
   const responses = operation.responses || {}
-  const response = responses['200'] || responses['201'] || responses['204'] || responses.default
+  const successCode = Object.keys(responses).filter((code) => /^2\d\d$/.test(code)).sort()[0]
+  const response = responses[successCode] || responses.default
   if (!response || responses['204'] === response) return 'void'
   return tsType(contentSchema(response.content))
 }
@@ -135,7 +136,7 @@ function operations(spec) {
       ].filter(Boolean)
       const argsType = argsFields.length > 0 ? `{ ${argsFields.join('; ')} }` : 'Record<string, never>'
 
-      blocks.push(`  async ${name}(args: ${argsType} = {} as ${argsType}, options: RequestOptions = {}): Promise<${resultType}> {\n    return this.request<${resultType}>(${literal(method.toUpperCase())}, buildUrl(${literal(path)}, args), { ...options${bodyType ? ', body: args.body' : ''} })\n  }`)
+      blocks.push(`  async ${name}(args: ${argsType} = {} as ${argsType}, options: RequestOptions = {}): Promise<${resultType}> {\n    return this.request<${resultType}>(${literal(method.toUpperCase())}, buildUrl(${literal(path)}, ${pathType || queryType ? 'args' : '{}'}), { ...options${bodyType ? ', body: args.body' : ''} })\n  }`)
     }
   }
 
@@ -147,12 +148,16 @@ function runtime(spec) {
 }
 
 async function main() {
-  const response = await fetch(openApiUrl)
-  if (!response.ok) {
-    throw new Error(`Failed to load OpenAPI schema from ${openApiUrl}: ${response.status} ${response.statusText}`)
+  let spec
+  if (process.env.OPENAPI_FILE) {
+    spec = JSON.parse(await readFile(process.env.OPENAPI_FILE, 'utf8'))
+  } else {
+    const response = await fetch(openApiUrl)
+    if (!response.ok) {
+      throw new Error(`Failed to load OpenAPI schema from ${openApiUrl}: ${response.status} ${response.statusText}`)
+    }
+    spec = await response.json()
   }
-
-  const spec = await response.json()
   const source = `${banner(spec)}${schemaTypeDeclarations(spec)}\n\n${runtime(spec)}`
   await mkdir(new URL('../src/generated/', import.meta.url), { recursive: true })
   await writeFile(outputUrl, source)

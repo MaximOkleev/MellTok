@@ -66,7 +66,12 @@ class MediaResponseFactory(private val registry: MeterRegistry) {
         val count = end - start + 1
         recordVideoStream(count, ranged = true)
         val input = Files.newInputStream(path)
-        input.skipNBytes(start)
+        try {
+            input.skipNBytes(start)
+        } catch (e: Exception) {
+            input.close()
+            throw e
+        }
         val resource = InputStreamResource(LimitedInputStream(input, count))
         return fileHeaders(ResponseEntity.status(HttpStatus.PARTIAL_CONTENT), path, privateContent)
             .header(HttpHeaders.CONTENT_RANGE, "bytes $start-$end/$contentLength")

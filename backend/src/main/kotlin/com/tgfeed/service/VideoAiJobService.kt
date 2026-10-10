@@ -3,6 +3,7 @@ package com.tgfeed.service
 import com.tgfeed.dto.VideoAiJobDto
 import com.tgfeed.exception.NotFoundException
 import com.tgfeed.exception.ValidationException
+import com.tgfeed.exception.ConflictException
 import com.tgfeed.model.User
 import com.tgfeed.model.VideoAiJob
 import com.tgfeed.model.VideoAiJobStatus
@@ -18,13 +19,14 @@ import java.security.MessageDigest
 import java.time.Instant
 import java.util.UUID
 
-data class ClaimedVideoAiJob(val id: String, val videoIds: List<Long>, val reprocess: Boolean)
+data class ClaimedVideoAiJob(val id: String, val videoIds: List<Long>, val reprocess: Boolean, val attempt: Int)
 
 @Service
 class VideoAiJobService(
     private val jobs: VideoAiJobRepository,
     private val videos: VideoRepository,
     private val mapper: VideoMapperService,
+    private val states: VideoAiStateService,
     @param:Value("\${ai.jobs.lease-seconds:7200}") private val leaseSeconds: Long
 ) {
     @Transactional
@@ -38,6 +40,10 @@ class VideoAiJobService(
         if (ids.isEmpty()) throw ValidationException("No videos available for AI processing")
         val activeKey = fingerprint(ids, reprocess)
         jobs.findByActiveKey(activeKey)?.let { return toDto(it, user) }
+        if (jobs.findAllByStatusIn(listOf(VideoAiJobStatus.QUEUED, VideoAiJobStatus.PROCESSING))
+                .any { active -> parseIds(active.videoIds).any { it in ids } }) {
+            throw ConflictException("Some videos already have an active AI job")
+        }
         val now = Instant.now()
         val job = jobs.save(
             VideoAiJob(
@@ -73,15 +79,22 @@ class VideoAiJobService(
         job.updatedAt = now
         job.leaseUntil = now.plusSeconds(leaseSeconds.coerceAtLeast(60))
         jobs.save(job)
-        return ClaimedVideoAiJob(job.id, parseIds(job.videoIds), job.reprocess)
+        return ClaimedVideoAiJob(job.id, parseIds(job.videoIds), job.reprocess, job.attempts)
     }
 
     @Transactional
-    fun complete(id: String, updated: Int) {
-        val job = requireJob(id)
+    fun start(claim: ClaimedVideoAiJob): List<VideoAiTarget>? {
+        ownedJob(claim) ?: return null
+        return states.start(claim.videoIds)
+    }
+
+    @Transactional
+    fun complete(claim: ClaimedVideoAiJob, results: List<VideoAiResult>) {
+        val job = ownedJob(claim) ?: return
+        val completion = states.complete(claim.videoIds, results)
         val now = Instant.now()
         job.status = VideoAiJobStatus.READY
-        job.updatedVideos = updated
+        job.updatedVideos = completion.updated
         job.error = null
         job.activeKey = null
         job.leaseUntil = null
@@ -91,8 +104,9 @@ class VideoAiJobService(
     }
 
     @Transactional
-    fun fail(id: String, error: String) {
-        val job = requireJob(id)
+    fun fail(claim: ClaimedVideoAiJob, error: String) {
+        val job = ownedJob(claim) ?: return
+        states.fail(claim.videoIds, error)
         val now = Instant.now()
         job.status = VideoAiJobStatus.FAILED
         job.error = error.take(2000)
@@ -125,8 +139,10 @@ class VideoAiJobService(
         )
     }
 
-    private fun requireJob(id: String): VideoAiJob =
-        jobs.findById(id).orElseThrow { NotFoundException("AI job not found") }
+    private fun ownedJob(claim: ClaimedVideoAiJob): VideoAiJob? =
+        jobs.lockById(claim.id)?.takeIf {
+            it.status == VideoAiJobStatus.PROCESSING && it.attempts == claim.attempt
+        }
 
     private fun parseIds(value: String): List<Long> = value.split(',').mapNotNull { it.toLongOrNull() }
 

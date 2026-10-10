@@ -34,26 +34,30 @@ class VideoAiService(
         val targets = states.start(videoIds)
         if (targets.isEmpty()) return VideoAiCompletion(emptyList(), 0)
         val ids = targets.map { it.id }
-        val endpoint = if (reprocess) "/reprocess-existing" else "/analyze-existing"
         return try {
-            val started = System.nanoTime()
-            val response = try {
-                restTemplate.postForObject(
-                    "${importerUrl.trimEnd('/')}$endpoint",
-                    HttpEntity(mapOf("videos" to targets.map(::payload)), headers()),
-                    Map::class.java
-                ) ?: emptyMap<Any, Any>()
-            } finally {
-                registry.timer("ai_analysis_seconds", "endpoint", endpoint.removePrefix("/"))
-                    .record(System.nanoTime() - started, TimeUnit.NANOSECONDS)
-            }
-            val results = (response["videos"] as? List<*>).orEmpty().mapNotNull(::parseResult)
-            states.complete(ids, results)
+            states.complete(ids, analyzeTargets(targets, reprocess))
         } catch (e: Exception) {
             runCatching { states.fail(ids, e.message ?: e.javaClass.simpleName) }
                 .onFailure { failure -> logger.error("Could not persist failed AI processing state for videos {}", ids, failure) }
             throw ExternalServiceException("AI processing failed")
         }
+    }
+
+    fun analyzeTargets(targets: List<VideoAiTarget>, reprocess: Boolean): List<VideoAiResult> {
+        if (targets.isEmpty()) return emptyList()
+        val endpoint = if (reprocess) "/reprocess-existing" else "/analyze-existing"
+        val started = System.nanoTime()
+        val response = try {
+            restTemplate.postForObject(
+                "${importerUrl.trimEnd('/')}$endpoint",
+                HttpEntity(mapOf("videos" to targets.map(::payload)), headers()),
+                Map::class.java
+            ) ?: emptyMap<Any, Any>()
+        } finally {
+            registry.timer("ai_analysis_seconds", "endpoint", endpoint.removePrefix("/"))
+                .record(System.nanoTime() - started, TimeUnit.NANOSECONDS)
+        }
+        return (response["videos"] as? List<*>).orEmpty().mapNotNull(::parseResult)
     }
 
     fun reprocess(videoId: Long, user: User): Map<String, Any> = analyzeVideos(listOf(videoId), user, true)
