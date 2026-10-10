@@ -53,6 +53,12 @@ importer:
   url: ${IMPORTER_URL:http://telegram-importer:8090}
   token: ${IMPORT_TOKEN:}
 
+ai:
+  jobs:
+    poll-delay-ms: ${AI_JOB_POLL_DELAY_MS:1000}
+    initial-delay-ms: ${AI_JOB_INITIAL_DELAY_MS:2000}
+    lease-seconds: ${AI_JOB_LEASE_SECONDS:7200}
+
 ollama:
   url: ${OLLAMA_URL:http://host.docker.internal:11434}
 

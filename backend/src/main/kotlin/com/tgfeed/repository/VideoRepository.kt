@@ -6,8 +6,10 @@ import org.springframework.data.domain.Page
 import org.springframework.data.domain.Pageable
 import org.springframework.data.jpa.repository.JpaRepository
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor
+import org.springframework.data.jpa.repository.Lock
 import org.springframework.data.jpa.repository.Query
 import org.springframework.data.repository.query.Param
+import jakarta.persistence.LockModeType
 import java.time.Instant
 
 interface StatCountProjection {
@@ -40,6 +42,10 @@ interface VideoRepository : JpaRepository<Video, Long>, JpaSpecificationExecutor
     fun findByFileHash(fileHash: String): Video?
     fun findAllByStatus(status: VideoStatus, pageable: Pageable): Page<Video>
     fun countByStatus(status: VideoStatus): Long
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select v from Video v where v.id in :ids order by v.id")
+    fun lockAllByIdIn(@Param("ids") ids: Collection<Long>): List<Video>
 
     @Query(value = "select * from videos where status = 'ACTIVE' and processing_status = 'READY' order by random() limit :limit", nativeQuery = true)
     fun randomVideos(@Param("limit") limit: Int): List<Video>

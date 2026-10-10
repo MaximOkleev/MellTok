@@ -1,0 +1,137 @@
+package com.tgfeed.service
+
+import com.tgfeed.dto.VideoAiJobDto
+import com.tgfeed.exception.NotFoundException
+import com.tgfeed.exception.ValidationException
+import com.tgfeed.model.User
+import com.tgfeed.model.VideoAiJob
+import com.tgfeed.model.VideoAiJobStatus
+import com.tgfeed.model.VideoStatus
+import com.tgfeed.repository.VideoAiJobRepository
+import com.tgfeed.repository.VideoRepository
+import org.springframework.beans.factory.annotation.Value
+import org.springframework.data.domain.PageRequest
+import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Transactional
+import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
+import java.time.Instant
+import java.util.UUID
+
+data class ClaimedVideoAiJob(val id: String, val videoIds: List<Long>, val reprocess: Boolean)
+
+@Service
+class VideoAiJobService(
+    private val jobs: VideoAiJobRepository,
+    private val videos: VideoRepository,
+    private val mapper: VideoMapperService,
+    @param:Value("\${ai.jobs.lease-seconds:7200}") private val leaseSeconds: Long
+) {
+    @Transactional
+    fun enqueue(videoIds: List<Long>, reprocess: Boolean, user: User): VideoAiJobDto {
+        val requestedIds = videoIds.distinct().take(100).sorted()
+        if (requestedIds.isEmpty()) throw ValidationException("No videos available for AI processing")
+        val ids = videos.lockAllByIdIn(requestedIds)
+            .filter { it.status != VideoStatus.DELETED }
+            .mapNotNull { it.id }
+            .sorted()
+        if (ids.isEmpty()) throw ValidationException("No videos available for AI processing")
+        val activeKey = fingerprint(ids, reprocess)
+        jobs.findByActiveKey(activeKey)?.let { return toDto(it, user) }
+        val now = Instant.now()
+        val job = jobs.save(
+            VideoAiJob(
+                id = UUID.randomUUID().toString(),
+                videoIds = ids.joinToString(","),
+                reprocess = reprocess,
+                requestedBy = user.id,
+                activeKey = activeKey,
+                createdAt = now,
+                updatedAt = now
+            )
+        )
+        return toDto(job, user)
+    }
+
+    @Transactional(readOnly = true)
+    fun get(id: String, user: User): VideoAiJobDto =
+        toDto(jobs.findById(id).orElseThrow { NotFoundException("AI job not found") }, user)
+
+    @Transactional
+    fun claimNext(): ClaimedVideoAiJob? {
+        val now = Instant.now()
+        val job = jobs.findClaimable(
+            VideoAiJobStatus.QUEUED,
+            VideoAiJobStatus.PROCESSING,
+            now,
+            PageRequest.of(0, 1)
+        ).firstOrNull() ?: return null
+        job.status = VideoAiJobStatus.PROCESSING
+        job.attempts += 1
+        job.error = null
+        job.startedAt = now
+        job.updatedAt = now
+        job.leaseUntil = now.plusSeconds(leaseSeconds.coerceAtLeast(60))
+        jobs.save(job)
+        return ClaimedVideoAiJob(job.id, parseIds(job.videoIds), job.reprocess)
+    }
+
+    @Transactional
+    fun complete(id: String, updated: Int) {
+        val job = requireJob(id)
+        val now = Instant.now()
+        job.status = VideoAiJobStatus.READY
+        job.updatedVideos = updated
+        job.error = null
+        job.activeKey = null
+        job.leaseUntil = null
+        job.completedAt = now
+        job.updatedAt = now
+        jobs.save(job)
+    }
+
+    @Transactional
+    fun fail(id: String, error: String) {
+        val job = requireJob(id)
+        val now = Instant.now()
+        job.status = VideoAiJobStatus.FAILED
+        job.error = error.take(2000)
+        job.activeKey = null
+        job.leaseUntil = null
+        job.completedAt = now
+        job.updatedAt = now
+        jobs.save(job)
+    }
+
+    private fun toDto(job: VideoAiJob, user: User): VideoAiJobDto {
+        val ids = parseIds(job.videoIds)
+        val resultVideos = if (job.status == VideoAiJobStatus.READY || job.status == VideoAiJobStatus.FAILED) {
+            mapper.toDtos(videos.findAllById(ids), user)
+        } else {
+            emptyList()
+        }
+        return VideoAiJobDto(
+            id = job.id,
+            status = job.status.name,
+            videoIds = ids,
+            reprocess = job.reprocess,
+            attempts = job.attempts,
+            updated = job.updatedVideos,
+            error = job.error,
+            createdAt = job.createdAt,
+            updatedAt = job.updatedAt,
+            completedAt = job.completedAt,
+            videos = resultVideos
+        )
+    }
+
+    private fun requireJob(id: String): VideoAiJob =
+        jobs.findById(id).orElseThrow { NotFoundException("AI job not found") }
+
+    private fun parseIds(value: String): List<Long> = value.split(',').mapNotNull { it.toLongOrNull() }
+
+    private fun fingerprint(ids: List<Long>, reprocess: Boolean): String {
+        val input = "${if (reprocess) "reprocess" else "analyze"}:${ids.joinToString(",")}".toByteArray(StandardCharsets.UTF_8)
+        return MessageDigest.getInstance("SHA-256").digest(input).joinToString("") { "%02x".format(it) }
+    }
+}

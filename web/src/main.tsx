@@ -13,6 +13,7 @@ import {
   deleteVideo as deleteVideoRequest,
   getAdminStats,
   getAdminMediaVideo,
+  getVideoAiJob,
   getAdminUsers,
   getAdminVideos,
   getSystemDiagnostics,
@@ -246,9 +247,12 @@ type VideoReport = {
   videoTags?: string | null
 }
 
-type AiAnalyzeResult = {
+type AiJobResult = {
+  id: string
   status: string
   updated: number
+  attempts: number
+  error?: string | null
   videos: Video[]
 }
 
@@ -317,6 +321,17 @@ async function readError(response: Response): Promise<string> {
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => window.setTimeout(resolve, ms))
+}
+
+async function waitForAiJob(token: string, initial: AiJobResult): Promise<AiJobResult> {
+  let job = initial
+  for (let attempt = 0; attempt < 180; attempt += 1) {
+    if (job.status === 'READY') return job
+    if (job.status === 'FAILED') throw new Error(job.error || 'AI-обработка завершилась с ошибкой')
+    await sleep(1000)
+    job = await getVideoAiJob<AiJobResult>(token, job.id)
+  }
+  throw new Error(`Задание ${job.id.slice(0, 8)} продолжает выполняться в фоне`)
 }
 
 function queuedProgress(token = readAuth()?.token): ProgressQueueItem[] {
@@ -1910,7 +1925,9 @@ function App() {
     setAiLastUpdated(0)
 
     try {
-      const result = await analyzeVideosWithAi<AiAnalyzeResult>(auth.token, uniqueIds)
+      const queued = await analyzeVideosWithAi<AiJobResult>(auth.token, uniqueIds)
+      setAiStatus(`Задание ${queued.id.slice(0, 8)} поставлено в очередь...`)
+      const result = await waitForAiJob(auth.token, queued)
       const updatedVideos = Array.isArray(result.videos) ? result.videos : []
 
       if (updatedVideos.length > 0) {
@@ -2099,7 +2116,9 @@ function App() {
     setBusy(true)
     setError('')
     try {
-      const result = await reprocessVideo<AiAnalyzeResult>(auth.token, selectedVideo.id)
+      const queued = await reprocessVideo<AiJobResult>(auth.token, selectedVideo.id)
+      setMessage(`Повторная обработка поставлена в очередь: ${queued.id.slice(0, 8)}`)
+      const result = await waitForAiJob(auth.token, queued)
       setVideos((current) => current.map((video) => result.videos.find((item) => item.id === video.id) ?? video))
       setMessage('Повторная обработка завершена.')
     } catch (err) {

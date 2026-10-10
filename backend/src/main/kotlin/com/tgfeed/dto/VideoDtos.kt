@@ -166,6 +166,20 @@ data class AiAnalyzeVideosRequest(
     val ids: List<Long>
 )
 
+data class VideoAiJobDto(
+    val id: String,
+    val status: String,
+    val videoIds: List<Long>,
+    val reprocess: Boolean,
+    val attempts: Int,
+    val updated: Int,
+    val error: String?,
+    val createdAt: Instant,
+    val updatedAt: Instant,
+    val completedAt: Instant?,
+    val videos: List<VideoDto> = emptyList()
+)
+
 @Schema(description = "Единый постраничный ответ")
 data class PageResponse<T>(
     @field:Schema(description = "Элементы текущей страницы")

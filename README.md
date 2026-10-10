@@ -235,7 +235,7 @@ TGFeed - приложение для импорта видео из одного
 - `PROCESSING` - находится в обработке;
 - `FAILED` - обработка завершилась ошибкой.
 
-При ручном AI-анализе backend фиксирует `PROCESSING` отдельной короткой транзакцией, выполняет внешний HTTP-запрос без открытой транзакции БД, а затем отдельно сохраняет `READY` или `FAILED`. Поэтому ошибка importer-а не откатывает диагностический статус и текст ошибки.
+Ручной AI-анализ выполняется через устойчивую очередь `video_ai_jobs`. HTTP-запрос сразу возвращает идентификатор задания, а интерфейс опрашивает его состояние. Активные одинаковые запросы дедуплицируются; зависшее `PROCESSING`-задание повторно захватывается после истечения аренды. Backend фиксирует статус видео `PROCESSING` отдельной короткой транзакцией, выполняет внешний HTTP-запрос без открытой транзакции БД, а затем отдельно сохраняет `READY` или `FAILED`.
 
 Источник метаданных:
 
@@ -697,12 +697,13 @@ Backend делает регистрацию идемпотентной:
 | `PATCH` | `/api/admin/videos/{id}` | Обновить caption/category/tags |
 | `PATCH` | `/api/admin/videos/{id}/status` | Обновить status |
 | `POST` | `/api/admin/videos/upload` | Upload видео |
-| `POST` | `/api/admin/videos/{id}/reprocess` | Повторный AI-анализ одного видео |
+| `POST` | `/api/admin/videos/{id}/reprocess` | Поставить повторный AI-анализ одного видео в очередь |
 | `GET` | `/api/admin/videos/{id}/report-reasons` | Счетчики причин жалоб |
 | `DELETE` | `/api/admin/videos/{id}` | Удалить видео |
 | `POST` | `/api/admin/videos/bulk-delete` | Массовое удаление |
 | `PATCH` | `/api/admin/videos/bulk-meta` | Массовое изменение metadata/status |
-| `POST` | `/api/admin/videos/ai-analyze` | AI-анализ списка видео |
+| `POST` | `/api/admin/videos/ai-analyze` | Поставить AI-анализ списка видео в очередь |
+| `GET` | `/api/admin/videos/ai-jobs/{jobId}` | Получить статус и результат AI-задания |
 
 ### Admin import
 

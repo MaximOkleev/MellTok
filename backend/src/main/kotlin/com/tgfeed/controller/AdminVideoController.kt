@@ -4,12 +4,14 @@ import com.tgfeed.dto.*
 import com.tgfeed.service.AuthService
 import com.tgfeed.service.AdminMediaGrantService
 import com.tgfeed.service.VideoService
+import com.tgfeed.service.VideoAiJobService
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.tags.Tag
 import jakarta.validation.Valid
 import jakarta.validation.constraints.Max
 import jakarta.validation.constraints.Min
 import org.springframework.http.MediaType
+import org.springframework.http.ResponseEntity
 import org.springframework.validation.annotation.Validated
 import org.springframework.web.bind.annotation.*
 import org.springframework.web.multipart.MultipartFile
@@ -21,7 +23,8 @@ import org.springframework.web.multipart.MultipartFile
 class AdminVideoController(
     private val authService: AuthService,
     private val videoService: VideoService,
-    private val mediaGrants: AdminMediaGrantService
+    private val mediaGrants: AdminMediaGrantService,
+    private val aiJobs: VideoAiJobService
 ) {
     @Operation(summary = "Получить список видео для администрирования", operationId = "getAdminVideos")
     @GetMapping
@@ -81,7 +84,13 @@ class AdminVideoController(
     fun reprocess(
         @PathVariable id: Long,
         @RequestHeader("Authorization", required = false) authorization: String?
-    ): Map<String, Any> = videoService.reprocess(id, authService.requireAdmin(authorization))
+    ): ResponseEntity<VideoAiJobDto> = ResponseEntity.accepted().body(
+        aiJobs.enqueue(
+            listOf(id),
+            reprocess = true,
+            user = authService.requireAdmin(authorization)
+        )
+    )
 
     @Operation(summary = "Получить причины жалоб на видео", operationId = "getVideoReportReasons")
     @GetMapping("/{id}/report-reasons")
@@ -136,5 +145,18 @@ class AdminVideoController(
     fun aiAnalyze(
         @RequestHeader("Authorization", required = false) authorization: String?,
         @Valid @RequestBody request: AiAnalyzeVideosRequest
-    ): Map<String, Any> = videoService.analyzeVideos(request.ids, authService.requireAdmin(authorization))
+    ): ResponseEntity<VideoAiJobDto> = ResponseEntity.accepted().body(
+        aiJobs.enqueue(
+            request.ids,
+            reprocess = false,
+            user = authService.requireAdmin(authorization)
+        )
+    )
+
+    @Operation(summary = "Получить состояние AI-задания", operationId = "getVideoAiJob")
+    @GetMapping("/ai-jobs/{jobId}")
+    fun aiJob(
+        @PathVariable jobId: String,
+        @RequestHeader("Authorization", required = false) authorization: String?
+    ): VideoAiJobDto = aiJobs.get(jobId, authService.requireAdmin(authorization))
 }

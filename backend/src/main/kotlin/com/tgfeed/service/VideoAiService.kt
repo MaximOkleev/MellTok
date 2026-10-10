@@ -22,11 +22,20 @@ class VideoAiService(
     @param:Value("\${importer.token:}") private val importToken: String
 ) {
     fun analyzeVideos(videoIds: List<Long>, user: User, reprocess: Boolean = false): Map<String, Any> {
+        val completion = process(videoIds, reprocess)
+        return mapOf(
+            "status" to if (completion.videos.isEmpty()) "empty" else "analyzed",
+            "updated" to completion.updated,
+            "videos" to mapper.toDtos(completion.videos, user)
+        )
+    }
+
+    fun process(videoIds: List<Long>, reprocess: Boolean = false): VideoAiCompletion {
         val targets = states.start(videoIds)
-        if (targets.isEmpty()) return mapOf("status" to "empty", "updated" to 0, "videos" to emptyList<Any>())
+        if (targets.isEmpty()) return VideoAiCompletion(emptyList(), 0)
         val ids = targets.map { it.id }
         val endpoint = if (reprocess) "/reprocess-existing" else "/analyze-existing"
-        val completion = try {
+        return try {
             val started = System.nanoTime()
             val response = try {
                 restTemplate.postForObject(
@@ -45,11 +54,6 @@ class VideoAiService(
                 .onFailure { failure -> logger.error("Could not persist failed AI processing state for videos {}", ids, failure) }
             throw ExternalServiceException("AI processing failed")
         }
-        return mapOf(
-            "status" to "analyzed",
-            "updated" to completion.updated,
-            "videos" to mapper.toDtos(completion.videos, user)
-        )
     }
 
     fun reprocess(videoId: Long, user: User): Map<String, Any> = analyzeVideos(listOf(videoId), user, true)

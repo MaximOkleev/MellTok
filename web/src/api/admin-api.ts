@@ -129,3 +129,7 @@ export function analyzeVideosWithAi<T>(token: string, ids: number[]): Promise<T>
 export function reprocessVideo<T>(token: string, videoId: number): Promise<T> {
   return apiClient.request<T>('POST', `/api/admin/videos/${videoId}/reprocess`, { token })
 }
+
+export function getVideoAiJob<T>(token: string, jobId: string): Promise<T> {
+  return apiClient.request<T>('GET', `/api/admin/videos/ai-jobs/${encodeURIComponent(jobId)}`, { token })
+}
