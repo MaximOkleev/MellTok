@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import './style.css'
 import avatar from './assets/avatar.svg'
 import { apiUrl } from './api/client'
+import { migrateBrowserStorage } from './api/browser-storage'
 import { acknowledgeProgress, enqueueProgress, readProgressQueue, type ProgressQueueItem } from './api/progress-queue'
 import { isApiError } from './api/errors'
 import {
@@ -291,7 +292,7 @@ type NetworkStatus = {
 
 type VideoCollectionSource = string | ((options: { token?: string; signal?: AbortSignal }) => Promise<Video[] | VideoPage>)
 
-const STORAGE_KEY = 'tgfeed_auth'
+const STORAGE_KEY = 'melltok_auth'
 
 function readAuth(): Auth | null {
   try {
@@ -339,7 +340,7 @@ function queuedProgress(token = readAuth()?.token): ProgressQueueItem[] {
 }
 
 function emitNetworkStatus(status: Partial<NetworkStatus>): void {
-  window.dispatchEvent(new CustomEvent('tgfeed:network-status', { detail: status }))
+  window.dispatchEvent(new CustomEvent('melltok:network-status', { detail: status }))
 }
 
 function isRetryableStatus(status: number): boolean {
@@ -552,7 +553,7 @@ function App() {
   const [searchHasMore, setSearchHasMore] = useState(false)
   const [videoLoading, setVideoLoading] = useState(false)
   const [videoError, setVideoError] = useState('')
-  const [autoNext, setAutoNext] = useState(() => localStorage.getItem('tgfeed_auto_next') !== 'false')
+  const [autoNext, setAutoNext] = useState(() => localStorage.getItem('melltok_auto_next') !== 'false')
   const [systemDiagnostics, setSystemDiagnostics] = useState<SystemDiagnostics | null>(null)
   const [showUsers, setShowUsers] = useState(false)
   const [adminUsers, setAdminUsers] = useState<AdminUser[]>([])
@@ -691,8 +692,8 @@ function App() {
       setError('Сессия истекла. Войдите снова.')
     }
 
-    window.addEventListener('tgfeed:auth-expired', handleAuthExpired)
-    return () => window.removeEventListener('tgfeed:auth-expired', handleAuthExpired)
+    window.addEventListener('melltok:auth-expired', handleAuthExpired)
+    return () => window.removeEventListener('melltok:auth-expired', handleAuthExpired)
   }, [])
   feedModeRef.current = feedMode
   shortsModeRef.current = shortsMode
@@ -737,7 +738,7 @@ function App() {
   }, [search, searchCategory, searchTag, searchSort])
 
   useEffect(() => {
-    localStorage.setItem('tgfeed_auto_next', String(autoNext))
+    localStorage.setItem('melltok_auto_next', String(autoNext))
   }, [autoNext])
 
   useEffect(() => () => {
@@ -759,12 +760,12 @@ function App() {
 
     window.addEventListener('online', handleOnline)
     window.addEventListener('offline', handleOffline)
-    window.addEventListener('tgfeed:network-status', handleNetworkStatus)
+    window.addEventListener('melltok:network-status', handleNetworkStatus)
     if (navigator.onLine) void syncQueuedProgress()
     return () => {
       window.removeEventListener('online', handleOnline)
       window.removeEventListener('offline', handleOffline)
-      window.removeEventListener('tgfeed:network-status', handleNetworkStatus)
+      window.removeEventListener('melltok:network-status', handleNetworkStatus)
     }
   }, [])
 
@@ -949,6 +950,7 @@ function App() {
             return (await response.json()) as Video[] | VideoPage
           })()
           : await source({ token, signal: controller.signal })
+      if (controller.signal.aborted || feedAbortRef.current !== controller) return
       const nextVideos = Array.isArray(data) ? data : data.items ?? []
 
       setVideos(nextVideos)
@@ -4326,5 +4328,7 @@ function App() {
       </div>
   )
 }
+
+try { migrateBrowserStorage(window.localStorage) } catch { /* Storage may be unavailable. */ }
 
 createRoot(document.getElementById('root')!).render(<App />)

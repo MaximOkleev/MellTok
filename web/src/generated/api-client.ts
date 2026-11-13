@@ -446,7 +446,7 @@ export class ApiClient {
 
     if (!response.ok) {
       const error = await apiErrorFromResponse(response)
-      if (error.status === 401 && options.token) window.dispatchEvent(new CustomEvent('tgfeed:auth-expired', { detail: { error, token: options.token } }))
+      if (error.status === 401 && options.token) window.dispatchEvent(new CustomEvent('melltok:auth-expired', { detail: { error, token: options.token } }))
       throw error
     }
     if (response.status === 204) return undefined as T

@@ -4,7 +4,7 @@ export const defaultPlayerSettings: PlayerSettings = { volume: 1, muted: false, 
 
 export function readPlayerSettings(storage: Pick<Storage, 'getItem'>): PlayerSettings {
   try {
-    const value = JSON.parse(storage.getItem('tgfeed_player_settings') || '{}')
+    const value = JSON.parse(storage.getItem('melltok_player_settings') || '{}')
     return {
       volume: typeof value.volume === 'number' && Number.isFinite(value.volume) && value.volume >= 0 && value.volume <= 1 ? value.volume : 1,
       muted: value.muted === true,
@@ -14,5 +14,5 @@ export function readPlayerSettings(storage: Pick<Storage, 'getItem'>): PlayerSet
 }
 
 export function savePlayerSettings(storage: Pick<Storage, 'setItem'>, settings: PlayerSettings): void {
-  try { storage.setItem('tgfeed_player_settings', JSON.stringify(settings)) } catch { /* Playback works without storage. */ }
+  try { storage.setItem('melltok_player_settings', JSON.stringify(settings)) } catch { /* Playback works without storage. */ }
 }

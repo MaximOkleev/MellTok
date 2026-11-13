@@ -6,8 +6,8 @@ server:
 
 spring:
   datasource:
-    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/tgfeed}
-    username: ${SPRING_DATASOURCE_USERNAME:${POSTGRES_USER:tgfeed}}
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/melltok}
+    username: ${SPRING_DATASOURCE_USERNAME:${POSTGRES_USER:melltok}}
     password: ${SPRING_DATASOURCE_PASSWORD:${POSTGRES_PASSWORD:}}
   flyway:
     enabled: true
@@ -73,4 +73,4 @@ app:
 logging:
   level:
     root: INFO
-    com.tgfeed: INFO
+    com.melltok: INFO

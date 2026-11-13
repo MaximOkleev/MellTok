@@ -21,7 +21,7 @@ button, input {
   height: 100vh;
   background:
           linear-gradient(180deg, rgba(7, 7, 17, .46), rgba(7, 7, 17, .68)),
-          url('./assets/tgfeed-heart-background.png') center center / cover no-repeat,
+          url('./assets/melltok-heart-background.png') center center / cover no-repeat,
           #070711;
   display: flex;
   align-items: center;

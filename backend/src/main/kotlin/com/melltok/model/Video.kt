@@ -1,0 +1,93 @@
+package com.melltok.model
+
+import jakarta.persistence.*
+import java.time.Instant
+
+enum class VideoStatus {
+    ACTIVE,
+    HIDDEN,
+    QUARANTINED,
+    DELETED
+}
+
+enum class VideoProcessingStatus {
+    PROCESSING,
+    READY,
+    FAILED
+}
+
+enum class MetadataSource {
+    IMPORT,
+    AI,
+    MANUAL
+}
+
+@Entity
+@Table(
+    name = "videos",
+    indexes = [
+        Index(name = "idx_videos_created_at", columnList = "created_at"),
+        Index(name = "idx_videos_category", columnList = "category"),
+        Index(name = "idx_videos_status", columnList = "status"),
+        Index(name = "idx_videos_processing_status", columnList = "processing_status")
+    ]
+)
+class Video(
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    var id: Long? = null,
+
+    @Column(unique = true)
+    var telegramMessageId: Long? = null,
+
+    @Column(nullable = false)
+    var storedFileName: String = "",
+
+    var previewFileName: String? = null,
+    var thumbnailSheetFileName: String? = null,
+    var originalFileName: String? = null,
+    var sourceChatId: String? = null,
+    var sourceMessageUrl: String? = null,
+    var sizeBytes: Long? = null,
+    var durationSec: Int? = null,
+
+    @Column(unique = true, length = 64)
+    var fileHash: String? = null,
+
+    @Column(columnDefinition = "TEXT")
+    var caption: String? = null,
+
+    var views: Long = 0,
+    var likes: Long = 0,
+    var category: String? = null,
+
+    @Column(columnDefinition = "TEXT")
+    var tags: String? = null,
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false)
+    var status: VideoStatus = VideoStatus.ACTIVE,
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false)
+    var processingStatus: VideoProcessingStatus = VideoProcessingStatus.READY,
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false)
+    var categorySource: MetadataSource = MetadataSource.IMPORT,
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false)
+    var tagsSource: MetadataSource = MetadataSource.IMPORT,
+
+    var aiConfidence: Double? = null,
+
+    @Column(columnDefinition = "TEXT")
+    var lastProcessingError: String? = null,
+
+    @Column(nullable = false)
+    var createdAt: Instant = Instant.now(),
+
+    @Column(nullable = false)
+    var updatedAt: Instant = Instant.now()
+)

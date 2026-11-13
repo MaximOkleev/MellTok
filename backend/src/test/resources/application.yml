@@ -1,6 +1,6 @@
 spring:
   datasource:
-    url: jdbc:h2:mem:tgfeed;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH;NON_KEYWORDS=VALUE
+    url: jdbc:h2:mem:melltok;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH;NON_KEYWORDS=VALUE
     username: sa
     password: ""
   flyway:
@@ -28,5 +28,5 @@ importer:
   url: http://localhost:18090
 
 app:
-  video-dir: ${java.io.tmpdir}/tgfeed-test-videos
+  video-dir: ${java.io.tmpdir}/melltok-test-videos
   frontend-origin: http://localhost:5173

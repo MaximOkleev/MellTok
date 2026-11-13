@@ -1,26 +1,28 @@
+name: melltok-smoke
+
 services:
   postgres:
     image: postgres:16-alpine
     environment:
-      POSTGRES_DB: tgfeed
-      POSTGRES_USER: tgfeed
+      POSTGRES_DB: melltok
+      POSTGRES_USER: melltok
       POSTGRES_PASSWORD: ${SMOKE_POSTGRES_PASSWORD:?Set SMOKE_POSTGRES_PASSWORD}
     volumes:
       - smoke_postgres:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U tgfeed -d tgfeed"]
+      test: ["CMD-SHELL", "pg_isready -U melltok -d melltok"]
       interval: 2s
       timeout: 3s
       retries: 30
 
   backend:
-    image: tgfeed-backend
+    image: melltok-backend
     depends_on:
       postgres:
         condition: service_healthy
     environment:
-      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/tgfeed
-      SPRING_DATASOURCE_USERNAME: tgfeed
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/melltok
+      SPRING_DATASOURCE_USERNAME: melltok
       SPRING_DATASOURCE_PASSWORD: ${SMOKE_POSTGRES_PASSWORD}
       JWT_SECRET: ${SMOKE_JWT_SECRET:?Set SMOKE_JWT_SECRET}
       IMPORT_TOKEN: ${SMOKE_IMPORT_TOKEN:?Set SMOKE_IMPORT_TOKEN}
@@ -41,7 +43,7 @@ services:
       start_period: 20s
 
   telegram-importer:
-    image: tgfeed-telegram-importer
+    image: melltok-telegram-importer
     depends_on:
       backend:
         condition: service_healthy
@@ -68,7 +70,7 @@ services:
       retries: 30
 
   web:
-    image: tgfeed-web
+    image: melltok-web
     depends_on:
       backend:
         condition: service_healthy

@@ -6,7 +6,7 @@ plugins {
     id("io.spring.dependency-management") version "1.1.6"
 }
 
-group = "com.tgfeed"
+group = "com.melltok"
 version = "1.0.0"
 
 java {

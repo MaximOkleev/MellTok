@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const output = await mkdtemp(join(tmpdir(), 'tgfeed-queue-test-'))
+const output = await mkdtemp(join(tmpdir(), 'melltok-queue-test-'))
 let compiled
 try {
   execFileSync(process.execPath, [fileURLToPath(new URL('../node_modules/typescript/bin/tsc', import.meta.url)),

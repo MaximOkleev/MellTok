@@ -15,7 +15,7 @@ export function progressQueueKey(token?: string): string | null {
     if (!token) return null
     const body = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')
     const { userId } = JSON.parse(atob(body))
-    return Number.isSafeInteger(userId) && userId > 0 ? `tgfeed_progress_queue:v2:${userId}` : null
+    return Number.isSafeInteger(userId) && userId > 0 ? `melltok_progress_queue:v2:${userId}` : null
   } catch {
     return null
   }

@@ -39,7 +39,12 @@ VIDEO_DIR.mkdir(parents=True, exist_ok=True)
 SESSION_DIR.mkdir(parents=True, exist_ok=True)
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 
-SESSION_PATH = str(SESSION_DIR / "tgfeed_session")
+session = SESSION_DIR / "melltok_session"
+legacy_session = SESSION_DIR / "tgfeed_session"
+# Reuse an existing authorization without moving a potentially open SQLite session.
+if not session.with_suffix(".session").exists() and legacy_session.with_suffix(".session").exists():
+    session = legacy_session
+SESSION_PATH = str(session)
 STATE_DB = DATA_DIR / "import_state.sqlite3"
 
 
@@ -63,7 +68,7 @@ class JsonFormatter(logging.Formatter):
 handler = logging.StreamHandler()
 handler.setFormatter(JsonFormatter())
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"), handlers=[handler], force=True)
-logger = logging.getLogger("tgfeed.importer")
+logger = logging.getLogger("melltok.importer")
 
 
 def validate_config(require_telegram: bool = False):

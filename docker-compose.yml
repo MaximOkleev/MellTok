@@ -1,18 +1,20 @@
+name: melltok
+
 services:
   postgres:
     image: postgres:16-alpine
-    container_name: tgfeed-postgres
+    container_name: melltok-postgres
     restart: unless-stopped
     environment:
-      POSTGRES_DB: ${POSTGRES_DB:-tgfeed}
-      POSTGRES_USER: ${POSTGRES_USER:-tgfeed}
+      POSTGRES_DB: ${POSTGRES_DB:-melltok}
+      POSTGRES_USER: ${POSTGRES_USER:-melltok}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     ports:
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-tgfeed} -d ${POSTGRES_DB:-tgfeed}"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-melltok} -d ${POSTGRES_DB:-melltok}"]
       interval: 5s
       timeout: 5s
       retries: 20
@@ -20,15 +22,15 @@ services:
   backend:
     build:
       context: ./backend
-    image: tgfeed-backend
-    container_name: tgfeed-backend
+    image: melltok-backend
+    container_name: melltok-backend
     restart: unless-stopped
     depends_on:
       postgres:
         condition: service_healthy
     environment:
-      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-tgfeed}
-      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-tgfeed}
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-melltok}
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-melltok}
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
       JWT_SECRET: ${JWT_SECRET:?Set a random JWT_SECRET of at least 32 characters}
       IMPORT_TOKEN: ${IMPORT_TOKEN:?Set a random IMPORT_TOKEN of at least 24 characters}
@@ -53,8 +55,8 @@ services:
   telegram-importer:
     build:
       context: ./telegram-importer
-    image: tgfeed-telegram-importer
-    container_name: tgfeed-telegram-importer
+    image: melltok-telegram-importer
+    container_name: melltok-telegram-importer
     restart: unless-stopped
     depends_on:
       backend:
@@ -91,8 +93,8 @@ services:
   web:
     build:
       context: ./web
-    image: tgfeed-web
-    container_name: tgfeed-web
+    image: melltok-web
+    container_name: melltok-web
     restart: unless-stopped
     depends_on:
       backend:
@@ -102,7 +104,7 @@ services:
 
   prometheus:
     image: prom/prometheus:v2.55.1
-    container_name: tgfeed-prometheus
+    container_name: melltok-prometheus
     restart: unless-stopped
     depends_on:
       backend:
@@ -118,7 +120,7 @@ services:
 
   grafana:
     image: grafana/grafana:11.3.1
-    container_name: tgfeed-grafana
+    container_name: melltok-grafana
     restart: unless-stopped
     depends_on:
       - prometheus
@@ -132,5 +134,8 @@ services:
 
 volumes:
   postgres_data:
+    name: ${MELLTOK_POSTGRES_VOLUME:-melltok_postgres_data}
   prometheus_data:
+    name: ${MELLTOK_PROMETHEUS_VOLUME:-melltok_prometheus_data}
   grafana_data:
+    name: ${MELLTOK_GRAFANA_VOLUME:-melltok_grafana_data}

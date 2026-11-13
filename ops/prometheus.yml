@@ -3,12 +3,12 @@ global:
   evaluation_interval: 15s
 
 scrape_configs:
-  - job_name: tgfeed-backend
+  - job_name: melltok-backend
     metrics_path: /actuator/prometheus
     static_configs:
       - targets:
           - backend:8080
-  - job_name: tgfeed-importer
+  - job_name: melltok-importer
     metrics_path: /metrics
     static_configs:
       - targets:

@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Build backend Docker image
-        run: docker build -t tgfeed-backend-test .
+        run: docker build -t melltok-backend-test .
 
   web:
     runs-on: ubuntu-latest
@@ -27,7 +27,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Build web Docker image
-        run: docker build -t tgfeed-web-test .
+        run: docker build -t melltok-web-test .
 
   openapi-client:
     runs-on: ubuntu-latest
@@ -35,13 +35,13 @@ jobs:
       postgres:
         image: postgres:16-alpine
         env:
-          POSTGRES_DB: tgfeed
-          POSTGRES_USER: tgfeed
-          POSTGRES_PASSWORD: tgfeed-ci-password
+          POSTGRES_DB: melltok
+          POSTGRES_USER: melltok
+          POSTGRES_PASSWORD: melltok-ci-password
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U tgfeed -d tgfeed"
+          --health-cmd "pg_isready -U melltok -d melltok"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 20
@@ -63,14 +63,14 @@ jobs:
       - name: Start backend
         working-directory: backend
         env:
-          SPRING_DATASOURCE_URL: jdbc:postgresql://localhost:5432/tgfeed
-          SPRING_DATASOURCE_USERNAME: tgfeed
-          SPRING_DATASOURCE_PASSWORD: tgfeed-ci-password
+          SPRING_DATASOURCE_URL: jdbc:postgresql://localhost:5432/melltok
+          SPRING_DATASOURCE_USERNAME: melltok
+          SPRING_DATASOURCE_PASSWORD: melltok-ci-password
           JWT_SECRET: ci-jwt-secret-that-is-at-least-thirty-two-characters
           IMPORT_TOKEN: ci-import-token-that-is-long-enough
           ADMIN_USERNAME: ""
           ADMIN_PASSWORD: ""
-          VIDEO_DIR: /tmp/tgfeed-ci-videos
+          VIDEO_DIR: /tmp/melltok-ci-videos
         run: |
           ./gradlew bootRun --no-daemon --console=plain > ../backend-openapi.log 2>&1 &
           echo $! > ../backend-openapi.pid
@@ -119,4 +119,4 @@ jobs:
           python -m unittest discover -s tests -v
 
       - name: Build importer Docker image
-        run: docker build -t tgfeed-importer-test .
+        run: docker build -t melltok-importer-test .
