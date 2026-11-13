@@ -17,6 +17,7 @@ class OpenApiContractTest @Autowired constructor(private val mvc: MockMvc) {
     fun `job endpoints are published in the API contract`() {
         val result = mvc.get("/api-docs").andExpect {
             status { isOk() }
+            jsonPath("$.info.title") { value("MellTok API") }
             jsonPath("$.paths['/api/admin/videos/ai-jobs/{jobId}'].get.operationId") { value("getVideoAiJob") }
             jsonPath("$.paths['/api/admin/videos/ai-analyze'].post.responses['202']") { exists() }
         }.andReturn()

@@ -1,5 +1,5 @@
 /* eslint-disable */
-// Auto-generated from TGFeed API 1.0.0.
+// Auto-generated from MellTok API 1.0.0.
 // Run: pnpm generate:api
 import { apiErrorFromResponse } from '../api/errors'
 

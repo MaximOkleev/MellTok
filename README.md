@@ -1,6 +1,6 @@
-# TGFeed
+# MellTok
 
-TGFeed - приложение для импорта видео из одного Telegram-чата и показа их как персональной короткой видеоленты. В репозитории сейчас реализованы:
+MellTok (ранее TgFeed) - приложение для импорта видео из одного Telegram-чата и показа их как персональной короткой видеоленты. Технические имена базы, контейнеров, пакетов и ключей браузерного хранилища сохранены для совместимости с существующими установками. В репозитории сейчас реализованы:
 
 - backend на Kotlin / Spring Boot;
 - frontend на React / TypeScript / Vite;
@@ -925,7 +925,7 @@ Invoke-RestMethod -Method Post http://localhost:8080/api/admin/import/telegram -
 .\scripts\restore.ps1 -BackupDirectory .\backups\20260714-120000 -ConfirmDataReplacement
 ```
 
-Restore должен выполняться только в нужный TGFeed stack, потому что он заменяет данные.
+Restore должен выполняться только в нужный MellTok stack, потому что он заменяет данные.
 
 ## Проверка
 

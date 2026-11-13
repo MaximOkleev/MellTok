@@ -12,4 +12,4 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "tgfeed-backend"
+rootProject.name = "melltok-backend"

@@ -20,9 +20,9 @@ class OpenApiConfig {
     fun tgFeedOpenApi(): OpenAPI = OpenAPI()
         .info(
             Info()
-                .title("TGFeed API")
+                .title("MellTok API")
                 .version("1.0.0")
-                .description("Backend contract for the TGFeed web client, importer, and admin tools.")
+                .description("Backend contract for the MellTok web client, importer, and admin tools.")
         )
         .components(
             Components().addSecuritySchemes(

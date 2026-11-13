@@ -2413,9 +2413,9 @@ function App() {
         <div className="shell">
           <section className="panel panel-left">
             <div className="brand">
-              <img src={avatar} alt="TGFeed" />
+              <img src={avatar} alt="MellTok" />
               <div className="brand-copy">
-                <h1>TGFeed</h1>
+                <h1>MellTok</h1>
                 <p>
                   {auth
                       ? auth.role === 'ADMIN'
