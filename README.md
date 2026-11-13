@@ -938,6 +938,34 @@ Invoke-RestMethod -Method Post http://localhost:8090/retry-failed -Headers $head
 Invoke-RestMethod -Method Post http://localhost:8080/api/admin/import/telegram -Headers @{ Authorization = "Bearer $token" } -ContentType application/json -Body '{"limit":100,"mode":"incremental"}'
 ```
 
+## Публикация сайта
+
+Для первого запуска нужен Linux VPS с Docker Engine и Compose 2.24.4 или новее, публичным IP и доменом или поддоменом. Размер диска выбирайте по объёму `storage/videos` с запасом на новые ролики, базу и сборку образов. Для видео также проверьте лимит исходящего трафика VPS.
+
+1. Направьте DNS-запись A на IPv4 сервера. Добавляйте AAAA только при настроенном IPv6. Разрешите входящие TCP 80 и 443; Caddy выпустит сертификат и будет обновлять его.
+2. Скопируйте исходники на сервер. Создайте `.env` по шаблону и задайте `MELLTOK_DOMAIN` (например, `video.example.com`, без `https://`). Секреты задавайте на сервере. Для переноса базы, роликов и Telegram-сессии используйте раздел о резервном копировании ниже. Сохраняйте исходное имя базы и роль при переносе; восстановите копию по командам ниже до запуска всего стека. Если база уже содержит пользователей, оставьте прежний JWT-секрет только если нужно сохранить действующие токены.
+3. Проверьте и запустите конфигурацию сайта:
+
+   ```sh
+   docker compose -f docker-compose.yml -f docker-compose.site.yml config --quiet
+   docker compose -f docker-compose.yml -f docker-compose.site.yml up -d --build
+   docker compose -f docker-compose.yml -f docker-compose.site.yml ps
+   ```
+
+4. Откройте сайт с телефона через мобильную сеть. Проверьте гостевую ленту, воспроизведение и перемотку, регистрацию, вход и избранное. Проверьте, что контейнеры PostgreSQL, backend и импортера не публикуют порты на хосте.
+
+Для переноса существующей установки сначала поднимите только PostgreSQL на **новом** сервере. Восстановите доверенную резервную копию до запуска backend и импортера:
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.site.yml up -d --wait postgres
+docker compose -f docker-compose.yml -f docker-compose.site.yml exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < /secure/backup/database.sql
+tar -xzf /secure/backup/files.tar.gz -C .
+```
+
+Храните резервную копию вне репозитория: в ней есть данные пользователей и Telegram-сессия. После восстановления запустите весь стек командой из шага 3.
+
+Сайт и API доступны на одном адресе. Гостевая лента доступна всем, кто откроет ссылку; поисковым системам отправляется просьба не индексировать сайт. Перед переносом проверьте, что опубликованные ролики можно показывать этой аудитории. Мониторинг запускается только при включении профиля `monitoring`; его порты не публикуются. Если нужен Ollama на Linux, укажите доступный из контейнеров адрес через `OLLAMA_URL`.
+
 ## Backup и restore
 
 Создать backup PostgreSQL + media/import-state:

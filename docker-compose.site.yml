@@ -1,0 +1,38 @@
+services:
+  postgres:
+    ports: !reset []
+  backend:
+    ports: !reset []
+    environment:
+      FRONTEND_ORIGIN: https://${MELLTOK_DOMAIN:?Set MELLTOK_DOMAIN to the site hostname}
+      APP_BASE_URL: https://${MELLTOK_DOMAIN}
+      SERVER_FORWARD_HEADERS_STRATEGY: native
+  telegram-importer:
+    ports: !reset []
+  web:
+    ports: !reset []
+  prometheus:
+    ports: !reset []
+    profiles: [monitoring]
+  grafana:
+    ports: !reset []
+    profiles: [monitoring]
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      web:
+        condition: service_started
+    environment:
+      MELLTOK_DOMAIN: ${MELLTOK_DOMAIN:?Set MELLTOK_DOMAIN to the site hostname}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./ops/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+  caddy_config:
