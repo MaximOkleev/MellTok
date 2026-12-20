@@ -2618,7 +2618,7 @@ function App() {
             {shortsMode ? (
                 <div
                     className={`shorts-stage ${shortsFullscreen ? 'shorts-stage-fullscreen' : ''}`}
-                    onWheel={handleShortsWheel}
+                    onWheel={shortsFullscreen ? handleShortsWheel : undefined}
                     onTouchStart={handleShortsTouchStart}
                     onTouchEnd={handleShortsTouchEnd}
                     onTouchCancel={() => { shortsTouchStartRef.current = null }}
