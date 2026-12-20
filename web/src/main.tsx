@@ -10,6 +10,9 @@ import { Dialog, ShareDialog, Queue, Details, canShare, caption } from './site/L
 import { emptyFilters, readRoute, searchPath, titles, videoPath, type Filters, type FeedMode, type AdminTab } from './site/navigation'
 import './style.css'
 import './site/site.css'
+import { AppearancePicker, AppearanceProvider, AppleButton } from './ui/Appearance'
+import { AmbientLight, GlassSwitch, PlayLens, useGlass } from './ui/Glass'
+import './ui/glass.css'
 import { apiUrl } from './api/client'
 import { migrateBrowserStorage } from './api/browser-storage'
 import { acknowledgeProgress, enqueueProgress, readProgressQueue, type ProgressQueueItem } from './api/progress-queue'
@@ -62,7 +65,7 @@ import {
 
 type Role = 'ADMIN' | 'USER'
 
-type DialogMode = 'login' | 'shortcuts' | 'share' | 'edit' | 'settings'
+type DialogMode = 'login' | 'shortcuts' | 'share' | 'edit' | 'settings' | 'appearance'
 type LoginIntent = 'like' | 'favorite' | 'report' | 'hide' | 'profile' | 'section'
 type SavedPage = {
   videos: Video[]; id: number; mode: FeedMode; filters: Filters; cursor: FeedCursor | null
@@ -864,7 +867,9 @@ function App() {
         if (shortsPausedByUser) {
           player.pause()
         } else {
-          void player.play().then(() => beginPlaybackTracking(player)).catch(() => undefined)
+          void player.play().then(() => beginPlaybackTracking(player)).catch(error => {
+            if (error.name==='NotAllowedError' && videoRef.current===player) setShortsPausedByUser(true)
+          })
         }
       } else {
         player.pause()
@@ -1214,7 +1219,7 @@ function App() {
 
   function handleShortsWheel(event: React.WheelEvent<HTMLDivElement>): void {
     if (Math.abs(event.deltaY) < 28) return
-    event.preventDefault()
+    // The fullscreen stage locks page scrolling in CSS. React wheel events are passive.
     const now = Date.now()
     if (now - shortsWheelAtRef.current < 520) return
     shortsWheelAtRef.current = now
@@ -1262,7 +1267,13 @@ function App() {
 
   function toggleMute(): void {
     const player = videoRef.current
-    if (player) player.muted = !player.muted
+    if (!player) return
+    if (player.volume === 0) {
+      player.volume = 0.6
+      player.muted = false
+    } else {
+      player.muted = !player.muted
+    }
   }
 
   function changePlaybackRate(rate: number): void {
@@ -2583,6 +2594,19 @@ function App() {
   const goBack=()=>{if(selectedIndex>0)jumpTo(videos[selectedIndex-1],shortsMode,true,true)}
   const goForward=()=>moveSelection(1)
   const switchMode=()=>{if(selectedVideo)jumpTo(selectedVideo,!shortsMode);else setShortsMode(false)}
+  const shortsPanel=useGlass('shorts',selectedVideo?.id)
+  const authTabs=useGlass('tabs')
+  const stepper=useGlass('selection')
+  function toggleShortPlayback() {
+    const player=videoRef.current
+    if (!player) return
+    if (player.paused) {
+      void player.play().catch(()=>{if(videoRef.current===player) setShortsPausedByUser(true)})
+    } else {
+      setShortsPausedByUser(true)
+      player.pause()
+    }
+  }
   const retry=()=>navigate(location.pathname+location.search,true)
   const emptyView=<div className="empty-feed">
     <div className="empty-art"><img src="/mell.svg" alt=""/></div>
@@ -2592,27 +2616,28 @@ function App() {
     {!loadingFeed&&<><p>{missing?'Возможно, ролик удалён или скрыт.':error || (feedMode==='search'?'Попробуйте другой запрос или сбросьте фильтры.':
         feedMode==='favorites'?'Сохраняйте понравившиеся ролики с помощью закладки.':
         feedMode==='feed'?'Загляните сюда чуть позже.':'Выберите другую подборку для просмотра.')}</p>
-      <button className="hot" onClick={()=>missing?navigate('/'):error?retry():feedMode==='feed'&&auth?.role==='ADMIN'?navigate('/admin/telegram'):
+      <AppleButton className="hot" onClick={()=>missing?navigate('/'):error?retry():feedMode==='feed'&&auth?.role==='ADMIN'?navigate('/admin/telegram'):
         feedMode==='recommended'?navigate('/popular'):navigate('/')}>
-        {missing?'К ленте':error?'Повторить':feedMode==='search'?'Сбросить фильтры':feedMode==='recommended'?'К популярному':feedMode==='feed'?'Обновить':'На главную'}</button>
+        {missing?'К ленте':error?'Повторить':feedMode==='search'?'Сбросить фильтры':feedMode==='recommended'?'К популярному':feedMode==='feed'?'Обновить':'На главную'}</AppleButton>
     </>}
   </div>
 
   return (
-    <div className="web-site">
+    <>
+      {!showBulk && <AmbientLight poster={selectedVideo?.previewUrl ? mediaUrl(selectedVideo.previewUrl) : undefined}/>}
       {!showBulk && <Shell auth={auth} mode={feedMode} filters={currentFilters()} setFilters={editSearch}
         shorts={shortsMode} canSwitch={!!selectedVideo} toggleShorts={switchMode} navigate={navigate}
-        login={()=>askLogin()} logout={logout} shortcuts={()=>setDialog('shortcuts')}>
+        login={()=>askLogin()} logout={logout} shortcuts={()=>setDialog('shortcuts')} appearance={()=>setDialog('appearance')}>
         <main className={'watch-area'+(cinema&&!shortsMode?' theater':'')+(shortsMode?' is-shorts':'')}>
           <div className="now">
             <div className="section-head">
               <h2>{shortsMode?'Shorts':missing?'Видео':pageTitle}</h2>
               {feedMode==='search' ? <button className="reset-link" onClick={()=>navigate('/')}>Сбросить <X/></button> :
-                <button className="refresh" title="Обновить ленту" aria-label="Обновить ленту" onClick={()=>navigate(feedMode==='recommended'||feedMode==='feed'?'/':'/'+feedMode)} disabled={busy}><RotateCw/></button>}
-              {!shortsMode && selectedVideo && <div className="stepper">
+                <AppleButton className="refresh" title="Обновить ленту" aria-label="Обновить ленту" onClick={()=>navigate(feedMode==='recommended'||feedMode==='feed'?'/':'/'+feedMode)} disabled={busy}><RotateCw/></AppleButton>}
+              {!shortsMode && selectedVideo && <div className="stepper" ref={stepper}>
                 <span>{selectedIndex+1} <i>/</i> {videos.length}</span>
-                <button onClick={goBack} disabled={selectedIndex<1} aria-label="Предыдущее видео"><ChevronLeft/></button>
-                <button onClick={goForward} disabled={!hasNext} aria-label="Следующий ролик"><ChevronRight/></button>
+                <AppleButton onClick={goBack} disabled={selectedIndex<1} aria-label="Предыдущее видео"><ChevronLeft/></AppleButton>
+                <AppleButton onClick={goForward} disabled={!hasNext} aria-label="Следующий ролик"><ChevronRight/></AppleButton>
               </div>}
             </div>
             {shortsMode ? (
@@ -2625,6 +2650,7 @@ function App() {
                 >
                   {selectedVideo ? (
                       <>
+                        {selectedVideo.previewUrl && <img className="shorts-aura" src={mediaUrl(selectedVideo.previewUrl)} alt=""/>}
                         <div className="shorts-stack">
                           {shortsWindow.map((video) => {
                             const isActive = video.id === selectedVideo.id
@@ -2712,44 +2738,35 @@ function App() {
                           })}
                         </div>
 
+                        {shortsPausedByUser && <PlayLens key={selectedVideo.id} shorts resume={toggleShortPlayback}/>}
                         <div className="shorts-side-actions">
-                          {canShare(selectedVideo)&&<button onClick={share} aria-label="Поделиться"><Share2/><span>Ссылка</span></button>}
-                          <button
+                          {canShare(selectedVideo)&&<AppleButton onClick={share} aria-label="Поделиться"><Share2/><span>Ссылка</span></AppleButton>}
+                          <AppleButton
                               type="button"
                               aria-label={shortsFullscreen ? 'Выйти из полноэкранного режима' : 'На весь экран'}
                               onClick={openFullscreen}
                           >
                             {shortsFullscreen?<Minimize/>:<Maximize/>}<span>{shortsFullscreen ? 'Свернуть' : 'Экран'}</span>
-                          </button>
-                          <button
+                          </AppleButton>
+                          <AppleButton
                               type="button"
                               aria-label={shortsPausedByUser ? 'Продолжить воспроизведение' : 'Пауза'}
-                              onClick={() => {
-                                const player = videoRef.current
-                                if (!player) return
-                                if (player.paused) {
-                                  setShortsPausedByUser(false)
-                                  void player.play().catch(() => setShortsPausedByUser(true))
-                                } else {
-                                  setShortsPausedByUser(true)
-                                  player.pause()
-                                }
-                              }}
+                              onClick={toggleShortPlayback}
                           >
                             {shortsPausedByUser ? <Play/> : <Pause/>}<span>{shortsPausedByUser ? 'Играть' : 'Пауза'}</span>
-                          </button>
-                          <button type="button" className={selectedVideo.likedByMe ? 'is-liked' : ''} aria-pressed={Boolean(selectedVideo.likedByMe)} onClick={() => void likeSelected()} disabled={!selectedVideo} title={selectedVideo.likedByMe ? 'Убрать лайк' : 'Лайк'}>
+                          </AppleButton>
+                          <AppleButton type="button" className={selectedVideo.likedByMe ? 'is-liked' : ''} aria-pressed={Boolean(selectedVideo.likedByMe)} onClick={() => void likeSelected()} disabled={!selectedVideo} aria-label="Лайк" title={selectedVideo.likedByMe ? 'Убрать лайк' : 'Лайк'}>
                             <Heart fill={selectedVideo.likedByMe?'currentColor':'none'}/><span>{selectedVideo.likes}</span>
-                          </button>
-                          <button type="button" onClick={() => void favoriteSelected()} disabled={!selectedVideo} title="В избранное">
+                          </AppleButton>
+                          <AppleButton type="button" onClick={() => void favoriteSelected()} disabled={!selectedVideo} aria-pressed={!!selectedVideo.favoriteByMe} aria-label="В избранное" title="В избранное">
                             <Bookmark fill={selectedVideo.favoriteByMe?'currentColor':'none'}/><span>{selectedVideo.favoriteByMe ? 'Да' : 'Сохр.'}</span>
-                          </button>
-                          <button type="button" onClick={openReport} disabled={!selectedVideo} title="Пожаловаться">
+                          </AppleButton>
+                          <AppleButton type="button" onClick={openReport} disabled={!selectedVideo} title="Пожаловаться">
                             <Flag/><span>Жалоба</span>
-                          </button>
-                          <button type="button" onClick={() => void notInterestedSelected()} disabled={!selectedVideo} title="Не интересно">
+                          </AppleButton>
+                          <AppleButton type="button" onClick={() => void notInterestedSelected()} disabled={!selectedVideo} title="Не интересно">
                             <ThumbsDown/><span>Скрыть</span>
-                          </button>
+                          </AppleButton>
                         </div>
 
                         <div className="shorts-bottom">
@@ -2763,7 +2780,7 @@ function App() {
                           </div>
                         </div>
 
-                        <div className="shorts-position">
+                        <div className="shorts-position" ref={shortsPanel}>
                           <button className="shorts-back" type="button" onClick={() => moveShort(-1)} disabled={selectedIndex <= 0} aria-label="Предыдущее видео">
                             <ChevronLeft/>
                           </button>
@@ -2792,7 +2809,7 @@ function App() {
                 sheet={selectedVideo.thumbnailSheetUrl ? mediaUrl(selectedVideo.thumbnailSheetUrl) : undefined}
                 columns={selectedVideo.thumbnailSheetColumns} seconds={selectedVideo.durationSec}
                 cinema={cinema} onCinema={()=>setCinema(!cinema)} error={videoError} speed={playbackRate}
-                onSpeed={changePlaybackRate} hasNext={hasNext} next={goForward}
+                onMute={toggleMute} onSpeed={changePlaybackRate} hasNext={hasNext} next={goForward}
                 onPiP={()=>void togglePictureInPicture()} onFullscreen={openFullscreen}>
                     <video
                         key={selectedVideo.id}
@@ -2921,10 +2938,10 @@ function App() {
             toggle={()=>setAutoNext(!autoNext)} select={id=>{const video=videos.find(v=>v.id===id);if(video)jumpTo(video,shortsMode,false,true)}}
             scroll={()=>{if(!loadMoreError)void loadMore()}}>
             {loadMoreError && <p role="alert">{loadMoreError}</p>}
-            {cursor && <button className="soft load-more" onClick={()=>void loadMore()} disabled={busy || loadingMore}>
-              {loadingMore?'Загрузка…':loadMoreError?'Повторить загрузку':'Загрузить ещё'}</button>}
+            {cursor && <AppleButton className="soft load-more" onClick={()=>void loadMore()} disabled={busy || loadingMore}>
+              {loadingMore?'Загрузка…':loadMoreError?'Повторить загрузку':'Загрузить ещё'}</AppleButton>}
             {!busy && !cursor && videos.length>0 && feedMode==='recommended' &&
-              <button className="soft load-more" onClick={()=>navigate('/popular')}>Открыть популярное <ArrowRight/></button>}
+              <AppleButton className="soft load-more" onClick={()=>navigate('/popular')}>Открыть популярное <ArrowRight/></AppleButton>}
           </Queue>
         </main>
       </Shell>}
@@ -2936,25 +2953,27 @@ function App() {
         </div>}
       {dialog==='login' && <Dialog title={mode==='login'?'Вход в MellTok':'Регистрация'} close={closeDialog}>
         <form className="login-form" onSubmit={submitAuth}>
-          <div className="auth-switch">
-            <button type="button" className={mode==='login'?'active':''} onClick={()=>{setMode('login');setError('')}}>Вход</button>
-            <button type="button" className={mode==='register'?'active':''} onClick={()=>{setMode('register');setError('')}}>Регистрация</button>
+          <div className="auth-switch" ref={authTabs}>
+            <button type="button" aria-pressed={mode==='login'} className={mode==='login'?'active':''} onClick={()=>{setMode('login');setError('')}}>Вход</button>
+            <button type="button" aria-pressed={mode==='register'} className={mode==='register'?'active':''} onClick={()=>{setMode('register');setError('')}}>Регистрация</button>
           </div>
           <label>Логин<input autoFocus required value={username} onChange={e=>setUsername(e.target.value)} placeholder="Ваш логин" autoComplete="username"/></label>
           <label>Пароль<input required value={password} onChange={e=>setPassword(e.target.value)} type="password" placeholder="Пароль" autoComplete={mode==='login'?'current-password':'new-password'}/></label>
           {error && <p role="alert">{error}</p>}
-          <button className="hot" disabled={busy}>{busy?'Подождите…':mode==='login'?'Войти':'Зарегистрироваться'}</button>
+          <AppleButton className="hot" disabled={busy}>{busy?'Подождите…':mode==='login'?'Войти':'Зарегистрироваться'}</AppleButton>
           <button type="button" className="subtle" onClick={closeDialog}>Смотреть без входа</button>
         </form>
       </Dialog>}
+      {dialog==='appearance' && <Dialog title="Оформление" close={closeDialog}><AppearancePicker standalone/></Dialog>}
       {dialog==='settings' && auth && <Dialog title="Настройки" close={closeDialog}>
         <strong>{auth.username}</strong>
-        <label className="check"><input type="checkbox" checked={autoNext} onChange={()=>setAutoNext(!autoNext)}/>Автопереход к следующему видео</label>
+        <AppearancePicker/>
+        <GlassSwitch label="Автопереход к следующему видео" checked={autoNext} toggle={()=>setAutoNext(!autoNext)}/>
         <h3>Смена пароля</h3>
         <label>Текущий пароль<input value={oldPassword} type="password" autoComplete="current-password" onChange={e=>setOldPassword(e.target.value)}/></label>
         <label>Новый пароль<input value={newPassword} type="password" autoComplete="new-password" onChange={e=>setNewPassword(e.target.value)}/></label>
         {(error||message)&&<p role="status">{error||message}</p>}
-        <button className="hot" onClick={()=>void changePassword()} disabled={busy||!oldPassword||!newPassword}>Изменить пароль</button>
+        <AppleButton className="hot" onClick={()=>void changePassword()} disabled={busy||!oldPassword||!newPassword}>Изменить пароль</AppleButton>
         <button className="subtle danger" onClick={()=>void deleteMyAccount()} disabled={busy}>Удалить мой аккаунт</button>
       </Dialog>}
       {dialog==='share' && selectedVideo && <ShareDialog id={selectedVideo.id} seconds={shareTime} close={closeDialog}/>}
@@ -2967,7 +2986,7 @@ function App() {
         <label>Категория<select value={editCategory} onChange={e=>setEditCategory(e.target.value)}><option value="">Без категории</option>{quickCategories.map(c=><option key={c}>{c}</option>)}</select></label>
         <label>Теги<input value={editTags} onChange={e=>setEditTags(e.target.value)}/></label>
         <p role="status">{error || message}</p>
-        <button className="hot" disabled={busy} onClick={()=>void saveVideoMeta()}>Сохранить</button>
+        <AppleButton className="hot" disabled={busy} onClick={()=>void saveVideoMeta()}>Сохранить</AppleButton>
       </Dialog>}
       {showBulk && auth?.role==='ADMIN' && adminPreview && <Dialog title="Просмотр видео" close={()=>setAdminPreview(null)}>
         <video className="studio-video" src={mediaUrl(adminPreview.url)} controls playsInline autoPlay/>
@@ -2995,6 +3014,7 @@ function App() {
                                 key={interest}
                                 type="button"
                                 className={selectedInterests.includes(interest) ? 'active' : ''}
+                                aria-pressed={selectedInterests.includes(interest)}
                                 onClick={() => toggleOnboardingInterest(interest)}
                             >
                               {interest}
@@ -3099,6 +3119,7 @@ function App() {
                           key={reason}
                           type="button"
                           className={reportReason === reason ? 'active' : ''}
+                          aria-pressed={reportReason === reason}
                           onClick={() => setReportReason(reason)}
                       >
                         {reason}
@@ -3132,7 +3153,7 @@ function App() {
               <div className="studio-head">
                 <a className="wordmark" href="/" onClick={e=>{e.preventDefault();navigate('/')}}><img src="/mell.svg" alt=""/>MellTok</a>
                 <span>Управление</span>
-                <button className="soft" onClick={leaveSection}><ArrowLeft/>К просмотру</button>
+                <AppleButton className="soft" onClick={leaveSection}><ArrowLeft/>К просмотру</AppleButton>
               </div>
               <nav className="content-tabs" aria-label="Управление">
                 {Object.entries({filters:'Каталог',editor:'Редактор',telegram:'Telegram',ai:'AI',stats:'Статистика',reports:'Жалобы',users:'Пользователи',system:'Система'}).map(([key,label])=>
@@ -3330,7 +3351,7 @@ function App() {
                           Тег
                         </button>
 
-                        <select value={adminIssue} onChange={(event) => setAdminIssue(event.target.value)}>
+                        <select aria-label="Фильтр видео" value={adminIssue} onChange={(event) => setAdminIssue(event.target.value)}>
                           <option value="">Все административные видео</option>
                           <option value="no_preview">Без превью</option>
                           <option value="no_duration">Без длительности</option>
@@ -3471,7 +3492,7 @@ function App() {
                               placeholder="Удалить тег"
                           />
 
-                          <select value={bulkStatus} onChange={(event) => setBulkStatus(event.target.value)}>
+                          <select aria-label="Статус выбранных видео" value={bulkStatus} onChange={(event) => setBulkStatus(event.target.value)}>
                             <option value="">Не менять статус</option>
                             <option value="ACTIVE">Показывать</option>
                             <option value="HIDDEN">Скрыть</option>
@@ -4125,10 +4146,10 @@ function App() {
             </div>
         )}
 
-      </div>
+    </>
   )
 }
 
 try { migrateBrowserStorage(window.localStorage) } catch { /* Storage may be unavailable. */ }
 
-createRoot(document.getElementById('root')!).render(<App />)
+createRoot(document.getElementById('root')!).render(<AppearanceProvider><App /></AppearanceProvider>)

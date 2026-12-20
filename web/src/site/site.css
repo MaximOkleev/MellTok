@@ -63,8 +63,8 @@ button.danger {color:#ff8194}
 .search-box input::placeholder {color:#92929f}
 .search-box button {width:37px;flex:none;height:34px}
 .search-box button:hover {color:white}
-.search-box button:last-child {width:44px;border-left:1px solid #ffffff1a;height:22px;margin-left:6px}
-.search-box button:last-child svg {width:18px}
+.search-box button:last-of-type {width:44px;border-left:1px solid #ffffff1a;height:22px;margin-left:6px}
+.search-box button:last-of-type svg {width:18px}
 .search-box .accent {color:var(--accent)}
 kbd {border:1px solid #ffffff24;border-radius:6px;font-weight:600;font-family:inherit;font-size:12px;padding:1px 7px;color:var(--muted);margin-right:5px}
 .top-actions {gap:24px;padding-right:var(--gap)}
@@ -110,10 +110,6 @@ kbd {border:1px solid #ffffff24;border-radius:6px;font-weight:600;font-family:in
 .queue .section-head {justify-content:space-between}
 .queue h2 {font-size:21px}
 .auto-toggle {font-size:12px;color:#b1b1bd;gap:9px}
-.auto-toggle i {width:34px;height:20px;border-radius:20px;padding:3px;background:#3c3c46}
-.auto-toggle i:before {display:block;content:'';border-radius:50%;width:14px;height:14px;background:white;transition:transform .2s}
-.auto-toggle[aria-checked=true] i {background:var(--accent)}
-.auto-toggle[aria-checked=true] i:before {transform:translateX(14px)}
 .video-list {display:grid;gap:3px;align-content:start;max-height:calc(100dvh - var(--header) - 85px);overflow-y:auto;scrollbar-width:none;padding-bottom:24px}
 .video-pill {min-width:0;display:grid;grid-template-columns:41% minmax(0,1fr);align-items:center;gap:12px;padding:8px;border-radius:13px;border:1px solid transparent;position:relative}
 .video-pill:hover {background:#ffffff09}
@@ -123,6 +119,8 @@ kbd {border:1px solid #ffffff24;border-radius:6px;font-weight:600;font-family:in
 .cover img,.cover b,.wave,.cover time {position:absolute}
 .cover img {inset:0;width:100%;height:100%;object-fit:cover}
 .cover b {bottom:0;left:0;height:3px;background:var(--accent)}
+.cover-stamp {display:contents}
+.cover-stamp svg.lucide {display:none}
 .cover time {right:5px;bottom:5px;font-weight:800;font-size:10px;line-height:1.2;padding:3px 4px;background:#08080ad9;border-radius:4px;color:white}
 .wave {inset:0;display:flex;align-items:center;justify-content:center;gap:3px;background:#0c06115e}
 .wave i {background:#ff4c7a;height:13px;width:3px;border-radius:3px}
@@ -132,9 +130,9 @@ kbd {border:1px solid #ffffff24;border-radius:6px;font-weight:600;font-family:in
 .card-copy {display:flex;flex-direction:column;min-width:0;gap:8px}
 .card-copy strong {font-weight:750;font-size:14px;line-height:1.42;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
 .active .card-copy strong {color:#ff668d}
-.card-stats {font-size:12px;color:var(--muted);display:flex;align-items:center;gap:5px;font-variant-numeric:tabular-nums}
+.card-stats {font-size:12px;color:var(--muted);display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;font-variant-numeric:tabular-nums}
+.card-stats span {display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
 .card-stats .lucide {width:14px;height:14px}
-.card-stats .lucide+svg {margin-left:7px}
 .queue-empty {color:var(--muted);display:grid;place-items:center;gap:12px;border:1px dashed #ffffff24;min-height:170px;align-content:center;border-radius:14px}
 .queue-empty .lucide {width:30px;height:30px}
 .load-more {margin-top:9px}
@@ -150,7 +148,8 @@ kbd {border:1px solid #ffffff24;border-radius:6px;font-weight:600;font-family:in
 .center-play svg.lucide {width:32px;height:32px;margin-left:4px;stroke-width:1}
 .waiting.lucide {width:40px;height:40px;animation:rotate 1s linear infinite}
 @keyframes rotate {to{transform:translate(-50%,-50%) rotate(360deg)}}
-.deck {position:absolute;bottom:0;inset-inline:0;color:white;background:linear-gradient(transparent,#000b);padding:55px 20px 13px;transition:opacity .2s;pointer-events:none}
+.deck {position:absolute;z-index:2;bottom:0;inset-inline:0;color:white;background:linear-gradient(transparent,#000b);padding:55px 20px 13px;transition:opacity .2s;pointer-events:none;container-type:inline-size}
+.screen:has(.speed-panel) .center-play {visibility:hidden}
 .deck > * {pointer-events:auto}
 .screen.idle:not(:focus-within) .deck {opacity:0}
 .screen.idle:not(:focus-within) {cursor:none}
@@ -158,7 +157,7 @@ kbd {border:1px solid #ffffff24;border-radius:6px;font-weight:600;font-family:in
 .deck button {width:32px;height:36px;flex:none}
 .deck button:hover:not(:disabled) {color:var(--accent)}
 .deck button svg {width:21px;height:21px}
-.deck time {font-variant-numeric:tabular-nums;font-weight:700;font-size:13px;margin-right:auto}
+.deck time {font-variant-numeric:tabular-nums;font-weight:700;font-size:13px;margin-right:auto;white-space:nowrap}
 .deck time span {color:#d0d0d4}
 .seek-line {position:relative;margin:0 4px 3px}
 .deck input[type=range] {display:block;appearance:none;cursor:pointer;width:100%;height:18px;background:transparent;border:0;padding:0;--fill:var(--accent);--track:linear-gradient(90deg,var(--fill) var(--value),#ffffff59 var(--value))}
@@ -166,10 +165,43 @@ kbd {border:1px solid #ffffff24;border-radius:6px;font-weight:600;font-family:in
 .deck input[type=range]::-moz-range-track {background:var(--track);height:4px;border-radius:5px}
 .deck input[type=range]::-webkit-slider-thumb {appearance:none;height:12px;width:12px;background:var(--fill);border-radius:100%;margin-top:-4px}
 .deck input[type=range]::-moz-range-thumb {height:12px;width:12px;background:var(--fill);border-radius:100%;border:0}
-.deck input.volume {width:70px;--fill:white;margin-right:8px}
-.speed {position:relative;display:grid;place-items:center;font-size:13px;font-weight:800;min-width:36px;height:29px;background:#ffffff1a;border-radius:7px}
-.speed select {position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
-.speed:focus-within {outline:2px solid var(--accent)}
+.volume-control {position:relative;display:flex;align-items:center;gap:8px;flex:0 1 152px;min-width:58px}
+.volume-track {flex:1;min-width:0}
+.deck input.volume {--fill:white;height:32px;margin:0}
+.volume-value {width:38px;font-size:12px;font-weight:700;font-variant-numeric:tabular-nums;text-align:center}
+.speed-control {position:relative;flex:none;z-index:2}
+.deck .speed {width:auto;min-width:42px;padding:0 9px;font-size:13px;font-weight:800;height:30px;background:#ffffff1a;border-radius:9px}
+.speed-panel {position:absolute;bottom:calc(100% + 40px);right:-30px;width:240px;padding:10px;background:var(--raised);border:1px solid var(--line);border-radius:14px;box-shadow:0 6px 24px #0004}
+.speed-heading {display:flex;align-items:center;gap:7px;margin:0 4px 9px;font-weight:750;font-size:13px}
+.speed-heading svg.lucide {width:17px;height:17px}
+.speed-options {display:grid;grid-template-columns:repeat(3,1fr);gap:5px}
+.deck .speed-options button {width:100%;height:36px;gap:3px;border-radius:9px;font-size:13px;background:#ffffff10}
+.deck .speed-options button:hover:not(:disabled) {background:#ffffff24;color:white}
+.deck .speed-options button[aria-checked=true] {background:var(--accent);color:white}
+.deck .speed-options button svg.lucide {width:14px;height:14px;stroke-width:3}
+@container (max-width:530px) {
+  .volume-control {flex-basis:96px}
+  .volume-value {display:none;position:absolute;left:50%;transform:translateX(-50%);bottom:calc(100% + 38px);padding:5px 8px;width:auto;background:#18181eed;border:1px solid #fff3;border-radius:14px;pointer-events:none}
+  .volume-control:is(:hover,:active,:has(:focus-visible)) .volume-value {display:block}
+}
+@container (max-width:380px) {
+  .deck .speed {min-width:36px;padding:0 6px;font-size:12px}
+  .deck .deck-row {gap:4px}
+  .deck time {padding-right:3px}
+  .speed-panel {bottom:calc(100% + 32px)}
+}
+@container (max-width:350px) {
+  .deck time.long-video span {display:none}
+}
+@container (max-width:320px) {
+  .deck time span {display:none}
+  .deck .deck-row {gap:3px}
+  .volume-control {min-width:48px}
+}
+@container (max-width:275px) {
+  .deck .deck-row {gap:1px}
+  .deck .deck-row time {margin-left:1px;padding-right:1px}
+}
 .scrub-tip {pointer-events:none;position:absolute;bottom:25px;background:#101014eb;box-shadow:0 4px 8px #0005;border-radius:8px;text-align:center;transform:translateX(-50%);padding:5px;font-size:12px}
 .scrub-tip div {width:132px;aspect-ratio:16/9;border-radius:6px;margin-bottom:3px}
 .player-problem {position:absolute;inset:0;background:#111119e8;display:grid;place-items:center;align-content:center;gap:16px}
@@ -208,8 +240,8 @@ kbd {border:1px solid #ffffff24;border-radius:6px;font-weight:600;font-family:in
 .pop.filters,.site-dialog>div,.login-form {display:flex;flex-direction:column;gap:16px}
 .pop.filters {width:min(360px,calc(100vw - 32px));padding:20px;max-height:calc(100dvh - var(--header) - 16px);overflow:auto}
 :is(.site-dialog,.filters) label:not(.check) {display:grid;gap:7px;font-size:13px;font-weight:700;color:#dbdbe5}
-:is(.site-dialog,.filters,.studio) :is(input:not([type=checkbox],[type=file]),select,textarea) {width:100%;height:44px;background:#151519;border-radius:10px;border:1px solid #ffffff1a;padding:0 12px;font-size:14px;color:var(--ink)}
-.site-dialog > div textarea {height:118px;padding:12px;resize:vertical}
+:is(.site-dialog,.filters,.studio) :is(input:not([type=checkbox],[type=file]),select),.site-dialog textarea {width:100%;height:44px;background:#151519;border-radius:10px;border:1px solid #ffffff1a;padding:0 12px;font-size:14px;color:var(--ink)}
+.site-dialog textarea {height:118px;padding:12px;resize:vertical}
 .site-dialog:has(.studio-video) {width:min(820px,94vw)}
 .studio-video {width:100%;max-height:62dvh;background:black;border-radius:12px}
 .pair>button {flex:1}
@@ -306,7 +338,6 @@ body:has(dialog[open],.modal-backdrop,.shorts-stage-fullscreen) {overflow:hidden
   .card-copy strong {font-size:13px}
   .video-pill {padding:7px;gap:9px}
   .deck-row {gap:7px}
-  .deck input.volume {width:55px}
   .top-actions {gap:15px}
   .reactions button {padding-inline:11px}
   .reactions button[title="Поделиться"] span {display:none}
@@ -324,7 +355,6 @@ body:has(dialog[open],.modal-backdrop,.shorts-stage-fullscreen) {overflow:hidden
 @media (max-width:970px) {
   .deck-row {gap:5px}
   .deck {padding-inline:12px}
-  .deck input.volume {display:none}
   .mode-toggle button {padding-inline:11px}
 }
 @media (max-width:900px){

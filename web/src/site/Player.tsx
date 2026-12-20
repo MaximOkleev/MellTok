@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
-import { Expand, LoaderCircle, Maximize, Minimize, Pause, PictureInPicture2, Play, RotateCcw, Shrink, SkipForward, Volume1, Volume2, VolumeX } from 'lucide-react'
+import { Check, Expand, Gauge, LoaderCircle, Maximize, Minimize, Pause, PictureInPicture2, Play, RotateCcw, Shrink, SkipForward, Volume1, Volume2, VolumeX } from 'lucide-react'
 import { playbackRates } from '../api/player-settings'
 import { clock } from './navigation'
+import { AppleButton } from '../ui/Appearance'
+import { PlayLens, useGlass } from '../ui/Glass'
 
 type Props = {
   player: RefObject<HTMLVideoElement | null>
@@ -14,6 +16,7 @@ type Props = {
   error: string
   hasNext: boolean
   next: () => void
+  onMute: () => void
   onSpeed: (rate:number) => void
   onCinema: () => void
   onFullscreen: () => void
@@ -21,7 +24,57 @@ type Props = {
   children: ReactNode
 }
 
-export function Player({player,poster,sheet,columns=10,seconds,cinema,speed,error,hasNext,next,onSpeed,onCinema,onFullscreen,onPiP,children}:Props) {
+function SpeedControl({speed,onSpeed}:Pick<Props,'speed'|'onSpeed'>) {
+  const [open,setOpen]=useState(false)
+  const host=useRef<HTMLDivElement>(null)
+  const trigger=useRef<HTMLButtonElement>(null)
+  const popup=useGlass('popup')
+
+  useEffect(()=>{
+    if(!open) return
+    host.current?.querySelector<HTMLButtonElement>('[aria-checked=true]')?.focus({preventScroll:true})
+    const outside=(e:PointerEvent)=>{
+      if(!host.current?.contains(e.target as Node)) setOpen(false)
+    }
+    document.addEventListener('pointerdown',outside)
+    return ()=>document.removeEventListener('pointerdown',outside)
+  },[open])
+
+  function close(){
+    setOpen(false)
+    trigger.current?.focus({preventScroll:true})
+  }
+  return <div className="speed-control" ref={host} onBlur={e=>{
+    if(e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) setOpen(false)
+  }} onKeyDown={e=>{
+    if(open && e.key==='Escape'){e.preventDefault();e.stopPropagation();close()}
+    if(open && e.key==='Tab') close()
+    if(!open && (e.key==='ArrowDown' || e.key==='ArrowUp')){e.preventDefault();setOpen(true)}
+  }}>
+    <button className="speed" type="button" ref={trigger} title="Скорость воспроизведения"
+      aria-label={'Скорость воспроизведения, '+speed+'×'} aria-haspopup="menu" aria-expanded={open}
+      onClick={()=>setOpen(!open)}>{speed}×</button>
+    {open && <div className="speed-panel" ref={popup}>
+      <div className="speed-heading"><Gauge aria-hidden="true"/>Скорость</div>
+      <div className="speed-options" role="menu" aria-label="Скорость воспроизведения">
+        {playbackRates.map((rate,i)=><button type="button" role="menuitemradio" key={rate}
+          aria-checked={rate===speed} tabIndex={-1} onClick={()=>{onSpeed(rate);close()}}
+          onKeyDown={e=>{
+            const count=playbackRates.length
+            const positions:Record<string,number>={ArrowLeft:i-1,ArrowRight:i+1,ArrowUp:i-3,ArrowDown:i+3,Home:0,End:count-1}
+            if(typeof positions[e.key]!=='number') return
+            e.preventDefault()
+            const options=e.currentTarget.parentElement?.querySelectorAll('button')
+            options?.[(positions[e.key]+count)%count].focus({preventScroll:true})
+          }}>
+          {rate===speed && <Check aria-hidden="true"/>}{rate}×
+        </button>)}
+      </div>
+    </div>}
+  </div>
+}
+
+export function Player({player,poster,sheet,columns=10,seconds,cinema,speed,error,hasNext,next,onMute,onSpeed,onCinema,onFullscreen,onPiP,children}:Props) {
   const [playing,setPlaying]=useState(false)
   const [waiting,setWaiting]=useState(false)
   const [time,setTime]=useState(0)
@@ -32,6 +85,9 @@ export function Player({player,poster,sheet,columns=10,seconds,cinema,speed,erro
   const [hover,setHover]=useState<number|null>(null)
   const timer = useRef<number | undefined>(undefined)
   const click = useRef<number | undefined>(undefined)
+  const deck=useGlass('deck')
+  const scrubber=useGlass('scrubber')
+  const slider=useGlass('slider')
   function wake(){
     setIdle(false)
     window.clearTimeout(timer.current)
@@ -79,16 +135,17 @@ export function Player({player,poster,sheet,columns=10,seconds,cinema,speed,erro
   const frames=Math.max(1,columns)
   const frame=Math.min(frames-1,Math.floor((hover || 0)*frames))
   const muted=volume===0
+  const percent=Math.round(volume*100)+'%'
   return <div className={'screen'+(playing && idle?' idle':'')} onPointerMove={wake} onFocus={wake} onTouchStart={wake}>
     {poster && <img className="ambience" src={poster} alt=""/>}
     {children}
     {error ? <div className="player-problem" role="alert">{error}
       <button className="soft" onClick={()=>{player.current?.load();toggle()}}><RotateCcw/>Повторить</button>
     </div> : <>
-      {!playing && <button className="center-play" aria-label="Воспроизвести видео" onClick={toggle}><Play fill="currentColor"/></button>}
+      {!playing && <PlayLens resume={toggle}/>}
       {waiting && <LoaderCircle className="waiting"/>}
-      <div className="deck">
-        <div className="seek-line" onMouseLeave={()=>setHover(null)} onMouseMove={e=>{
+      <div ref={deck} className="deck">
+        <div ref={scrubber} className="seek-line" onMouseLeave={()=>setHover(null)} onMouseMove={e=>{
           const rect=e.currentTarget.getBoundingClientRect()
           setHover(Math.max(0,Math.min(1,(e.clientX-rect.left)/rect.width)))
         }}>
@@ -101,23 +158,29 @@ export function Player({player,poster,sheet,columns=10,seconds,cinema,speed,erro
             onChange={e=>{ if(player.current)player.current.currentTime=Number(e.target.value); setTime(Number(e.target.value)) }}/>
         </div>
         <div className="deck-row">
-          <button title={playing?'Пауза':'Играть'} aria-label={playing?'Пауза':'Играть'} onClick={toggle}>
+          <AppleButton title={playing?'Пауза':'Играть'} aria-label={playing?'Пауза':'Играть'} onClick={toggle}>
             {playing?<Pause fill="currentColor"/>:<Play fill="currentColor"/>}
+          </AppleButton>
+          <AppleButton aria-label="Следующее видео" title="Следующее видео" disabled={!hasNext} onClick={next}><SkipForward fill="currentColor"/></AppleButton>
+          <button aria-label={muted?'Включить звук':'Выключить звук'} title="Звук (M)" onClick={onMute}>
+            {muted?<VolumeX/>:volume<0.5?<Volume1/>:<Volume2/>}
           </button>
-          <button aria-label="Следующее видео" title="Следующее видео" disabled={!hasNext} onClick={next}><SkipForward fill="currentColor"/></button>
-          <button aria-label={muted?'Включить звук':'Выключить звук'} title="Звук (M)" onClick={()=>{
-            const v=player.current
-            if(v){v.muted=!muted;if(!v.volume)v.volume=0.6}
-          }}>{muted?<VolumeX/>:volume<0.5?<Volume1/>:<Volume2/>}</button>
-          <input className="volume" aria-label="Громкость" type="range" min="0" max="1" step="0.01" value={volume}
-            style={{'--value':volume*100+'%'} as React.CSSProperties}
-            onChange={e=>{const v=player.current;if(v){v.volume=Number(e.target.value);v.muted=!v.volume}}}/>
-          <time>{clock(time)} <span>/ {clock(duration)}</span></time>
-          <label className="speed" title="Скорость воспроизведения">{speed}×
-            <select aria-label="Скорость" value={speed} onChange={e=>onSpeed(Number(e.target.value))}>
-              {playbackRates.map(rate=><option key={rate} value={rate}>{rate}×</option>)}
-            </select>
-          </label>
+          <div className="volume-control">
+            <div className="volume-track" ref={slider}>
+              <input className="volume" aria-label="Громкость" aria-valuetext={percent} type="range" min="0" max="1" step="0.01" value={volume}
+                style={{'--value':percent} as React.CSSProperties}
+                onChange={e=>{
+                  const v=player.current
+                  if(!v) return
+                  v.volume=e.currentTarget.valueAsNumber
+                  v.muted=v.volume===0
+                  setVolume(v.volume)
+                }}/>
+            </div>
+            <span className="volume-value" aria-hidden="true">{percent}</span>
+          </div>
+          <time className={duration>=3600?'long-video':undefined}>{clock(time)} <span>/ {clock(duration)}</span></time>
+          <SpeedControl speed={speed} onSpeed={onSpeed}/>
           {document.pictureInPictureEnabled && <button className="pip" title="Картинка в картинке" aria-label="Картинка в картинке" onClick={onPiP}><PictureInPicture2/></button>}
           {!full && <button className="cinema-toggle" title="Кинозал (T)" aria-label="Кинозал" aria-pressed={cinema} onClick={onCinema}>
             {cinema ? <Shrink/> : <Expand/>}</button>}

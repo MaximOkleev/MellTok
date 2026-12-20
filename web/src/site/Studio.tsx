@@ -1,7 +1,8 @@
 import { ChevronLeft, ChevronRight, Film, Play } from 'lucide-react'
 import type { VideoDto } from '../api/video-api'
 import { apiUrl } from '../api/client'
-import { caption, canShare } from './Library'
+import { caption, canShare, CoverStamp } from './Library'
+import { AppleButton } from '../ui/Appearance'
 
 export type CatalogPage = {page:number; total:number; size:number; issue:string; status:string}
 const statuses:Record<string,string> = {
@@ -33,11 +34,12 @@ export function StudioCatalog({videos,page,busy,switchPage,preview,edit}:Props){
       return <div key={video.id} className="catalog-item">
         <button className="catalog-preview" onClick={()=>preview(video.id)} aria-label={'Смотреть '+caption(video)}>
           <div className="cover"><Film/>{canShare(video)&&video.previewUrl&&
-            <img loading="lazy" src={apiUrl(video.previewUrl)} alt="" onError={e=>e.currentTarget.hidden=true}/>}<Play/></div>
+            <img loading="lazy" src={apiUrl(video.previewUrl)} alt="" onError={e=>e.currentTarget.hidden=true}/>}
+            <CoverStamp duration={video.durationSec}/><Play/></div>
           <div><strong>{caption(video)}</strong><small>№ {video.id} · {video.category||'Без категории'}</small></div>
         </button>
         <span className={'state '+state}>{statuses[state||'']||state}</span>
-        <button className="soft" onClick={()=>edit(video.id)} disabled={busy}>Изменить</button>
+        <AppleButton className="soft" onClick={()=>edit(video.id)} disabled={busy}>Изменить</AppleButton>
       </div>
     })}
   </section>

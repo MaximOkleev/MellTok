@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
-import { ArrowUpRight, Bookmark, Check, ChevronRight, Copy, Ellipsis, Eye, Flag, Heart, History, ListVideo,
+import { ArrowUpRight, Bookmark, Check, ChevronRight, Clock3, Copy, Ellipsis, Eye, Flag, Heart, History, ListVideo,
   Pencil, Play, Share2, ThumbsDown, Trash2, X } from 'lucide-react'
 import { apiUrl } from '../api/client'
 import type { VideoDto } from '../api/video-api'
 import { clock, count, videoPath, type FeedMode } from './navigation'
+import { AppleButton } from '../ui/Appearance'
+import { GlassMenu, GlassSwitch, useGlass } from '../ui/Glass'
 
 export function Dialog({title,close,children}:{title:string;close:()=>void;children:React.ReactNode}){
   const dialog=useRef<HTMLDialogElement>(null)
@@ -30,9 +32,9 @@ export function ShareDialog({id,seconds,close}:{id:number;seconds:number;close:(
   }
   return <Dialog title="Поделиться" close={close}>
     <input aria-label="Ссылка на видео" value={link} ref={field} readOnly onFocus={e=>e.target.select()}/>
-    {seconds>0 && <label className="check"><input type="checkbox" checked={timed} onChange={e=>{setTimed(e.target.checked);setResult('')}}/>
-      Начать с {clock(seconds)}</label>}
-    <button className="hot" onClick={()=>void copy()}><Copy/>Скопировать ссылку</button>
+    {seconds>0 && <GlassSwitch label={'Начать с '+clock(seconds)} checked={timed}
+      toggle={()=>{setTimed(!timed);setResult('')}}/>}
+    <AppleButton className="hot" onClick={()=>void copy()}><Copy/>Скопировать ссылку</AppleButton>
     {result && <p role="status">{result}</p>}
   </Dialog>
 }
@@ -45,11 +47,21 @@ export function caption(v:VideoDto){
   return v.caption?.trim() || 'Видео №' + (v.telegramMessageId ?? v.id)
 }
 
+export function CoverStamp({duration,active=false}:{duration?:number|null;active?:boolean}){
+  const seconds=Math.floor(duration || 0)
+  if(!active && seconds<=0) return null
+  return <span className="cover-stamp">
+    {active ? <span className="wave" aria-hidden="true"><i/><i/><i/><i/></span> : <Clock3 aria-hidden="true"/>}
+    {seconds>0 && <time dateTime={'PT'+seconds+'S'}>{clock(seconds)}</time>}
+  </span>
+}
+
 type QueueProps = {
   videos:VideoDto[]; id?:number; durations:Record<number,number>; list:RefObject<HTMLDivElement|null>
   auto:boolean; toggle:()=>void; select:(id:number)=>void; scroll:()=>void; children:React.ReactNode
 }
 export function Queue({videos,id,durations,list,auto,toggle,select,scroll,children}:QueueProps){
+  const selection=useGlass('selection')
   const end = useRef<HTMLDivElement>(null)
   const onReachEnd = useRef(scroll)
   onReachEnd.current = scroll
@@ -70,7 +82,7 @@ export function Queue({videos,id,durations,list,auto,toggle,select,scroll,childr
   },[id,list])
   return <aside className="queue" aria-label="Очередь">
     <div className="section-head"><h2>Дальше</h2>
-      <button className="auto-toggle" role="switch" aria-checked={auto} onClick={toggle}>Автопереход<i/></button></div>
+      <GlassSwitch label="Автопереход" checked={auto} toggle={toggle}/></div>
     <div className="video-list" ref={list} onScroll={e=>{
       const el=e.currentTarget
       if(el.scrollTop>0 && el.scrollHeight-el.scrollTop-el.clientHeight<180)scroll()
@@ -78,19 +90,28 @@ export function Queue({videos,id,durations,list,auto,toggle,select,scroll,childr
       {videos.map(v=>{
         const active=id===v.id
         const duration=v.durationSec || durations[v.id]
-        return <a key={v.id} href={canShare(v)?videoPath(v.id):undefined} role="link" tabIndex={0}
+        const title=caption(v)
+        const numbered=title.match(/^(Видео\s+)([#№]\s*\d+)$/i)
+        return <a key={v.id} ref={active?selection:undefined} href={canShare(v)?videoPath(v.id):undefined} role="link" tabIndex={0}
           className={'video-pill'+(active?' active':'')} aria-current={active?'true':undefined}
           onClick={e=>{ if(!e.metaKey&&!e.ctrlKey&&!e.shiftKey){e.preventDefault();select(v.id)} }}
           onKeyDown={e=>{if(e.key==='Enter'&&!canShare(v))select(v.id)}}>
           <div className="cover">
             <Play fill="currentColor"/>
             {v.previewUrl && <img src={apiUrl(v.previewUrl)} alt="" loading="lazy" onError={e=>e.currentTarget.hidden=true}/>}
-            {active && <div className="wave"><i/><i/><i/><i/></div>}
-            {duration>0 && <time>{clock(duration)}</time>}
+            <CoverStamp active={active} duration={duration}/>
             {!!v.progressPercent && <b style={{width:Math.min(100,v.progressPercent)+'%'}}/>}
           </div>
-          <div className="card-copy"><strong>{caption(v)}</strong>
-            <div className="card-stats"><Eye/>{count(v.views)}<Heart/>{count(v.likes)}</div>
+          <div className="card-copy">
+            <strong title={title}>{numbered ? <><span>{numbered[1]}</span>{numbered[2]}</> : title}</strong>
+            <div className="card-stats">
+              <span title={'Просмотры · '+v.views.toLocaleString('ru-RU')}>
+                <Eye role="img" aria-label="Просмотры"/>{count(v.views)}
+              </span>
+              <span title={'Лайки · '+v.likes.toLocaleString('ru-RU')}>
+                <Heart role="img" aria-label="Лайки" fill={v.likedByMe?'currentColor':'none'}/>{count(v.likes)}
+              </span>
+            </div>
           </div>
         </a>
       })}
@@ -106,16 +127,7 @@ interface DetailsProps {
   filter:(key:'category'|'tag',value:string)=>void; report:()=>void; hide:()=>void; remove:()=>void; edit:()=>void; destroy:()=>void
 }
 export function Details({video:v,mode,admin,like,save,share,filter,report,hide,remove,edit,destroy}:DetailsProps){
-  const [more,setMore]=useState(false)
   const [expanded,setExpanded]=useState(false)
-  const menu=useRef<HTMLDivElement>(null)
-  useEffect(()=>{
-    const close=(e:PointerEvent)=>{if(!menu.current?.contains(e.target as Node)) setMore(false)}
-    const esc=(e:KeyboardEvent)=>{if(e.key==='Escape')setMore(false)}
-    document.addEventListener('pointerdown',close)
-    document.addEventListener('keydown',esc)
-    return ()=>{document.removeEventListener('pointerdown',close);document.removeEventListener('keydown',esc)}
-  },[])
   const title=caption(v)
   const long=title.length>124
   const date=new Date(v.createdAt)
@@ -123,23 +135,20 @@ export function Details({video:v,mode,admin,like,save,share,filter,report,hide,r
     <h1>{long&&!expanded?title.slice(0,124)+'…':title}
       {long && <button className="expand-text" onClick={()=>setExpanded(!expanded)}>{expanded?'Свернуть':'Ещё'}</button>}</h1>
     <div className="detail-row">
-      <div className="numbers"><Eye/>{count(v.views)}
+      <div className="numbers" title={'Просмотры · '+v.views.toLocaleString('ru-RU')}><Eye role="img" aria-label="Просмотры"/>{count(v.views)}
         {Number.isFinite(date.getTime()) && <><i/>{date.toLocaleDateString('ru-RU',{year:'numeric',month:'short',day:'numeric'})}</>}
       </div>
       <div className="reactions">
-        <button aria-label="Лайк" aria-pressed={!!v.likedByMe} onClick={like}><Heart fill={v.likedByMe?'currentColor':'none'}/>{count(v.likes)}</button>
-        <button aria-label="В избранное" title="В избранное" aria-pressed={!!v.favoriteByMe} onClick={save}><Bookmark fill={v.favoriteByMe?'currentColor':'none'}/><span>{v.favoriteByMe?'В избранном':'В избранное'}</span></button>
-        {canShare(v)&&<button aria-label="Поделиться" title="Поделиться" onClick={share}><Share2/><span>Поделиться</span></button>}
-        <div ref={menu} className="popup-host">
-          <button aria-label="Другие действия" aria-expanded={more} onClick={()=>setMore(!more)}><Ellipsis/></button>
-          {more && <div className="pop detail-menu" onClick={()=>setMore(false)}>
+        <AppleButton aria-label="Лайк" aria-pressed={!!v.likedByMe} onClick={like}><Heart fill={v.likedByMe?'currentColor':'none'}/>{count(v.likes)}</AppleButton>
+        <AppleButton aria-label="В избранное" title="В избранное" aria-pressed={!!v.favoriteByMe} onClick={save}><Bookmark fill={v.favoriteByMe?'currentColor':'none'}/><span>{v.favoriteByMe?'В избранном':'В избранное'}</span></AppleButton>
+        {canShare(v)&&<AppleButton aria-label="Поделиться" title="Поделиться" onClick={share}><Share2/><span>Поделиться</span></AppleButton>}
+        <GlassMenu label="Другие действия" trigger={<Ellipsis/>}>
             <button onClick={hide}><ThumbsDown/>Не интересно</button>
             <button onClick={report}><Flag/>Пожаловаться</button>
             {(mode==='continue'||mode==='history')&&<button onClick={remove}><History/>Убрать из истории</button>}
             {v.sourceMessageUrl?.startsWith('https://t.me/')&&<a href={v.sourceMessageUrl} target="_blank" rel="noreferrer"><ArrowUpRight/>Источник</a>}
             {admin&&<><button onClick={edit}><Pencil/>Редактировать</button><button className="danger" onClick={destroy}><Trash2/>Удалить</button></>}
-          </div>}
-        </div>
+        </GlassMenu>
       </div>
     </div>
     <div className="tag-row">
