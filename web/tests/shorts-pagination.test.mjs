@@ -16,7 +16,7 @@ try {
 } finally {
   await rm(output, { recursive: true, force: true })
 }
-const { nextShortsBatch } = await import(`data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`)
+const { nextFeedBatch: nextShortsBatch } = await import(`data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`)
 
 test('skips already loaded pages and appends only unseen videos', async () => {
   const requested = []
@@ -43,4 +43,21 @@ test('discards a late response after the collection was cancelled', async () => 
 
 test('propagates request failure so the caller can retry the same page', async () => {
   await assert.rejects(nextShortsBatch(2, new Set(), async () => { throw new Error('offline') }, new AbortController().signal), /offline/)
+})
+
+test('skips the whole guest opening selection with descending ID cursors', async () => {
+  const requested = []
+  const batch = await nextShortsBatch(0, new Set([10, 9]), async (page) => {
+    requested.push(page)
+    return page === 0
+      ? { items: [{ id: 10 }, { id: 9 }], page, nextPage: 9, hasMore: true }
+      : { items: [{ id: 8 }, { id: 8 }], page, nextPage: 8, hasMore: true }
+  }, new AbortController().signal)
+  assert.deepEqual(requested, [0, 9])
+  assert.deepEqual(batch, { items: [{ id: 8 }], nextPage: 8, hasMore: true })
+})
+
+test('does not request the same cursor in a loop', async () => {
+  await assert.rejects(nextShortsBatch(4, new Set(), async (page) =>
+    ({ page, nextPage: page, items: [], hasMore: true }), new AbortController().signal))
 })

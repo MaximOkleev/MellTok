@@ -46,9 +46,7 @@ class VideoQualityService(
             val shown = max(1L, impressionCounts[id] ?: video.views.coerceAtLeast(1))
             val rows = progressRows[id].orEmpty()
             val duration = video.durationSec?.takeIf { it > 0 }
-            val completed = rows.count { row ->
-                VideoScoring.isCompleted(row.maxPositionSec, row.durationSec ?: duration)
-            }.toLong()
+            val completed = rows.count { it.completed }.toLong()
             val fastSkips = rows.count { row ->
                 val rowDuration = row.durationSec ?: duration
                 val threshold = when {

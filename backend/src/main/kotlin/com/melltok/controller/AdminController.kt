@@ -68,6 +68,7 @@ class AdminController(
             registry.timer("import_job_seconds", "source", "admin", "mode", mode)
                 .record(System.nanoTime() - started, TimeUnit.NANOSECONDS)
         }
+        if (response["status"] == "busy") return response
         importRuns.save(
             ImportRun(
                 mode = mode,

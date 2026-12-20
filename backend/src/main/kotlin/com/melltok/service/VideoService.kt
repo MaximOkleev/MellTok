@@ -13,6 +13,7 @@ import org.springframework.data.domain.PageRequest
 import org.springframework.data.domain.Sort
 import org.springframework.data.jpa.domain.Specification
 import org.springframework.stereotype.Service
+import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.transaction.annotation.Transactional
 import org.springframework.transaction.support.TransactionSynchronization
 import org.springframework.transaction.support.TransactionSynchronizationManager
@@ -20,6 +21,8 @@ import org.springframework.web.multipart.MultipartFile
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
+import java.util.UUID
+import java.time.temporal.ChronoUnit
 import java.util.concurrent.TimeUnit
 
 @Service
@@ -33,6 +36,7 @@ class VideoService(
     private val reports: VideoReportRepository,
     private val hidden: HiddenVideoRepository,
     private val impressions: VideoImpressionRepository,
+    private val deliveries: RecommendationDeliveryRepository,
     private val searchEvents: SearchQueryEventRepository,
     private val mapper: VideoMapperService,
     private val preferences: PreferenceService,
@@ -69,7 +73,6 @@ class VideoService(
                 resultCount = dtos.size
             )
         )
-        recordImpressions(visible, user, "search")
         return VideoPageDto(dtos, safePage, safeSize, result.totalElements, result.hasNext())
     }
 
@@ -79,45 +82,40 @@ class VideoService(
 
     fun feed(limit: Int, user: User?): List<VideoDto> {
         val selected = filterVisible(videos.randomVideos(safeLimit(limit, 50) * 3), user).take(safeLimit(limit, 50))
-        recordImpressions(selected, user, "feed")
         return mapper.toDtos(selected, user)
     }
 
     fun latest(limit: Int, user: User?, afterId: Long? = null): List<VideoDto> {
         val safe = safeLimit(limit, 50)
-        val candidates = if (afterId == null) videos.latestVideos(safe * 3) else videos.latestVideosAfter(afterId, safe * 3)
-        val selected = filterVisible(candidates, user).take(safe)
-        recordImpressions(selected, user, "latest")
+        val visible = publicSpecification("", null, null).and(searchVisibilityAndRating(user, "latest"))
+        val candidates = if (afterId == null) visible else visible.and { root, _, cb ->
+            cb.lessThan(root.get<Long>("id"), afterId)
+        }
+        val selected = videos.findBy<Video, List<Video>>(candidates) { it.sortBy(Sort.by(Sort.Direction.DESC, "id")).limit(safe).all() }
         return mapper.toDtos(selected, user)
     }
 
     fun popular(limit: Int, user: User?): List<VideoDto> {
         val safe = safeLimit(limit, 50)
         val selected = filterVisible(videos.popularVideos(safe * 3), user).take(safe)
-        recordImpressions(selected, user, "popular")
         return mapper.toDtos(selected, user)
     }
 
     fun byCategory(category: String, limit: Int, user: User?): List<VideoDto> {
         val safe = safeLimit(limit, 50)
         val selected = filterVisible(videos.videosByCategory(category.trim(), safe * 3), user).take(safe)
-        recordImpressions(selected, user, "category")
         return mapper.toDtos(selected, user)
     }
 
     fun byTag(tag: String, limit: Int, user: User?): List<VideoDto> {
         val safe = safeLimit(limit, 50)
         val selected = filterVisible(videos.videosByTag(tag.trim(), safe * 3), user).take(safe)
-        recordImpressions(selected, user, "tag")
         return mapper.toDtos(selected, user)
     }
 
-    fun favorites(limit: Int, user: User): List<VideoDto> {
-        val ids = favorites.findAllByUserIdOrderByCreatedAtDesc(user.id).map { it.videoId }.take(safeLimit(limit, 100))
-        if (ids.isEmpty()) return emptyList()
-        val byId = videos.videosByIds(ids, ids.size).associateBy { it.id }
-        return mapper.toDtos(ids.mapNotNull(byId::get).filter { it.status != VideoStatus.DELETED }, user)
-    }
+    fun favorites(limit: Int, user: User): List<VideoDto> = orderedUserVideos(
+        favorites.findAllByUserIdOrderByCreatedAtDesc(user.id).map { it.videoId }, limit, user
+    )
 
     fun history(limit: Int, user: User): List<VideoDto> = orderedUserVideos(
         views.historyVideoIds(user.id).distinct(), limit, user
@@ -127,67 +125,112 @@ class VideoService(
         progress.continueWatchingVideoIds(user.id).distinct(), limit, user
     )
 
-    fun recommended(limit: Int, user: User, excludeIds: Set<Long> = emptySet()): List<VideoDto> {
+    // The original endpoint remains available to clients using a short exclusion list.
+    fun recommended(limit: Int, user: User, excludeIds: Set<Long> = emptySet()): List<VideoDto> =
+        mapper.toDtos(rankRecommendations(user, safeLimit(limit, 50), null, excludeIds).first, user)
+
+    @Transactional
+    fun recommendationPage(user: User, sessionId: UUID?, page: Int): RecommendationPageDto {
+        if (page < 0 || (sessionId == null) != (page == 0)) throw ValidationException("Invalid recommendation cursor")
+        val session = sessionId ?: UUID.randomUUID()
+        val limit = 20
+        if (page > 0) {
+            // A response may be lost after commit. Replaying a page must not consume the next one.
+            val issued = deliveries.findByUserIdAndSessionIdAndPageNumberOrderById(user.id, session, page)
+            if (issued.isNotEmpty()) {
+                val items = orderedUserVideos(issued.map { it.videoId }, limit, user)
+                return RecommendationPageDto(items, session, page, issued.first().hasMore)
+            }
+        }
+        val (selected, more) = rankRecommendations(user, limit, session, emptySet())
+        deliveries.saveAll(selected.map { RecommendationDelivery(
+            userId = user.id, sessionId = session, pageNumber = page, videoId = requireNotNull(it.id), hasMore = more
+        ) })
+        return RecommendationPageDto(mapper.toDtos(selected, user), session, page, more)
+    }
+
+    @Scheduled(fixedDelay = 3_600_000)
+    @Transactional
+    fun expireRecommendationDeliveries() {
+        deliveries.expire(Instant.now().minus(1, ChronoUnit.DAYS))
+    }
+
+    private fun rankRecommendations(user: User, limit: Int, session: UUID?, excludeIds: Set<Long>): Pair<List<Video>, Boolean> {
         val started = System.nanoTime()
-        val safe = safeLimit(limit, 50)
-        val candidateLimit = (safe * 4).coerceAtMost(200)
-        val preferredCategories = preferences.positive(user.id, PreferenceType.CATEGORY, 5)
-        val preferredTags = preferences.positive(user.id, PreferenceType.TAG, 6)
-        val personalized = buildList {
-            preferredCategories.forEach { addAll(videos.popularVideosByCategories(listOf(it.lowercase()), candidateLimit)) }
-            preferredTags.forEach { addAll(videos.videosByTag(it, candidateLimit)) }
+        val weights = preferences.recommendationWeights(user.id, hidden.findAllByUserId(user.id))
+        fun interests(type: PreferenceType, count: Int) = weights.entries
+            .filter { it.key.first == type && it.value > 0.25 }.sortedByDescending { it.value }
+            .take(count).map { it.key.second }
+        val categories = interests(PreferenceType.CATEGORY, 5)
+        val tags = interests(PreferenceType.TAG, 6)
+
+        // Apply exclusions before limiting every candidate pool, including the long tail.
+        val eligible = publicSpecification("", null, null).and(searchVisibilityAndRating(user, "latest"))
+            .and { root, query, cb ->
+                requireNotNull(query)
+                val id = root.get<Long>("id")
+                val predicates = mutableListOf<Predicate>()
+                val watched = query.subquery(Long::class.javaObjectType)
+                val view = watched.from(VideoView::class.java)
+                watched.select(view.get("id")).where(cb.equal(view.get<Long>("userId"), user.id), cb.equal(view.get<Long>("videoId"), id))
+                predicates += cb.not(cb.exists(watched))
+                if (session != null) {
+                    val sent = query.subquery(Long::class.javaObjectType)
+                    val row = sent.from(RecommendationDelivery::class.java)
+                    sent.select(row.get("id")).where(cb.equal(row.get<Long>("userId"), user.id),
+                        cb.equal(row.get<UUID>("sessionId"), session), cb.equal(row.get<Long>("videoId"), id))
+                    predicates += cb.not(cb.exists(sent))
+                }
+                if (excludeIds.isNotEmpty()) predicates += cb.not(id.`in`(excludeIds))
+                weights.filterValues { it < -1.0 }.keys.forEach { (type, value) ->
+                    predicates += cb.not(matchesInterest(root, cb, type, value))
+                }
+                cb.and(*predicates.toTypedArray())
+            }
+        val preferred = Specification<Video> { root, _, cb ->
+            val matches = categories.map { matchesInterest(root, cb, PreferenceType.CATEGORY, it) } +
+                tags.map { matchesInterest(root, cb, PreferenceType.TAG, it) }
+            cb.or(*matches.toTypedArray())
         }
-        val popular = videos.popularVideos(candidateLimit)
-        val exploration = videos.latestVideos(candidateLimit / 2) + videos.randomVideos(candidateLimit / 2)
-
-        val viewed = views.viewedVideoIds(user.id).toSet()
-        val hiddenIds = hidden.findAllByUserId(user.id).map { it.videoId }.toSet()
-        val reportedIds = reports.findAllByUserIdAndStatus(user.id, VideoReportStatus.OPEN).map { it.videoId }.toSet()
-        val blocked = viewed + hiddenIds + reportedIds + excludeIds
-        val negative = preferences.negative(user.id)
-        val blockedCategories = negative.filter { it.type == PreferenceType.CATEGORY }.map { it.value.lowercase() }.toSet()
-        val blockedTags = negative.filter { it.type == PreferenceType.TAG }.map { it.value.lowercase() }.toSet()
-
-        fun eligible(source: List<Video>) = source.asSequence()
-            .distinctBy { it.id }
-            .filter { requireNotNull(it.id) !in blocked }
-            .filter { it.status == VideoStatus.ACTIVE && it.processingStatus == VideoProcessingStatus.READY }
-            .filter { it.category?.trim()?.lowercase() !in blockedCategories }
-            .filter { video -> videoTags(video).none { it in blockedTags } }
-            .toList()
-
-        fun qualitySorted(source: List<Video>): List<Video> {
-            val scores = quality.scores(source).mapValues { it.value.qualityScore }
-            return source.sortedWith(
-                compareByDescending<Video> { scores[it.id] ?: 0.0 }
-                    .thenByDescending { it.views + it.likes * 3 }
-                    .thenByDescending { it.createdAt }
-            )
+        val poolSize = limit * 4
+        fun pool(spec: Specification<Video>, size: Int) = videos.findBy<Video, List<Video>>(spec) { it.limit(size).all() }
+        val byRating = searchVisibilityAndRating(null, "rating")
+        val popular = pool(eligible.and(byRating), poolSize)
+        val personal = if (tags.isEmpty() && categories.isEmpty()) emptyList()
+            else pool(eligible.and(preferred).and(byRating), poolSize)
+        val recent = videos.findBy<Video, List<Video>>(eligible) { it.sortBy(Sort.by(Sort.Direction.DESC, "id")).limit(poolSize / 2).all() }
+        val random = pool(eligible.and { _, query, cb ->
+            query?.orderBy(cb.asc(cb.function("random", Double::class.javaObjectType)))
+            cb.conjunction()
+        }, poolSize / 2)
+        val scores = quality.scores((personal + popular).distinctBy { it.id })
+        val byQuality = compareByDescending<Video> { scores[it.id]?.qualityScore ?: 0.0 }
+            .thenByDescending { it.views + it.likes * 3 }.thenByDescending { it.createdAt }
+        val selected = linkedMapOf<Long, Video>()
+        fun fill(pool: List<Video>, target: Int) {
+            for (video in pool) {
+                if (selected.size >= target) break
+                selected.putIfAbsent(requireNotNull(video.id), video)
+            }
         }
+        fill(personal.sortedWith(byQuality), kotlin.math.round(limit * 0.7).toInt())
+        fill(popular.sortedWith(byQuality), kotlin.math.round(limit * 0.9).toInt())
+        fill(recent, selected.size + (limit - selected.size) / 2)
+        fill(random, limit)
+        fill(popular, limit)
+        registry.timer("recommendation_generation_seconds").record(System.nanoTime() - started, TimeUnit.NANOSECONDS)
+        return diversify(selected.values.toList(), limit) to (popular.size > limit)
+    }
 
-        val personalPool = qualitySorted(eligible(personalized))
-        val popularPool = qualitySorted(eligible(popular))
-        val explorationPool = eligible(exploration)
-        val selected = mutableListOf<Video>()
-        fun takeUnique(pool: List<Video>, count: Int) {
-            pool.asSequence().filter { candidate -> selected.none { it.id == candidate.id } }
-                .take(count.coerceAtLeast(0)).forEach(selected::add)
-        }
-        val personalCount = kotlin.math.round(safe * 0.7).toInt()
-        val popularCount = kotlin.math.round(safe * 0.2).toInt()
-        val explorationCount = (safe - personalCount - popularCount).coerceAtLeast(1)
-        takeUnique(personalPool, personalCount)
-        val missingPersonal = personalCount - selected.size
-        takeUnique(popularPool, popularCount + missingPersonal.coerceAtLeast(0))
-        takeUnique(explorationPool, explorationCount)
-        takeUnique(personalPool + popularPool + explorationPool, safe - selected.size)
-
-        val diversified = diversify(selected, safe)
-        recordImpressions(diversified, user, "recommended")
-        return mapper.toDtos(diversified, user).also {
-            registry.timer("recommendation_generation_seconds")
-                .record(System.nanoTime() - started, TimeUnit.NANOSECONDS)
-        }
+    private fun matchesInterest(
+        root: jakarta.persistence.criteria.Root<Video>, cb: jakarta.persistence.criteria.CriteriaBuilder,
+        type: PreferenceType, value: String
+    ): Predicate {
+        if (type == PreferenceType.CATEGORY) return cb.equal(cb.lower(cb.trim(cb.coalesce(root.get("category"), ""))), value)
+        // Stored tags are comma-separated. Delimit both ends to avoid matching substrings.
+        val tags = cb.lower(cb.coalesce(root.get("tags"), ""))
+        val normalized = cb.function("replace", String::class.java, tags, cb.literal(", "), cb.literal(","))
+        return cb.gt(cb.locate(cb.concat(cb.concat(",", normalized), ","), ",$value,"), 0)
     }
 
     @Transactional
@@ -220,7 +263,7 @@ class VideoService(
         val safePage = page.coerceAtLeast(0)
         val safeSize = size.coerceIn(1, 100)
         val spec = adminSpecification(status, issue)
-        val result = videos.findAll(spec, PageRequest.of(safePage, safeSize, Sort.by(Sort.Direction.DESC, "createdAt")))
+        val result = videos.findAll(spec, PageRequest.of(safePage, safeSize, Sort.by(Sort.Direction.DESC, "createdAt", "id")))
         return VideoPageDto(mapper.toDtos(result.content, user), safePage, safeSize, result.totalElements, result.hasNext())
     }
 
@@ -257,16 +300,23 @@ class VideoService(
     }
 
     @Transactional
-    fun importVideo(request: ImportVideoRequest): Pair<Boolean, VideoDto> {
+    fun importVideo(request: ImportVideoRequest): ImportVideoResponse {
         request.telegramMessageId?.let { id ->
-            videos.findByTelegramMessageId(id)?.let { return false to mapper.toDto(it, null) }
+            videos.findByTelegramMessageId(id)?.let { return ImportVideoResponse(false, mapper.toDto(it, null)) }
         }
         val path = files.resolveExisting(request.storedFileName)
         val actualHash = files.sha256(path)
         if (request.fileHash != null && !request.fileHash.equals(actualHash, true)) {
             throw ValidationException("File hash does not match stored media")
         }
-        videos.findByFileHash(actualHash)?.let { return false to mapper.toDto(it, null) }
+        videos.findByFileHash(actualHash)?.let { existing ->
+            // A retry or a stale DB hash alone must never authorize cleanup.
+            val incoming = listOfNotNull(request.storedFileName, request.previewFileName, request.thumbnailSheetFileName)
+            val original = files.resolveOptional(existing.storedFileName)
+            val verified = original != null && !Files.isSameFile(path, original) &&
+                videos.countMediaReferences(incoming) == 0L && files.sha256(original) == actualHash
+            return ImportVideoResponse(false, mapper.toDto(existing, null), existing.storedFileName.takeIf { verified })
+        }
 
         val confidence = request.aiConfidence?.coerceIn(0.0, 1.0)
         val source = if (confidence != null) MetadataSource.AI else MetadataSource.IMPORT
@@ -291,7 +341,7 @@ class VideoService(
                 processingStatus = VideoProcessingStatus.READY
             )
         )
-        return true to mapper.toDto(video, null)
+        return ImportVideoResponse(true, mapper.toDto(video, null))
     }
 
     @Transactional
@@ -378,8 +428,7 @@ class VideoService(
         val video = requireActiveVideo(videoId)
         val id = requireNotNull(video.id)
         if (!hidden.existsByUserIdAndVideoId(user.id, id)) {
-            hidden.save(HiddenVideo(userId = user.id, videoId = id))
-            preferences.notInterested(user, video)
+            hidden.save(HiddenVideo(userId = user.id, videoId = id, hiddenCategory = video.category, hiddenTags = video.tags))
         }
         return mapOf("status" to "hidden", "videoId" to id)
     }
@@ -560,10 +609,13 @@ class VideoService(
         reports.reasonCounts(videoId, VideoReportStatus.OPEN).map { AdminStatItemDto(it.name, it.total) }
 
     private fun orderedUserVideos(ids: List<Long>, limit: Int, user: User): List<VideoDto> {
-        val selected = ids.take(safeLimit(limit, 100))
-        if (selected.isEmpty()) return emptyList()
-        val byId = videos.videosByIds(selected, selected.size).associateBy { it.id }
-        return mapper.toDtos(filterVisible(selected.mapNotNull(byId::get), user), user)
+        val safe = safeLimit(limit, 100)
+        val visible = publicSpecification("", null, null).and(searchVisibilityAndRating(user, "latest"))
+        val selected = ids.asSequence().chunked(100).flatMap { batch ->
+            val byId = videos.findAll(visible.and { root, _, _ -> root.get<Long>("id").`in`(batch) }).associateBy { it.id }
+            batch.mapNotNull(byId::get)
+        }.take(safe).toList()
+        return mapper.toDtos(selected, user)
     }
 
     private fun filterVisible(rows: List<Video>, user: User?): List<Video> {
@@ -725,11 +777,11 @@ class VideoService(
 
     private fun safeLimit(limit: Int, max: Int): Int = limit.coerceIn(1, max)
 
-    private fun recordImpressions(rows: List<Video>, user: User?, surface: String) {
-        if (rows.isEmpty()) return
-        impressions.saveAll(rows.mapNotNull { video ->
-            val id = video.id ?: return@mapNotNull null
-            VideoImpression(userId = user?.id, videoId = id, surface = surface.take(40))
-        })
+    fun recordImpression(videoId: Long, user: User?, surface: String) {
+        if (surface !in setOf("feed", "recommended", "search", "latest", "popular", "favorites", "history", "continue")) {
+            throw ValidationException("Unknown surface")
+        }
+        requireActiveVideo(videoId)
+        impressions.save(VideoImpression(userId = user?.id, videoId = videoId, surface = surface))
     }
 }

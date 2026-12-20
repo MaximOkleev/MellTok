@@ -26,6 +26,15 @@ class SearchIntegrationTest @Autowired constructor(
     ))
 
     @Test
+    fun `admin catalog pages have a stable order for videos imported together`() {
+        val admin = users.save(User(username = "catalog-admin", passwordHash = "unused", role = UserRole.ADMIN))
+        val ids = (1..5).map { video().id }
+        val pages = (0..2).map { service.adminVideos(null, null, it, 2, admin) }
+        assertEquals(ids.reversed(), pages.flatMap { it.items }.map { it.id })
+        assertEquals(listOf(true, true, false), pages.map { it.hasMore })
+    }
+
+    @Test
     fun `visibility is applied before pagination and counting and is scoped to user`() {
         val viewer = user("search-viewer")
         val other = user("search-other")

@@ -34,12 +34,11 @@ class InternalImportController(
     ): ImportVideoResponse {
         verify(token)
         val started = System.nanoTime()
-        val result = try {
+        return try {
             videoService.importVideo(request)
         } finally {
             registry.timer("import_video_seconds").record(System.nanoTime() - started, TimeUnit.NANOSECONDS)
         }
-        return ImportVideoResponse(saved = result.first, video = result.second)
     }
 
     @Operation(summary = "Сохранить отчёт о запуске importer", operationId = "saveImportRun")

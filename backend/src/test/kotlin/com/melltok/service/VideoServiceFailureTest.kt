@@ -1,6 +1,7 @@
 package com.melltok.service
 
 import com.melltok.dto.VideoDto
+import com.melltok.dto.ImportVideoRequest
 import com.melltok.dto.VideoProgressRequest
 import com.melltok.exception.ValidationException
 import com.melltok.model.User
@@ -27,7 +28,7 @@ class VideoServiceFailureTest {
     private fun service() = VideoService(
         videos = videos, likes = mock(), views = mock(), viewEvents = mock(),
         progress = mock(), favorites = mock(), reports = mock(), hidden = mock(),
-        impressions = mock(), searchEvents = mock(), mapper = mapper,
+        impressions = mock(), deliveries = mock(), searchEvents = mock(), mapper = mapper,
         preferences = mock(), quality = mock(), abuse = mock(),
         files = VideoFileService(directory.toString(), 0), ai = mock(),
         registry = SimpleMeterRegistry(), quarantineReportThreshold = 5
@@ -40,6 +41,24 @@ class VideoServiceFailureTest {
 
     private fun mediaFiles(): List<Path> = Files.list(directory).use { paths ->
         paths.filter { Files.isRegularFile(it) }.toList()
+    }
+
+    @Test
+    fun `only an unreferenced duplicate with an intact original permits importer cleanup`() {
+        val original = Files.writeString(directory.resolve("original.mp4"), "clip")
+        Files.writeString(directory.resolve("new.mp4"), "clip")
+        val existing = Video(id = 1, storedFileName = "original.mp4")
+        whenever(videos.findByFileHash(any())).thenReturn(existing)
+        val dto = mock<VideoDto>()
+        whenever(mapper.toDto(eq(existing), isNull<User>())).thenReturn(dto)
+        val request = ImportVideoRequest(23, "new.mp4")
+        val service = service()
+        assertEquals("original.mp4", service.importVideo(request).duplicateOfFile)
+        assertNull(service.importVideo(request.copy(storedFileName = "original.mp4")).duplicateOfFile)
+        Files.writeString(original, "corrupted")
+        assertNull(service.importVideo(request).duplicateOfFile)
+        whenever(videos.findByTelegramMessageId(23)).thenReturn(existing)
+        assertNull(service.importVideo(request).duplicateOfFile)
     }
 
     @Test

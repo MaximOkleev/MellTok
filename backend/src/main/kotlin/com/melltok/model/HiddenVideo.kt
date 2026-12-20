@@ -20,6 +20,10 @@ class HiddenVideo(
     @Column(name = "video_id", nullable = false)
     var videoId: Long,
 
+    var hiddenCategory: String? = null,
+    @Column(columnDefinition = "TEXT")
+    var hiddenTags: String? = null,
+
     @Column(nullable = false)
     var createdAt: Instant = Instant.now()
 )

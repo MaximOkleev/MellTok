@@ -1,7 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
+import '@fontsource-variable/manrope/index.css'
+import { ArrowLeft, ArrowRight, Bookmark, ChevronLeft, ChevronRight, Flag, Heart, Maximize, Minimize,
+  Pause, Play, RotateCw, Share2, ThumbsDown, X } from 'lucide-react'
+import { Shell } from './site/Shell'
+import { StudioCatalog, type CatalogPage } from './site/Studio'
+import { Player } from './site/Player'
+import { Dialog, ShareDialog, Queue, Details, canShare, caption } from './site/Library'
+import { emptyFilters, readRoute, searchPath, titles, videoPath, type Filters, type FeedMode, type AdminTab } from './site/navigation'
 import './style.css'
-import avatar from './assets/avatar.svg'
+import './site/site.css'
 import { apiUrl } from './api/client'
 import { migrateBrowserStorage } from './api/browser-storage'
 import { acknowledgeProgress, enqueueProgress, readProgressQueue, type ProgressQueueItem } from './api/progress-queue'
@@ -28,19 +36,21 @@ import {
 } from './api/admin-api'
 import { deleteOwnAccount, changeUserPassword, loginUser, registerUser, saveOnboardingInterests } from './api/auth-api'
 import { apiErrorFromResponse, getUserErrorMessage } from './api/errors'
-import { getRecommendedVideos } from './api/recommendation-api'
+import { getRecommendationPage } from './api/recommendation-api'
 import { getVideoReports, reportVideo, resolveVideoReport, restoreReportedVideo as restoreReportedVideoRequest } from './api/report-api'
-import { searchVideos } from './api/search-api'
-import { nextShortsBatch } from './api/shorts-pagination'
-import { playbackRates, readPlayerSettings, savePlayerSettings } from './api/player-settings'
+import { searchVideos, type SearchVideosParams } from './api/search-api'
+import { nextFeedBatch } from './api/shorts-pagination'
+import { readPlayerSettings, savePlayerSettings } from './api/player-settings'
 import { advancePlayback, minimumWatchSeconds, playbackSample, type PlaybackSample } from './api/playback-tracker'
 import {
   getFavoriteVideos,
+  type VideoDto as Video,
   getContinueWatchingVideos,
   getLatestVideos,
   getPopularVideos,
   getVideoFeed,
   getVideoById,
+  recordImpression,
   getWatchHistory,
   getVideosByCategory,
   getVideosByTag,
@@ -52,14 +62,12 @@ import {
 
 type Role = 'ADMIN' | 'USER'
 
-type FeedMode =
-    | 'feed'
-    | 'recommended'
-    | 'popular'
-    | 'latest'
-    | 'favorites'
-    | 'history'
-    | 'continue'
+type DialogMode = 'login' | 'shortcuts' | 'share' | 'edit' | 'settings'
+type LoginIntent = 'like' | 'favorite' | 'report' | 'hide' | 'profile' | 'section'
+type SavedPage = {
+  videos: Video[]; id: number; mode: FeedMode; filters: Filters; cursor: FeedCursor | null
+  scroll: number; top: number; time: number; shorts: boolean; path: string; token?: string
+}
 
 type Auth = {
   token: string
@@ -164,43 +172,6 @@ type AdminStats = {
   }
 }
 
-type Video = {
-  id: number
-  url: string
-  previewUrl: string | null
-  thumbnailSheetUrl?: string | null
-  thumbnailSheetColumns?: number
-  telegramMessageId: number | null
-  sourceMessageUrl?: string | null
-  caption: string | null
-  views: number
-  likes: number
-  durationSec: number | null
-  createdAt: string
-  likedByMe?: boolean
-  viewedByMe?: boolean
-  favoriteByMe?: boolean
-  qualityScore?: number
-  progressSec?: number | null
-  progressPercent?: number | null
-  category?: string | null
-  tags?: string | null
-  status?: string
-  processingStatus?: string
-  aiConfidence?: number | null
-  categorySource?: string
-  tagsSource?: string
-  maxProgressSec?: number | null
-  watchedSec?: number | null
-}
-
-type VideoPage = {
-  items: Video[]
-  page: number
-  size: number
-  total: number
-  hasMore: boolean
-}
 
 type SystemDiagnostics = {
   backend: { status: string; message?: string | null }
@@ -290,7 +261,12 @@ type NetworkStatus = {
   message: string
 }
 
-type VideoCollectionSource = string | ((options: { token?: string; signal?: AbortSignal }) => Promise<Video[] | VideoPage>)
+type FeedCursor =
+    | { kind: 'recommended'; sessionId: string; page: number }
+    | { kind: 'latest'; page: number }
+    | { kind: 'search'; filters: SearchVideosParams; page: number }
+type VideoCollectionSource = (options: { token?: string; signal: AbortSignal }) =>
+    Promise<Video[] | { items: Video[]; cursor: FeedCursor | null }>
 
 const STORAGE_KEY = 'melltok_auth'
 
@@ -397,12 +373,6 @@ async function api(path: string, init: ApiInit = {}, token?: string): Promise<Re
   throw new TypeError('Network request failed')
 }
 
-function formatDuration(value: number | null): string {
-  if (value == null || Number.isNaN(value) || value <= 0) return '—'
-  const minutes = Math.floor(value / 60)
-  const seconds = value % 60
-  return `${minutes}:${String(seconds).padStart(2, '0')}`
-}
 
 function formatStatDuration(value: number | null | undefined): string {
   if (value == null || Number.isNaN(value)) return '—'
@@ -439,9 +409,6 @@ function topVideoMeta(video: TopVideoStat, mode: 'views' | 'likes' | 'rating' | 
   return `рейтинг ${video.rating ?? 0} · ${video.views} просмотров`
 }
 
-function getDuration(video: Video, localDurations: Record<number, number>): string {
-  return formatDuration(localDurations[video.id] ?? video.durationSec)
-}
 
 function clip(text: string | null | undefined, size = 84): string {
   if (!text) return 'Без подписи'
@@ -458,71 +425,6 @@ function mediaUrl(source: string): string {
   return source ? apiUrl(source) : ''
 }
 
-function WatchProgress({
-  percent,
-  compact = false,
-  thumbnailSheetUrl,
-  thumbnailSheetColumns = 10
-}: {
-  percent?: number | null
-  compact?: boolean
-  thumbnailSheetUrl?: string | null
-  thumbnailSheetColumns?: number
-}) {
-  const [hoverPercent, setHoverPercent] = useState<number | null>(null)
-  if (percent == null) return null
-
-  const safePercent = Math.max(0, Math.min(100, Math.round(percent)))
-  const safeColumns = Math.max(1, thumbnailSheetColumns || 10)
-  const hoverFrame = hoverPercent == null
-      ? 0
-      : Math.max(0, Math.min(safeColumns - 1, Math.floor((hoverPercent / 100) * safeColumns)))
-  const hoverLeft = `${hoverPercent ?? safePercent}%`
-  const sheetPosition = safeColumns <= 1 ? '0% 0%' : `${(hoverFrame / (safeColumns - 1)) * 100}% 0%`
-  return (
-      <div
-          className={`watch-progress ${compact ? 'watch-progress-compact' : ''}`}
-          style={{
-            '--watch-progress': `${safePercent}%`,
-            '--watch-hover-left': hoverLeft,
-            '--watch-sheet-columns': safeColumns,
-            '--watch-sheet-frame': hoverFrame
-          } as React.CSSProperties}
-          aria-label={`Досмотрено на ${safePercent}%`}
-          onMouseLeave={() => setHoverPercent(null)}
-      >
-        {!compact && thumbnailSheetUrl && hoverPercent != null && (
-            <div className="watch-progress-preview">
-              <div
-                  className="watch-progress-preview-image"
-                  style={{
-                    backgroundImage: `url(${mediaUrl(thumbnailSheetUrl)})`,
-                    backgroundSize: `${safeColumns * 100}% 100%`,
-                    backgroundPosition: sheetPosition
-                  }}
-              />
-              <span>{Math.round(hoverPercent)}%</span>
-            </div>
-        )}
-
-        <div className="watch-progress-head">
-          <span>{compact ? 'Досмотрено' : `Досмотрено на ${safePercent}%`}</span>
-          <strong>{safePercent}%</strong>
-        </div>
-
-        <div
-            className="watch-progress-track"
-            onMouseMove={(event) => {
-              if (compact || !thumbnailSheetUrl) return
-              const rect = event.currentTarget.getBoundingClientRect()
-              setHoverPercent(Math.max(0, Math.min(100, ((event.clientX - rect.left) / rect.width) * 100)))
-            }}
-        >
-          <div className="watch-progress-fill" />
-        </div>
-      </div>
-  )
-}
 
 function App() {
   const [auth, setAuth] = useState<Auth | null>(() => readAuth())
@@ -548,17 +450,27 @@ function App() {
   const [searchCategory, setSearchCategory] = useState('')
   const [searchTag, setSearchTag] = useState('')
   const [searchSort, setSearchSort] = useState('relevance')
-  const [searchPage, setSearchPage] = useState(0)
-  const [searchHasMore, setSearchHasMore] = useState(false)
-  const [videoLoading, setVideoLoading] = useState(false)
+  const searchTimerRef = useRef<number | undefined>(undefined)
+  const [dialog,setDialog] = useState<DialogMode | null>(null)
+  const [cinema,setCinema] = useState(false)
+  const [shareTime,setShareTime] = useState(0)
+  const [missing,setMissing] = useState(false)
+  const [loadingFeed,setLoadingFeed] = useState(true)
+  const loginIntent = useRef<LoginIntent>('profile')
+  const loginPath = useRef('/')
+  const pendingAction = useRef<{id:number; intent:LoginIntent} | null>(null)
+  const pendingTime = useRef<{id:number;time:number;play:boolean} | null>(null)
+  const savedPages = useRef(new Map<number,SavedPage>())
+  const restoreRoute = useRef<() => void>(()=>{})
+  const adminActive = useRef(false)
   const [videoError, setVideoError] = useState('')
   const [autoNext, setAutoNext] = useState(() => localStorage.getItem('melltok_auto_next') !== 'false')
   const [systemDiagnostics, setSystemDiagnostics] = useState<SystemDiagnostics | null>(null)
-  const [showUsers, setShowUsers] = useState(false)
+  const [catalog,setCatalog] = useState<CatalogPage|null>(null)
+  const [adminPreview,setAdminPreview] = useState<Video|null>(null)
   const [adminUsers, setAdminUsers] = useState<AdminUser[]>([])
   const [userSearch, setUserSearch] = useState('')
   const [showReportDialog, setShowReportDialog] = useState(false)
-  const [showReports, setShowReports] = useState(false)
   const [adminReports, setAdminReports] = useState<VideoReport[]>([])
   const [reportCustomReason, setReportCustomReason] = useState('')
   const [editCaption, setEditCaption] = useState('')
@@ -575,7 +487,7 @@ function App() {
   const [uploadCaption, setUploadCaption] = useState('')
   const [showBulk, setShowBulk] = useState(false)
   const [reportReason, setReportReason] = useState('Не тот тег')
-  const [contentTab, setContentTab] = useState<'filters' | 'editor' | 'telegram' | 'ai' | 'stats' | 'system'>('filters')
+  const [contentTab, setContentTab] = useState<AdminTab>('filters')
   const [bulkFilterCategory, setBulkFilterCategory] = useState('')
   const [bulkFilterTag, setBulkFilterTag] = useState('')
   const [aiStatus, setAiStatus] = useState('')
@@ -588,12 +500,16 @@ function App() {
   const [shortsMode, setShortsMode] = useState(false)
   const [shortsFullscreen, setShortsFullscreen] = useState(false)
   const [shortsPausedByUser, setShortsPausedByUser] = useState(false)
-  const [shortsLoading, setShortsLoading] = useState(false)
-  const [shortsHasMore, setShortsHasMore] = useState(false)
-  const [shortsLoadError, setShortsLoadError] = useState('')
-  const shortsPageRef = useRef(0)
-  const shortsRequestRef = useRef<AbortController | null>(null)
-  const shortsAdvanceFromRef = useRef<number | null>(null)
+  const [loadingMore, setLoadingMore] = useState(false)
+  const [cursor, setCursor] = useState<FeedCursor | null>(null)
+  const [loadMoreError, setLoadMoreError] = useState('')
+  const moreRequestRef = useRef<AbortController | null>(null)
+  const advanceFromRef = useRef<number | null>(null)
+  const playNextRef = useRef<number | null>(null)
+  const queueRef = useRef(videos)
+  const listRef = useRef<HTMLDivElement | null>(null)
+  const impressionRef = useRef<string | null>(null)
+  queueRef.current = videos
   const [showOnboarding, setShowOnboarding] = useState(false)
   const [onboardingStep, setOnboardingStep] = useState<'topics' | 'cards'>('topics')
   const [selectedInterests, setSelectedInterests] = useState<string[]>([])
@@ -614,6 +530,7 @@ function App() {
   const undoToastTimerRef = useRef<number | null>(null)
   const optimisticActionIdsRef = useRef<Set<string>>(new Set())
   const feedAbortRef = useRef<AbortController | null>(null)
+  const collectionVersion = useRef(0)
   const progressSyncingRef = useRef(false)
   const pausedByVisibilityRef = useRef(false)
 
@@ -689,6 +606,8 @@ function App() {
       authTokenRef.current = undefined
       saveAuth(null)
       setAuth(null)
+      clearPersonalFeed()
+      void loadHome(null)
       setError('Сессия истекла. Войдите снова.')
     }
 
@@ -699,7 +618,11 @@ function App() {
   shortsModeRef.current = shortsMode
 
   useEffect(() => {
-    void loadFeed()
+    window.history.scrollRestoration = 'manual'
+    const restore = () => restoreRoute.current()
+    window.addEventListener('popstate',restore)
+    restore()
+    return () => window.removeEventListener('popstate',restore)
   }, [])
 
   useEffect(() => {
@@ -721,20 +644,11 @@ function App() {
 
   useEffect(() => {
     if (!selectedVideo) return
-    setVideoLoading(true)
     setVideoError('')
     setEditCaption(selectedVideo.caption ?? '')
     setEditCategory(selectedVideo.category ?? '')
     setEditTags(selectedVideo.tags ?? '')
   }, [selectedVideo?.id])
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      if (feedModeRef.current !== 'feed') return
-      void loadFeed()
-    }, 400)
-    return () => window.clearTimeout(timer)
-  }, [search, searchCategory, searchTag, searchSort])
 
   useEffect(() => {
     localStorage.setItem('melltok_auto_next', String(autoNext))
@@ -770,6 +684,7 @@ function App() {
 
   useEffect(() => {
     const handleKey = (event: KeyboardEvent): void => {
+      if (dialog || showBulk || showOnboarding || event.ctrlKey || event.altKey || event.metaKey) return
       if (showReportDialog) {
         if (event.key === 'Escape') {
           event.preventDefault()
@@ -785,6 +700,12 @@ function App() {
       const target = event.target as HTMLElement | null
       if (target?.closest('input, textarea, select, button, [contenteditable="true"]')) return
       const key = event.key.toLowerCase()
+      if (key === 't' && !shortsMode) {setCinema(value=>!value); return}
+      if (shortsMode && (key === 'arrowup' || key === 'arrowdown')) {
+        event.preventDefault()
+        moveShort(key === 'arrowup' ? -1 : 1)
+        return
+      }
       if (event.repeat && (event.code === 'Space' || key === 'm' || key === 'f' || key === 'l')) {
         event.preventDefault()
         return
@@ -827,7 +748,7 @@ function App() {
     }
     window.addEventListener('keydown', handleKey)
     return () => window.removeEventListener('keydown', handleKey)
-  }, [videos, selectedVideo?.id, auth?.token, shortsMode, shortsFullscreen, showReportDialog])
+  }, [videos, selectedVideo?.id, auth?.token, shortsMode, shortsFullscreen, showReportDialog, showBulk, dialog, showOnboarding, cursor])
 
   useEffect(() => {
     const flushProgress = (): void => {
@@ -877,26 +798,59 @@ function App() {
 
   useEffect(() => () => {
     feedAbortRef.current?.abort()
-    shortsRequestRef.current?.abort()
+    moreRequestRef.current?.abort()
   }, [])
 
   useEffect(() => {
-    if (!shortsMode) {
-      shortsAdvanceFromRef.current = null
-      return
+    if (!busy && !loadingMore && cursor && !loadMoreError &&
+        (videos.length === 0 || selectedIndex >= videos.length - 3)) {
+      void loadMore()
     }
-    if (!busy && !shortsLoading && shortsHasMore && !shortsLoadError &&
-        selectedIndex >= 0 && selectedIndex >= videos.length - 3) {
-      void loadMoreShorts()
-    }
-  }, [shortsMode, selectedIndex, videos.length, busy, shortsLoading, shortsHasMore, shortsLoadError])
+  }, [selectedIndex, videos.length, busy, loadingMore, cursor, loadMoreError])
 
   useEffect(() => {
-    resetShortsPagination()
-  }, [auth?.token])
+    if (!selectedVideo) setShortsFullscreen(false)
+    if (shortsMode || !selectedVideo || playNextRef.current !== selectedVideo.id) return
+    playNextRef.current = null
+    if (document.visibilityState === 'visible') void videoRef.current?.play().catch(() => undefined)
+  }, [shortsMode, selectedVideo?.id])
 
   useEffect(() => {
-    if (!shortsMode || !selectedVideo) return
+    const player = videoRef.current
+    const id = selectedVideo?.id
+    if (!player || !id || showBulk || showOnboarding || showReportDialog || dialog) return
+    const impressionKey = JSON.stringify([auth?.username, feedMode, id])
+    if (impressionRef.current === impressionKey) return
+    let visible = false
+    let timer: number | undefined
+    let sent = false
+    const schedule = () => {
+      window.clearTimeout(timer)
+      if (!visible || sent || document.hidden || player.readyState < 2) return
+      timer = window.setTimeout(() => {
+        if (document.hidden || videoRef.current !== player || player.error) return
+        sent = true
+        impressionRef.current = impressionKey
+        void recordImpression(id, feedMode, auth?.token).catch(() => undefined)
+      }, 1000)
+    }
+    const observer = new IntersectionObserver(([entry]) => {
+      visible = entry.intersectionRatio >= 0.5
+      schedule()
+    }, { threshold: 0.5 })
+    observer.observe(player)
+    player.addEventListener('loadeddata', schedule)
+    document.addEventListener('visibilitychange', schedule)
+    return () => {
+      window.clearTimeout(timer)
+      observer.disconnect()
+      player.removeEventListener('loadeddata', schedule)
+      document.removeEventListener('visibilitychange', schedule)
+    }
+  }, [selectedVideo?.id, feedMode, auth?.token, shortsMode, showBulk, showOnboarding, showReportDialog, dialog])
+
+  useEffect(() => {
+    if (!shortsMode || !selectedVideo || dialog || showReportDialog || showBulk) return
 
     shortsVideoRefs.current.forEach((player, videoId) => {
       if (videoId === selectedVideo.id) {
@@ -916,7 +870,7 @@ function App() {
         player.pause()
       }
     })
-  }, [shortsMode, selectedVideo?.id, playbackRate, shortsPausedByUser])
+  }, [shortsMode, selectedVideo?.id, playbackRate, shortsPausedByUser, dialog, showReportDialog, showBulk])
 
   useEffect(() => {
     if (!shortsMode) return
@@ -928,156 +882,164 @@ function App() {
     })
   }, [shortsMode, shortsWindow])
 
+  function resetPagination(): void {
+    setCatalog(null)
+    collectionVersion.current++
+    setUndoToast(null)
+    window.clearTimeout(searchTimerRef.current)
+    moreRequestRef.current?.abort()
+    moreRequestRef.current = null
+    advanceFromRef.current = null
+    playNextRef.current = null
+    setLoadingMore(false)
+    setCursor(null)
+    setLoadMoreError('')
+  }
+
+  function clearPersonalFeed(): void {
+    savedPages.current.clear()
+    pendingAction.current=null
+    pendingTime.current=null
+    setAdminPreview(null)
+    setAdminReports([])
+    setAdminUsers([])
+    setDialog(null)
+    setShortsMode(false)
+    setMissing(false)
+    adminActive.current = false
+    window.history.replaceState(null,'','/')
+    feedAbortRef.current?.abort()
+    resetPagination()
+    setFeedMode('feed')
+    setSearch('')
+    setSearchCategory('')
+    setSearchTag('')
+    setSearchSort('relevance')
+    setVideos([])
+    setSelectedId(null)
+    setSelectedVideos([])
+    setShowOnboarding(false)
+    setShowReportDialog(false)
+    setShowBulk(false)
+    setStats(null)
+    setShortsFullscreen(false)
+  }
+
   async function loadVideoCollection(
       source: VideoCollectionSource,
       nextMode: FeedMode,
       emptyMessage: string,
-      tokenOverride?: string | null,
-      allowCataloguePagination = false
+      tokenOverride?: string | null
   ): Promise<void> {
     flushCurrentVideo()
-    resetShortsPagination()
+    resetPagination()
     feedAbortRef.current?.abort()
     const controller = new AbortController()
     feedAbortRef.current = controller
-
+    setLoadingFeed(true)
+    setMissing(false)
+    const token = tokenOverride === null ? undefined : tokenOverride ?? authTokenRef.current
     setBusy(true)
     setError('')
     setMessage('')
-
     try {
-      const token = tokenOverride === null ? undefined : tokenOverride ?? auth?.token
-      const data = typeof source === 'string'
-          ? await (async () => {
-            const response = await api(source, { signal: controller.signal }, token)
-            if (!response.ok) throw new Error(await readError(response))
-            return (await response.json()) as Video[] | VideoPage
-          })()
-          : await source({ token, signal: controller.signal })
-      if (controller.signal.aborted || feedAbortRef.current !== controller) return
-      const nextVideos = Array.isArray(data) ? data : data.items ?? []
-
+      const data = await source({ token, signal: controller.signal })
+      if (controller.signal.aborted || token !== authTokenRef.current) return
+      const nextVideos = Array.isArray(data) ? data : data.items
+      impressionRef.current = null
+      if (listRef.current) listRef.current.scrollTop = 0
       setVideos(nextVideos)
       setSelectedId(nextVideos[0]?.id ?? null)
       setSelectedVideos([])
       setFeedMode(nextMode)
-      setShortsHasMore(allowCataloguePagination)
-      setSearchPage(Array.isArray(data) ? 0 : data.page)
-      setSearchHasMore(Array.isArray(data) ? false : data.hasMore)
-
-      if (nextMode !== 'feed') {
+      setCursor(Array.isArray(data) ? null : data.cursor)
+      setShortsPausedByUser(false)
+      if (nextMode !== 'search') {
         setSearch('')
         setSearchCategory('')
         setSearchTag('')
+        setSearchSort('relevance')
       }
-
-      if (nextVideos.length === 0) {
-        setMessage(emptyMessage)
-      }
+      if (!nextVideos.length) setMessage(emptyMessage)
     } catch (err) {
-      if ((err as Error).name === 'AbortError') return
-      setError(getUserErrorMessage(err, 'Не удалось загрузить видео'))
+      if (!controller.signal.aborted && token === authTokenRef.current) {
+        setError(getUserErrorMessage(err, 'Не удалось загрузить видео'))
+      }
     } finally {
       if (feedAbortRef.current === controller) {
+        setLoadingFeed(false)
         feedAbortRef.current = null
         setBusy(false)
       }
     }
   }
 
-  function resetShortsPagination(): void {
-    shortsRequestRef.current?.abort()
-    shortsRequestRef.current = null
-    shortsPageRef.current = 0
-    shortsAdvanceFromRef.current = null
-    setShortsLoading(false)
-    setShortsHasMore(false)
-    setShortsLoadError('')
-  }
-
-  async function loadMoreShorts(): Promise<void> {
-    if (shortsRequestRef.current || !shortsHasMore || busy) return
+  async function loadMore(): Promise<void> {
+    if (!cursor || moreRequestRef.current || busy || feedAbortRef.current) return
     const controller = new AbortController()
-    shortsRequestRef.current = controller
+    moreRequestRef.current = controller
     const token = authTokenRef.current
-    const knownIds = new Set(videos.map((video) => video.id))
-    setShortsLoading(true)
-    setShortsLoadError('')
+    const options = { token, signal: controller.signal }
+    setLoadingMore(true)
+    setLoadMoreError('')
     try {
-      // Walk the public catalogue instead of repeatedly requesting a random batch.
-      // Existing items remain in place and are never appended a second time.
-      const batch = await nextShortsBatch(shortsPageRef.current, knownIds,
-          (page) => searchVideos({ page, size: 20, sort: 'oldest' }, { token, signal: controller.signal }),
-          controller.signal)
-      if (controller.signal.aborted || shortsRequestRef.current !== controller || authTokenRef.current !== token) return
-      shortsPageRef.current = batch.nextPage
-      const fresh = batch.items
-      setShortsHasMore(batch.hasMore)
-      setVideos((current) => [...current, ...fresh.filter((item) => !current.some((video) => video.id === item.id))])
-      const advanceFrom = shortsAdvanceFromRef.current
-      if (fresh.length && shortsModeRef.current && advanceFrom != null && selectedVideoRef.current?.id === advanceFrom) {
+      const knownIds = new Set(queueRef.current.map(({ id }) => id))
+      const batch = await nextFeedBatch<Video>(cursor.page, knownIds, async (page) => {
+        if (cursor.kind === 'recommended') return getRecommendationPage(options, cursor.sessionId, page)
+        if (cursor.kind === 'search') return searchVideos({ ...cursor.filters, page }, options)
+        const items = await getLatestVideos(20, options, page || undefined)
+        return { items, page, nextPage: items[items.length - 1]?.id, hasMore: items.length === 20 }
+      }, controller.signal)
+      if (moreRequestRef.current !== controller || authTokenRef.current !== token) return
+      setCursor(batch.hasMore ? { ...cursor, page: batch.nextPage } : null)
+      setVideos((current) => {
+        const ids = new Set(current.map(({ id }) => id))
+        return [...current, ...batch.items.filter(({ id }) => !ids.has(id))]
+      })
+      const advanceFrom = advanceFromRef.current
+      if (batch.items.length && advanceFrom != null && selectedVideoRef.current?.id === advanceFrom) {
+        if (!shortsModeRef.current) playNextRef.current = batch.items[0].id
         setShortsPausedByUser(false)
-        setSelectedId(fresh[0].id)
+        setSelectedId(batch.items[0].id)
       }
-      shortsAdvanceFromRef.current = null
+      advanceFromRef.current = null
     } catch (err) {
-      if (!controller.signal.aborted && shortsRequestRef.current === controller) {
-        setShortsLoadError(getUserErrorMessage(err, 'Не удалось загрузить следующие видео'))
+      if (!controller.signal.aborted && authTokenRef.current === token) {
+        setLoadMoreError(getUserErrorMessage(err, 'Не удалось загрузить следующие видео'))
       }
     } finally {
-      if (shortsRequestRef.current === controller) {
-        shortsRequestRef.current = null
-        setShortsLoading(false)
+      if (moreRequestRef.current === controller) {
+        moreRequestRef.current = null
+        setLoadingMore(false)
       }
     }
   }
 
-  async function loadFeed(tokenOverride?: string | null): Promise<void> {
-    const hasSearch = Boolean(search.trim() || searchCategory || searchTag || searchSort !== 'relevance')
-    const source: VideoCollectionSource = hasSearch
-        ? (options) => searchVideos({
-          q: search.trim(),
-          category: searchCategory,
-          tag: searchTag.trim(),
-          sort: searchSort,
-          page: 0,
-          size: 20
-        }, options)
-        : (options) => getVideoFeed(20, options)
-
-    await loadVideoCollection(
-        source,
-        'feed',
-        auth?.role === 'ADMIN'
-            ? 'Лента пока пустая. Откройте «Контент-центр» и запустите импорт.'
-            : 'Лента пока пустая.',
-        tokenOverride,
-        !hasSearch
-    )
+  async function loadHome(tokenOverride?: string | null): Promise<void> {
+    const token = tokenOverride === null ? undefined : tokenOverride ?? authTokenRef.current
+    if (token) {
+      await loadVideoCollection(async (options) => {
+        const data = await getRecommendationPage(options)
+        return {
+          items: data.items,
+          cursor: data.hasMore ? { kind: 'recommended', sessionId: data.sessionId, page: data.page + 1 } : null
+        }
+      }, 'recommended', 'Новых рекомендаций пока нет. Попробуйте «Популярное» или «История».', token)
+    } else {
+      await loadVideoCollection(async (options) => {
+        const items = await getVideoFeed(20, options)
+        return { items, cursor: items.length === 20 ? { kind: 'latest', page: 0 } : null }
+      }, 'feed', 'Лента пока пустая.', null)
+    }
   }
 
-  async function loadMoreSearch(): Promise<void> {
-    if (busy || !searchHasMore) return
-    setBusy(true)
-    setError('')
-    try {
-      const nextPage = searchPage + 1
-      const data = await searchVideos({
-        q: search.trim(),
-        category: searchCategory,
-        tag: searchTag.trim(),
-        sort: searchSort,
-        page: nextPage,
-        size: 20
-      }, { token: auth?.token })
-      setVideos((current) => [...current, ...data.items.filter((item) => !current.some((video) => video.id === item.id))])
-      setSearchPage(data.page)
-      setSearchHasMore(data.hasMore)
-    } catch (err) {
-      setError(getUserErrorMessage(err, 'Не удалось загрузить следующую страницу'))
-    } finally {
-      setBusy(false)
-    }
+  async function loadFeed(input: Filters = currentFilters()): Promise<void> {
+    const filters = { ...input, size: 20 }
+    if (!filters.q && !filters.category && !filters.tag && filters.sort === 'relevance') return loadHome()
+    await loadVideoCollection(async (options) => {
+      const data = await searchVideos({ ...filters, page: 0 }, options)
+      return { items: data.items, cursor: data.hasMore ? { kind: 'search', filters, page: 1 } : null }
+    }, 'search', 'Ничего не найдено. Измените запрос или сбросьте фильтры.')
   }
 
   async function syncQueuedProgress(): Promise<void> {
@@ -1160,7 +1122,7 @@ function App() {
       watchedSecondsRef.current.set(videoId, Math.max(watchedSec, updated.watchedSec ?? 0))
 
       setVideos((current) => {
-        if (feedModeRef.current === 'continue' && (updated.progressPercent ?? 0) >= 90) {
+        if (feedModeRef.current === 'continue' && updated.completed) {
           return current.filter((video) => video.id !== videoId)
         }
 
@@ -1226,30 +1188,28 @@ function App() {
     if (videoId === selectedVideoRef.current?.id) return
 
     flushCurrentVideo()
-    shortsAdvanceFromRef.current = null
+    advanceFromRef.current = null
     setSelectedId(videoId)
   }
 
   function moveSelection(offset: number): void {
-    if (!selectedVideoRef.current || videos.length === 0) return
-    const current = videos.findIndex((video) => video.id === selectedVideoRef.current?.id)
-    const next = current + offset
-    if (next >= 0 && next < videos.length) selectVideo(videos[next].id)
+    const currentId = selectedVideoRef.current?.id
+    const queue = queueRef.current
+    const current = queue.findIndex((video) => video.id === currentId)
+    if (current < 0) return
+    const next = queue[current + offset]
+    if (next) {
+      if (!shortsModeRef.current) playNextRef.current = next.id
+      setShortsPausedByUser(false)
+      selectVideo(next.id)
+    } else if (offset > 0 && cursor) {
+      advanceFromRef.current = currentId ?? null
+      void loadMore()
+    }
   }
 
   function moveShort(offset: number): void {
-    if (!shortsMode) return
-    const current = videos.findIndex((video) => video.id === selectedVideoRef.current?.id)
-    if (offset > 0 && current === videos.length - 1) {
-      if (shortsHasMore) {
-        shortsAdvanceFromRef.current = selectedVideoRef.current?.id ?? null
-        void loadMoreShorts()
-      }
-      return
-    }
-    if (current + offset < 0 || current + offset >= videos.length) return
-    setShortsPausedByUser(false)
-    moveSelection(offset)
+    if (shortsModeRef.current) moveSelection(offset)
   }
 
   function handleShortsWheel(event: React.WheelEvent<HTMLDivElement>): void {
@@ -1325,7 +1285,10 @@ function App() {
       return
     }
     const player = videoRef.current
-    if (player?.requestFullscreen) void player.requestFullscreen()
+    if (document.fullscreenElement) {void document.exitFullscreen();return}
+    const frame = player?.closest('.screen')
+    if (frame?.requestFullscreen) void frame.requestFullscreen().catch(()=>setError('Полноэкранный режим недоступен.'))
+    else (player as (HTMLVideoElement & { webkitEnterFullscreen?:()=>void }) | null)?.webkitEnterFullscreen?.()
   }
 
   async function togglePictureInPicture(): Promise<void> {
@@ -1353,20 +1316,26 @@ function App() {
       const nextAuth = mode === 'register'
           ? await registerUser(username, password)
           : await loginUser(username, password)
+      flushCurrentVideo()
+      selectedVideoRef.current = null
+      clearPersonalFeed()
+      authTokenRef.current = nextAuth.token
       setAuth(nextAuth)
       saveAuth(nextAuth)
-
-      if (nextAuth.role === 'ADMIN') {
-        await loadStats(nextAuth.token)
-      }
-
-      await loadVideoCollection(
-          (options) => getRecommendedVideos(20, [], options),
-          'recommended',
-          'Пока недостаточно данных для персональной ленты.',
-          nextAuth.token
-      )
-      if (mode === 'register') {
+      const intent=loginIntent.current
+      const video=selectedVideo
+      if(intent==='section') {
+        window.history.replaceState(null,'',loginPath.current)
+        // Route handlers use the newly rendered account.
+        requestAnimationFrame(()=>restoreRoute.current())
+      } else if(video && intent!=='profile') {
+        const time=videoRef.current?.currentTime || 0
+        pendingAction.current={id:video.id,intent}
+        window.history.replaceState(null,'',videoPath(video.id,shortsMode))
+        await openVideo(video.id,shortsMode,time,nextAuth.token)
+      } else await loadHome(nextAuth.token)
+      setPassword('')
+      if (mode === 'register' && intent==='profile') {
         setSelectedInterests([])
         setOnboardingStep('topics')
         setOnboardingCardIndex(0)
@@ -1388,12 +1357,12 @@ function App() {
     authTokenRef.current = undefined
     saveAuth(null)
     setAuth(null)
-    setStats(null)
+    clearPersonalFeed()
     watchedSecondsRef.current.clear()
     playbackSamplesRef.current.clear()
     setMessage('Сессия очищена.')
     setError('')
-    void loadFeed(null)
+    void loadHome(null)
   }
 
   async function deleteMyAccount(): Promise<void> {
@@ -1479,6 +1448,10 @@ function App() {
     try {
       const result = await runTelegramImport(auth.token, { limit, mode }) as TelegramImportResult
       setTelegramStatus(result)
+      if (result.status === 'busy') {
+        setTelegramStatusText('Импорт уже выполняется. Дождитесь окончания текущей загрузки.')
+        return
+      }
 
       await loadLatestVideos()
       await loadStats(auth.token)
@@ -1499,7 +1472,7 @@ function App() {
     if (!selectedVideo) return
 
     if (!auth?.token) {
-      setError('Чтобы ставить лайки, войдите или зарегистрируйтесь.')
+      askLogin('like')
       return
     }
 
@@ -1536,7 +1509,7 @@ function App() {
     if (!selectedVideo) return
 
     if (!auth?.token) {
-      setError('Чтобы добавлять в избранное, войдите или зарегистрируйтесь.')
+      askLogin('favorite')
       return
     }
 
@@ -1589,7 +1562,7 @@ function App() {
     if (!selectedVideo) return
 
     if (!auth?.token) {
-      setError('Чтобы скрывать неинтересное, войдите или зарегистрируйтесь.')
+      askLogin('hide')
       return
     }
 
@@ -1597,11 +1570,17 @@ function App() {
     const hiddenVideo = selectedVideo
     const actionKey = `hide:${id}`
     if (optimisticActionIdsRef.current.has(actionKey)) return
-    const previousVideos = videos
-    const previousSelectedId = selectedId
+    const version = collectionVersion.current
+    const isCurrent = () => version === collectionVersion.current && authTokenRef.current === auth.token
     const nextVideos = videos.filter((video) => video.id !== id)
     const removedIndex = videos.findIndex((video) => video.id === id)
     const nextVideo = nextVideos[Math.min(removedIndex, nextVideos.length - 1)]
+    const restore = () => {
+      if (!isCurrent()) return
+      setVideos((current) => current.some((video) => video.id === id) ? current :
+          [...current.slice(0, removedIndex), hiddenVideo, ...current.slice(removedIndex)])
+      setSelectedId(id)
+    }
 
     optimisticActionIdsRef.current.add(actionKey)
     setError('')
@@ -1616,17 +1595,18 @@ function App() {
 
       if (!response.ok) throw new Error(await readError(response))
 
+      if (!isCurrent()) return
       showUndo('Видео скрыто как неинтересное', async () => {
-        if (!authTokenRef.current) throw new Error('Сессия истекла.')
-        const undoResponse = await api(`/api/videos/${id}/not-interested`, { method: 'DELETE' }, authTokenRef.current)
+        if (!isCurrent()) return
+        const undoResponse = await api(`/api/videos/${id}/not-interested`, { method: 'DELETE' }, auth.token)
         if (!undoResponse.ok) throw new Error(await readError(undoResponse))
-        setVideos((current) => current.some((video) => video.id === id) ? current : [hiddenVideo, ...current])
-        setSelectedId(id)
+        if (!isCurrent()) return
+        restore()
         setMessage('Видео снова будет появляться в ленте.')
       })
     } catch (err) {
-      setVideos(previousVideos)
-      setSelectedId(previousSelectedId)
+      if (!isCurrent()) return
+      restore()
       setError(getUserErrorMessage(err, 'Не удалось скрыть видео'))
     } finally {
       optimisticActionIdsRef.current.delete(actionKey)
@@ -1640,6 +1620,7 @@ function App() {
     const removedVideo = selectedVideo
     const id = removedVideo.id
     const actionKey = `history:${id}`
+    const version = collectionVersion.current
     if (optimisticActionIdsRef.current.has(actionKey)) return
     const previousVideos = videos
     const previousSelectedId = selectedId
@@ -1652,6 +1633,7 @@ function App() {
     setSelectedId(nextVideos[0]?.id ?? null)
     try {
       await removeVideoFromHistory(id, auth.token)
+      if (version !== collectionVersion.current) return
 
       showUndo('Видео удалено из истории', () => {
         setVideos((current) => current.some((video) => video.id === id) ? current : [removedVideo, ...current])
@@ -1659,6 +1641,7 @@ function App() {
         setMessage('Видео возвращено в текущий список.')
       })
     } catch (err) {
+      if (version !== collectionVersion.current) return
       setVideos(previousVideos)
       setSelectedId(previousSelectedId)
       setError(getUserErrorMessage(err, 'Не удалось удалить видео из истории'))
@@ -1679,6 +1662,8 @@ function App() {
 
     try {
       await reportVideo(selectedVideo.id, auth.token, reason)
+      if (authTokenRef.current !== auth.token) return
+      setVideos((current) => current.filter(({ id }) => id !== selectedVideo.id))
 
       setShowReportDialog(false)
       setReportCustomReason('')
@@ -1710,7 +1695,7 @@ function App() {
 
       setOnboardingStep('cards')
       setOnboardingCardIndex(0)
-      await loadRecommended()
+      await loadHome()
     } catch (err) {
       setError(getUserErrorMessage(err, 'Не удалось сохранить интересы'))
     } finally {
@@ -1722,7 +1707,7 @@ function App() {
     setShowOnboarding(false)
     setOnboardingStep('topics')
     setOnboardingCardIndex(0)
-    if (auth?.token) await loadRecommended()
+    if (auth?.token) await loadHome()
     setMessage('Готово. Персональная лента уже подстроилась под первые сигналы.')
   }
 
@@ -1770,18 +1755,6 @@ function App() {
     )
   }
 
-  async function loadRecommended(): Promise<void> {
-    if (!auth?.token) {
-      await loadFeed(null)
-      return
-    }
-
-    await loadVideoCollection(
-        (options) => getRecommendedVideos(20, [], options),
-        'recommended',
-        'Пока недостаточно данных для персональной ленты.'
-    )
-  }
 
   async function loadPopular(): Promise<void> {
     await loadVideoCollection(
@@ -1826,7 +1799,6 @@ function App() {
     try {
       const reports = await getVideoReports(auth.token)
       setAdminReports(Array.isArray(reports) ? reports : [])
-      setShowReports(true)
     } catch (err) {
       setError(getUserErrorMessage(err, 'Не удалось загрузить жалобы'))
     } finally {
@@ -1848,7 +1820,6 @@ function App() {
   }
 
   async function openReportedVideo(videoId: number): Promise<void> {
-    setShowReports(false)
 
     setBusy(true)
     setError('')
@@ -1857,9 +1828,7 @@ function App() {
     try {
       if (!auth?.token || auth.role !== 'ADMIN') return
       const video = await getAdminMediaVideo(auth.token, videoId)
-      flushCurrentVideo()
-      setVideos([video])
-      setSelectedId(video.id)
+      if(authTokenRef.current===auth.token && adminActive.current)setAdminPreview(video)
     } catch (err) {
       setError(getUserErrorMessage(err, 'Не удалось открыть видео из жалобы'))
     } finally {
@@ -1984,7 +1953,6 @@ function App() {
     try {
       const users = await getAdminUsers(auth.token) as AdminUser[]
       setAdminUsers(users)
-      setShowUsers(true)
     } catch (err) {
       setError(getUserErrorMessage(err, 'Не удалось загрузить пользователей'))
     } finally {
@@ -2079,17 +2047,21 @@ function App() {
     }
   }
 
-  async function loadAdminVideos(issue = adminIssue, status = ''): Promise<void> {
-    resetShortsPagination()
+  async function loadAdminVideos(issue = adminIssue, status = '', number = 0): Promise<void> {
+    resetPagination()
+    const version=collectionVersion.current
     if (!auth?.token || auth.role !== 'ADMIN') return
     setBusy(true)
     setError('')
     try {
-      const page = await getAdminVideos(auth.token, { issue, status, page: 0, size: 100 }) as VideoPage
+      const page = await getAdminVideos(auth.token, { issue, status, page: number, size: 50 })
+      if (!adminActive.current || authTokenRef.current!==auth.token || version!==collectionVersion.current) return
+      setCatalog({issue,status,page:page.page,size:page.size,total:page.total})
+      setBulkFilterCategory('')
+      setBulkFilterTag('')
       setVideos(page.items)
       setSelectedId(page.items[0]?.id ?? null)
       setSelectedVideos([])
-      setMessage(`Видео в административной выборке: ${page.total}`)
     } catch (err) {
       setError(getUserErrorMessage(err, 'Не удалось загрузить административную выборку'))
     } finally {
@@ -2137,111 +2109,41 @@ function App() {
     setBulkFilterCategory('')
     setBulkFilterTag('')
     await loadVideoCollection(
-        (options) => getLatestVideos(50, options),
+        async (options) => {
+          const items = await getLatestVideos(20, options)
+          return { items, cursor: items.length === 20 ? { kind: 'latest', page: items[items.length - 1].id } : null }
+        },
         'latest',
         'Новых видео пока нет.'
     )
   }
 
-  async function loadQuickCategory(category: string): Promise<void> {
-    resetShortsPagination()
-    flushCurrentVideo()
-    setBulkFilterCategory(category)
-    setBusy(true)
-    setError('')
-    setMessage('')
-
-    try {
-      const data = await getVideosByCategory(category, 50, { token: auth?.token })
-      const nextVideos = Array.isArray(data) ? data : []
-
-      setVideos(nextVideos)
-      setSelectedId(nextVideos[0]?.id ?? null)
-      setSelectedVideos([])
-      setMessage(`Категория «${category}»: ${nextVideos.length}`)
-    } catch (err) {
-      setError(getUserErrorMessage(err, 'Не удалось загрузить категорию'))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  async function loadQuickTag(tag: string): Promise<void> {
-    resetShortsPagination()
-    flushCurrentVideo()
-    setBulkFilterTag(tag)
-    setBusy(true)
-    setError('')
-    setMessage('')
-
-    try {
-      const data = await getVideosByTag(tag, 50, { token: auth?.token })
-      const nextVideos = Array.isArray(data) ? data : []
-
-      setVideos(nextVideos)
-      setSelectedId(nextVideos[0]?.id ?? null)
-      setSelectedVideos([])
-      setMessage(`Тег «${tag}»: ${nextVideos.length}`)
-    } catch (err) {
-      setError(getUserErrorMessage(err, 'Не удалось загрузить тег'))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  async function loadVideosByCategory(): Promise<void> {
-    resetShortsPagination()
-    const category = bulkFilterCategory.trim()
-    if (!category) {
-      setError('Введите категорию для поиска.')
+  async function loadCatalogFilter(kind: 'category' | 'tag', raw: string): Promise<void> {
+    const value = raw.trim()
+    if (!value) {
+      setError(kind === 'category' ? 'Введите категорию для поиска.' : 'Введите тег для поиска.')
       return
     }
-
-    flushCurrentVideo()
+    if (contentTab !== 'filters') navigate('/admin/filters')
+    resetPagination()
+    const version = collectionVersion.current
+    setBulkFilterCategory(kind === 'category' ? value : '')
+    setBulkFilterTag(kind === 'tag' ? value : '')
+    setAdminIssue('')
     setBusy(true)
     setError('')
     setMessage('')
-
     try {
-      const data = await getVideosByCategory(category, 50, { token: auth?.token })
-      const nextVideos = Array.isArray(data) ? data : []
-
-      setVideos(nextVideos)
-      setSelectedId(nextVideos[0]?.id ?? null)
+      const request = kind === 'category' ? getVideosByCategory : getVideosByTag
+      const items = await request(value, 50, { token: auth?.token })
+      if (!adminActive.current || version !== collectionVersion.current) return
+      setVideos(items)
+      setSelectedId(items[0]?.id ?? null)
       setSelectedVideos([])
-      setMessage(`Найдено по категории: ${nextVideos.length}`)
     } catch (err) {
-      setError(getUserErrorMessage(err, 'Не удалось загрузить категорию'))
+      if (version === collectionVersion.current) setError(getUserErrorMessage(err, 'Не удалось загрузить подборку'))
     } finally {
-      setBusy(false)
-    }
-  }
-
-  async function loadVideosByTag(): Promise<void> {
-    resetShortsPagination()
-    const tag = bulkFilterTag.trim()
-    if (!tag) {
-      setError('Введите тег для поиска.')
-      return
-    }
-
-    flushCurrentVideo()
-    setBusy(true)
-    setError('')
-    setMessage('')
-
-    try {
-      const data = await getVideosByTag(tag, 50, { token: auth?.token })
-      const nextVideos = Array.isArray(data) ? data : []
-
-      setVideos(nextVideos)
-      setSelectedId(nextVideos[0]?.id ?? null)
-      setSelectedVideos([])
-      setMessage(`Найдено по тегу: ${nextVideos.length}`)
-    } catch (err) {
-      setError(getUserErrorMessage(err, 'Не удалось загрузить тег'))
-    } finally {
-      setBusy(false)
+      if (version === collectionVersion.current) setBusy(false)
     }
   }
 
@@ -2318,7 +2220,6 @@ function App() {
       })
 
       await loadStats(auth.token)
-      setShowBulk(false)
       setMessage('Выбранные видео удалены.')
     } catch (err) {
       setError(getUserErrorMessage(err, 'Не удалось удалить выбранные видео'))
@@ -2361,9 +2262,8 @@ function App() {
       setBulkTagRemove('')
       setBulkStatus('')
       setSelectedVideos([])
-      await loadFeed()
+      await loadAdminVideos(catalog?.issue||'',catalog?.status||'',catalog?.page||0)
       await loadStats(auth.token)
-      setShowBulk(false)
       showUndo('Выбранные видео обновлены', async () => {
         if (!authTokenRef.current) throw new Error('Сессия истекла.')
         await Promise.all(snapshot.map(async (video) => {
@@ -2413,204 +2313,308 @@ function App() {
     }
   }
 
+  useEffect(()=>{
+    const pending=pendingAction.current
+    if(!pending || !auth || loadingFeed || dialog || !selectedVideo || pending.id!==selectedVideo.id)return
+    pendingAction.current=null
+    if(pending.intent==='favorite' && !selectedVideo.favoriteByMe)void favoriteSelected()
+    if(pending.intent==='like' && !selectedVideo.likedByMe)void likeSelected()
+    if(pending.intent==='report')setShowReportDialog(true)
+    if(pending.intent==='hide')setMessage('Теперь можно скрыть ролик в меню дополнительных действий.')
+  },[auth,loadingFeed,dialog,selectedVideo?.id])
+
+  function currentFilters(): Filters {
+    return {q:search, tag:searchTag, category:searchCategory, sort:searchSort}
+  }
+
+  function applyFilters(filters: Filters) {
+    setSearch(filters.q)
+    setSearchCategory(filters.category)
+    setSearchTag(filters.tag)
+    setSearchSort(filters.sort)
+  }
+
+  function editSearch(filters: Filters) {
+    applyFilters(filters)
+    window.clearTimeout(searchTimerRef.current)
+    searchTimerRef.current = window.setTimeout(()=>navigate(searchPath(filters),location.pathname==='/search'),400)
+  }
+
+  function askLogin(intent: LoginIntent='profile', path='/') {
+    window.clearTimeout(searchTimerRef.current)
+    loginIntent.current=intent
+    loginPath.current=path
+    setMode('login')
+    setPassword('')
+    setError('')
+    setMessage('')
+    setDialog('login')
+  }
+
+  function closeDialog(){
+    setError('')
+    setDialog(null)
+    setPassword('')
+    setOldPassword('')
+    setNewPassword('')
+    if(location.pathname==='/settings') leaveSection()
+  }
+
+  function share(){
+    if(!selectedVideo || !canShare(selectedVideo)) return
+    setShareTime(Math.floor(videoRef.current?.currentTime || 0))
+    setDialog('share')
+  }
+
+  function rememberPage() {
+    if(!selectedVideo || !canShare(selectedVideo) || showBulk || dialog==='settings' || missing) return
+    const key=performance.now()
+    const path=location.pathname+location.search
+    const saved=savedPages.current
+    const current=readRoute(new URL(location.href))
+    const filters=current.kind==='search'?current.filters:feedMode==='search'?currentFilters():emptyFilters
+    saved.set(key,{path,token:auth?.token,mode:feedMode,filters,videos,id:selectedVideo.id,
+      shorts:shortsMode,cursor,time:videoRef.current?.currentTime || 0,scroll:listRef.current?.scrollTop || 0,top:window.scrollY})
+    if(saved.size>12) saved.delete(saved.keys().next().value!)
+    window.history.replaceState({...window.history.state,key},'',path)
+  }
+
+  function restoreTime(player: HTMLVideoElement, id: number){
+    const pending=pendingTime.current
+    if(!pending || pending.id!==id || player.readyState<1) return false
+    const duration = Number.isFinite(player.duration) ? player.duration : selectedVideoRef.current?.durationSec
+    if(!duration && pending.time>0)return true
+    pendingTime.current=null
+    if(duration) player.currentTime=Math.max(0,Math.min(pending.time,duration-0.1))
+    if(pending.play && !document.hidden) void player.play().catch(()=>undefined)
+    return true
+  }
+
+  function jumpTo(video: Video, shorts: boolean, replace=false, play=false) {
+    if(!replace) rememberPage()
+    if(canShare(video)){
+      const path=videoPath(video.id,shorts)
+      if(replace) window.history.replaceState(null,'',path)
+      else window.history.pushState(null,'',path)
+    }
+    const active=videoRef.current
+    const same=video.id===selectedVideo?.id
+    if(same && shorts!==shortsMode && active) {
+      pendingTime.current={id:video.id,time:active.currentTime,play:!active.paused}
+      flushCurrentVideo()
+    }
+    if(!same) {
+      pendingTime.current=null
+      if(play && !shorts) playNextRef.current=video.id
+      selectVideo(video.id)
+    }
+    setShortsPausedByUser(false)
+    setShortsMode(shorts)
+    setShortsFullscreen(false)
+    if(!shorts) window.scrollTo(0,0)
+  }
+
+  async function openVideo(id:number, shorts:boolean, time:number|null, token=authTokenRef.current) {
+    setShortsMode(shorts)
+    setShortsPausedByUser(false)
+    pendingTime.current=time==null?null:{id,time,play:shorts}
+    await loadVideoCollection(async options=>{
+      let video:Video
+      try {
+        video=await getVideoById(id,options)
+      } catch(err) {
+        if(!options.signal.aborted){
+          setVideos([])
+          setSelectedId(null)
+          setMissing(true)
+        }
+        throw err
+      }
+      // A failure in the surrounding feed must not prevent a direct link from opening.
+      try {
+        if(token){
+          const page=await getRecommendationPage(options)
+          return {items:[video,...page.items.filter(v=>v.id!==id)],cursor:page.hasMore
+              ? {kind:'recommended',sessionId:page.sessionId,page:1} : null}
+        }
+        const items=await getVideoFeed(20,options)
+        return {items:[video,...items.filter(v=>v.id!==id)],cursor:items.length===20?{kind:'latest',page:0}:null}
+      }catch(err){
+        if(options.signal.aborted)throw err
+        return [video]
+      }
+    },token?'recommended':'feed','Видео недоступно.',token)
+  }
+
+  function leaveSection(){
+    if(window.history.state?.overlay) window.history.back()
+    else navigate('/',true)
+  }
+
+  function navigate(path:string, replace=false) {
+    window.clearTimeout(searchTimerRef.current)
+    const route=readRoute(new URL(path,location.origin))
+    const restricted=route.kind==='admin'||route.kind==='settings'||(route.kind==='section'&&['history','favorites','continue'].includes(route.section))
+    if(restricted&&!authTokenRef.current){askLogin('section',path);return}
+    const overlay=route.kind==='admin'||route.kind==='settings'
+    if(!replace && path!==location.pathname+location.search && !(adminActive.current && route.kind==='admin')) {
+      rememberPage()
+      window.history.pushState(overlay?{overlay:true}:null,'',path)
+    }else window.history.replaceState(overlay && window.history.state?.overlay ? {overlay:true}:null,'',path)
+    window.scrollTo(0,0)
+    restoreRoute.current()
+  }
+
+  restoreRoute.current=()=>{
+    window.clearTimeout(searchTimerRef.current)
+    const route=readRoute(new URL(location.href))
+    const saved=savedPages.current.get(window.history.state?.key)
+    const token=authTokenRef.current
+    const isAdmin=readAuth()?.role==='ADMIN'
+    const wasAdmin=adminActive.current
+    adminActive.current=route.kind==='admin' && isAdmin
+    setShowBulk(false)
+    setAdminPreview(null)
+    setShowReportDialog(false)
+    setShortsFullscreen(false)
+    setDialog(null)
+    setMissing(false)
+    setMessage('')
+    setError('')
+    if(wasAdmin && !adminActive.current){
+      setVideos([])
+      setSelectedId(null)
+      setSelectedVideos([])
+    }
+    if(saved && saved.token===token && saved.path===location.pathname+location.search && !wasAdmin) {
+      flushCurrentVideo()
+      resetPagination()
+      feedAbortRef.current?.abort()
+      setLoadingFeed(false)
+      setBusy(false)
+      setFeedMode(saved.mode)
+      applyFilters(saved.filters)
+      setShortsMode(saved.shorts)
+      setShortsPausedByUser(false)
+      const latest=new Map(queueRef.current.map(item=>[item.id,item]))
+      setVideos(saved.videos.map(item=>latest.get(item.id)??item))
+      setCursor(saved.cursor)
+      setSelectedId(saved.id)
+      pendingTime.current={id:saved.id,time:saved.time,play:saved.shorts}
+      requestAnimationFrame(()=>{
+        if(listRef.current)listRef.current.scrollTop=saved.scroll
+        window.scrollTo(0,saved.top)
+        if(videoRef.current)restoreTime(videoRef.current,saved.id)
+      })
+      return
+    }
+    if(route.kind==='admin' && isAdmin) {
+      if(!wasAdmin) {
+        flushCurrentVideo()
+        feedAbortRef.current?.abort()
+        resetPagination()
+        setShortsMode(false)
+        setLoadingFeed(false)
+        setAdminIssue('')
+        void loadAdminVideos('')
+      }
+      setShowBulk(true)
+      setContentTab(route.tab)
+      if(route.tab==='system') void loadSystemDiagnostics()
+      if(route.tab==='reports') void loadReports()
+      if(route.tab==='users') void loadUsers()
+      return
+    }
+    if(route.kind==='settings' && token) {
+      if(wasAdmin || !queueRef.current.length)void loadHome()
+      setDialog('settings')
+      return
+    }
+    if(route.kind==='video') {
+      void openVideo(route.id,route.shorts,route.time)
+      return
+    }
+    setShortsMode(false)
+    pendingTime.current=null
+    if(route.kind==='search') {applyFilters(route.filters);void loadFeed(route.filters);return}
+    if(route.kind==='section'){
+      if(route.section==='latest'){void loadLatestVideos();return}
+      if(route.section==='popular'){void loadPopular();return}
+      if(token) {
+        if(route.section==='favorites')void loadFavorites()
+        if(route.section==='history')void loadHistory()
+        if(route.section==='continue')void loadContinueWatching()
+        return
+      }
+    }
+    if(route.kind!=='home') {
+      const path=location.pathname+location.search
+      window.history.replaceState(null,'','/')
+      if(!token && route.kind!=='unknown')askLogin('section',path)
+    }
+    void loadHome()
+  }
+
+  useEffect(()=>{
+    if(dialog || showOnboarding || showReportDialog || showBulk){
+      videoRef.current?.pause()
+      window.clearTimeout(searchTimerRef.current)
+    }
+  },[dialog,showOnboarding,showReportDialog,showBulk])
+
+  useEffect(()=>{
+    const route=readRoute(new URL(location.href))
+    if(selectedVideo && !loadingFeed && route.kind==='video' && route.id!==selectedVideo.id && canShare(selectedVideo)){
+      window.history.replaceState(null,'',videoPath(selectedVideo.id,shortsMode))
+    }
+    document.title=showBulk?'Управление · MellTok':dialog==='settings'?'Настройки · MellTok':
+      (selectedVideo && route.kind==='video'?smartTitle(selectedVideo):titles[feedMode])+' · MellTok'
+  },[selectedVideo?.id,loadingFeed,feedMode,shortsMode,showBulk,dialog])
+
+  useEffect(()=>{
+    if(!message && !error) return
+    const id=window.setTimeout(()=>{setMessage('');setError('')},6000)
+    return ()=>window.clearTimeout(id)
+  },[message,error])
+
+  const pageTitle=feedMode==='search' ? (search.trim()? 'Поиск по «'+search.trim()+'»':searchCategory || (searchTag?'#'+searchTag:'Результаты поиска')) : titles[feedMode]
+  const hasNext=selectedIndex<videos.length-1 || Boolean(cursor)
+  const openReport=()=> auth ? setShowReportDialog(true) : askLogin('report')
+  const goBack=()=>{if(selectedIndex>0)jumpTo(videos[selectedIndex-1],shortsMode,true,true)}
+  const goForward=()=>moveSelection(1)
+  const switchMode=()=>{if(selectedVideo)jumpTo(selectedVideo,!shortsMode);else setShortsMode(false)}
+  const retry=()=>navigate(location.pathname+location.search,true)
+  const emptyView=<div className="empty-feed">
+    <div className="empty-art"><img src="/mell.svg" alt=""/></div>
+    <h2>{loadingFeed?'Загружаем видео…':missing?'Видео недоступно':error?'Не удалось загрузить видео':
+      feedMode==='search'?'Ничего не найдено':feedMode==='favorites'?'В избранном пока пусто':
+      feedMode==='history'?'История пуста':feedMode==='continue'?'Нет незавершённых видео':feedMode==='recommended'?'Вы посмотрели все рекомендации':'Здесь появятся видео'}</h2>
+    {!loadingFeed&&<><p>{missing?'Возможно, ролик удалён или скрыт.':error || (feedMode==='search'?'Попробуйте другой запрос или сбросьте фильтры.':
+        feedMode==='favorites'?'Сохраняйте понравившиеся ролики с помощью закладки.':
+        feedMode==='feed'?'Загляните сюда чуть позже.':'Выберите другую подборку для просмотра.')}</p>
+      <button className="hot" onClick={()=>missing?navigate('/'):error?retry():feedMode==='feed'&&auth?.role==='ADMIN'?navigate('/admin/telegram'):
+        feedMode==='recommended'?navigate('/popular'):navigate('/')}>
+        {missing?'К ленте':error?'Повторить':feedMode==='search'?'Сбросить фильтры':feedMode==='recommended'?'К популярному':feedMode==='feed'?'Обновить':'На главную'}</button>
+    </>}
+  </div>
+
   return (
-      <div className="page">
-        <div className="shell">
-          <section className="panel panel-left">
-            <div className="brand">
-              <img src={avatar} alt="MellTok" />
-              <div className="brand-copy">
-                <h1>MellTok</h1>
-                <p>
-                  {auth
-                      ? auth.role === 'ADMIN'
-                          ? 'Админ-панель импорта и просмотра.'
-                          : 'Публичный режим просмотра.'
-                      : 'Войдите или зарегистрируйтесь.'}
-                </p>
-              </div>
+    <div className="web-site">
+      {!showBulk && <Shell auth={auth} mode={feedMode} filters={currentFilters()} setFilters={editSearch}
+        shorts={shortsMode} canSwitch={!!selectedVideo} toggleShorts={switchMode} navigate={navigate}
+        login={()=>askLogin()} logout={logout} shortcuts={()=>setDialog('shortcuts')}>
+        <main className={'watch-area'+(cinema&&!shortsMode?' theater':'')+(shortsMode?' is-shorts':'')}>
+          <div className="now">
+            <div className="section-head">
+              <h2>{shortsMode?'Shorts':missing?'Видео':pageTitle}</h2>
+              {feedMode==='search' ? <button className="reset-link" onClick={()=>navigate('/')}>Сбросить <X/></button> :
+                <button className="refresh" title="Обновить ленту" aria-label="Обновить ленту" onClick={()=>navigate(feedMode==='recommended'||feedMode==='feed'?'/':'/'+feedMode)} disabled={busy}><RotateCw/></button>}
+              {!shortsMode && selectedVideo && <div className="stepper">
+                <span>{selectedIndex+1} <i>/</i> {videos.length}</span>
+                <button onClick={goBack} disabled={selectedIndex<1} aria-label="Предыдущее видео"><ChevronLeft/></button>
+                <button onClick={goForward} disabled={!hasNext} aria-label="Следующий ролик"><ChevronRight/></button>
+              </div>}
             </div>
-
-            {!auth ? (
-                <form className="login-form" onSubmit={submitAuth}>
-                  <div className="auth-switch">
-                    <button className={mode === 'login' ? 'active' : ''} type="button" onClick={() => setMode('login')}>
-                      Вход
-                    </button>
-                    <button className={mode === 'register' ? 'active' : ''} type="button" onClick={() => setMode('register')}>
-                      Регистрация
-                    </button>
-                  </div>
-
-                  <label className="field">
-                    <span>Логин</span>
-                    <input
-                        value={username}
-                        onChange={(event: React.ChangeEvent<HTMLInputElement>) => setUsername(event.target.value)}
-                        placeholder="Логин"
-                        autoComplete="username"
-                    />
-                  </label>
-
-                  <label className="field">
-                    <span>Пароль</span>
-                    <input
-                        value={password}
-                        onChange={(event: React.ChangeEvent<HTMLInputElement>) => setPassword(event.target.value)}
-                        placeholder="Пароль"
-                        type="password"
-                        autoComplete="current-password"
-                    />
-                  </label>
-
-                  <button className="btn btn-primary" type="submit" disabled={busy}>
-                    {busy ? 'Подождите...' : mode === 'register' ? 'Зарегистрироваться' : 'Войти'}
-                  </button>
-
-                  <button className="btn btn-secondary" type="button" onClick={() => void loadFeed()} disabled={busy}>
-                    Смотреть без входа
-                  </button>
-                </form>
-            ) : (
-                <div className="admin-box">
-                  <div className="admin-chip">
-                    <span>{auth.username}</span>
-                    <small>{auth.role}</small>
-                  </div>
-
-                  <div className="actions">
-                    {auth.role === 'ADMIN' && (
-                        <>
-                          <button className="btn btn-primary" type="button" onClick={() => setShowBulk(true)} disabled={busy}>
-                            Контент-центр
-                          </button>
-
-                          <button className="btn btn-secondary" type="button" onClick={() => void loadUsers()} disabled={busy}>
-                            Пользователи
-                          </button>
-                        </>
-                    )}
-
-                    <button className="btn btn-ghost" type="button" onClick={logout}>
-                      Выйти
-                    </button>
-                  </div>
-
-                  <div className="mini-form">
-                    <strong>Смена пароля</strong>
-
-                    <input
-                        value={oldPassword}
-                        onChange={(event: React.ChangeEvent<HTMLInputElement>) => setOldPassword(event.target.value)}
-                        placeholder="Старый пароль"
-                        type="password"
-                    />
-
-                    <input
-                        value={newPassword}
-                        onChange={(event: React.ChangeEvent<HTMLInputElement>) => setNewPassword(event.target.value)}
-                        placeholder="Новый пароль"
-                        type="password"
-                    />
-
-                    <button className="btn btn-secondary" type="button" onClick={() => void changePassword()} disabled={busy}>
-                      Изменить пароль
-                    </button>
-                    <button className="btn btn-danger" type="button" onClick={() => void deleteMyAccount()} disabled={busy}>
-                      Удалить мой аккаунт
-                    </button>
-                  </div>
-                </div>
-            )}
-
-            <nav className="feed-nav" aria-label="Режим ленты">
-              <button
-                  className={feedMode === 'recommended' || feedMode === 'feed' ? 'active' : ''}
-                  type="button"
-                  onClick={() => void loadRecommended()}
-                  disabled={busy}
-              >
-                Для тебя
-              </button>
-              <button
-                  className={feedMode === 'popular' ? 'active' : ''}
-                  type="button"
-                  onClick={() => void loadPopular()}
-                  disabled={busy}
-              >
-                Популярное
-              </button>
-              <button
-                  className={feedMode === 'latest' ? 'active' : ''}
-                  type="button"
-                  onClick={() => void loadLatestVideos()}
-                  disabled={busy}
-              >
-                Новое
-              </button>
-              <button
-                  className={feedMode === 'continue' ? 'active' : ''}
-                  type="button"
-                  onClick={() => void loadContinueWatching()}
-                  disabled={busy || !auth}
-                  title={!auth ? 'Войдите, чтобы продолжить просмотр' : undefined}
-              >
-                Продолжить
-              </button>
-              <button
-                  className={feedMode === 'history' ? 'active' : ''}
-                  type="button"
-                  onClick={() => void loadHistory()}
-                  disabled={busy || !auth}
-                  title={!auth ? 'Войдите, чтобы открыть историю' : undefined}
-              >
-                История
-              </button>
-              <button
-                  className={feedMode === 'favorites' ? 'active' : ''}
-                  type="button"
-                  onClick={() => void loadFavorites()}
-                  disabled={busy || !auth}
-                  title={!auth ? 'Войдите, чтобы открыть избранное' : undefined}
-              >
-                Избранное
-              </button>
-              <button
-                  className={shortsMode ? 'active' : ''}
-                  type="button"
-                  onClick={() => {
-                    setShortsFullscreen(false)
-                    setShortsMode((current) => !current)
-                  }}
-                  disabled={videos.length === 0}
-              >
-                Shorts
-              </button>
-            </nav>
-
-            {(message || error) && (
-                <div className={`notice ${error ? 'notice-error' : 'notice-ok'}`}>
-                  {error || message}
-                </div>
-            )}
-
-            {undoToast && (
-                <div className="undo-toast" role="status">
-                  <span>{undoToast.message}</span>
-                  <button type="button" onClick={() => void runUndo()}>
-                    {undoToast.actionLabel}
-                  </button>
-                </div>
-            )}
-
-            {networkStatus.message && (
-                <div className={`network-banner ${networkStatus.online ? '' : 'offline'}`} role="status">
-                  <strong>{networkStatus.message}</strong>
-                </div>
-            )}
-          </section>
-
-          <section className={`panel panel-right ${shortsMode ? 'panel-shorts' : ''}`}>
             {shortsMode ? (
                 <div
                     className={`shorts-stage ${shortsFullscreen ? 'shorts-stage-fullscreen' : ''}`}
@@ -2646,7 +2650,8 @@ function App() {
                                       preload={isActive ? 'auto' : 'metadata'}
                                       tabIndex={isActive ? 0 : -1}
                                       onLoadedMetadata={(event) => {
-                                        const duration = Math.round(event.currentTarget.duration || 0)
+                                        const duration = Number.isFinite(event.currentTarget.duration) ? Math.round(event.currentTarget.duration) : video.durationSec || 0
+                                        if(isActive) restoreTime(event.currentTarget, video.id)
                                         event.currentTarget.playbackRate = playbackRate
                                         if (duration > 0) {
                                           setLocalDurations((current) => ({ ...current, [video.id]: duration }))
@@ -2708,12 +2713,13 @@ function App() {
                         </div>
 
                         <div className="shorts-side-actions">
+                          {canShare(selectedVideo)&&<button onClick={share} aria-label="Поделиться"><Share2/><span>Ссылка</span></button>}
                           <button
                               type="button"
                               aria-label={shortsFullscreen ? 'Выйти из полноэкранного режима' : 'На весь экран'}
                               onClick={openFullscreen}
                           >
-                            ⛶<span>{shortsFullscreen ? 'Свернуть' : 'На весь экран'}</span>
+                            {shortsFullscreen?<Minimize/>:<Maximize/>}<span>{shortsFullscreen ? 'Свернуть' : 'Экран'}</span>
                           </button>
                           <button
                               type="button"
@@ -2730,25 +2736,25 @@ function App() {
                                 }
                               }}
                           >
-                            {shortsPausedByUser ? '▶' : 'Ⅱ'}<span>{shortsPausedByUser ? 'Играть' : 'Пауза'}</span>
+                            {shortsPausedByUser ? <Play/> : <Pause/>}<span>{shortsPausedByUser ? 'Играть' : 'Пауза'}</span>
                           </button>
                           <button type="button" className={selectedVideo.likedByMe ? 'is-liked' : ''} aria-pressed={Boolean(selectedVideo.likedByMe)} onClick={() => void likeSelected()} disabled={!selectedVideo} title={selectedVideo.likedByMe ? 'Убрать лайк' : 'Лайк'}>
-                            ♥<span>{selectedVideo.likes}</span>
+                            <Heart fill={selectedVideo.likedByMe?'currentColor':'none'}/><span>{selectedVideo.likes}</span>
                           </button>
                           <button type="button" onClick={() => void favoriteSelected()} disabled={!selectedVideo} title="В избранное">
-                            ★<span>{selectedVideo.favoriteByMe ? 'Да' : 'Сохр.'}</span>
+                            <Bookmark fill={selectedVideo.favoriteByMe?'currentColor':'none'}/><span>{selectedVideo.favoriteByMe ? 'Да' : 'Сохр.'}</span>
                           </button>
-                          <button type="button" onClick={() => setShowReportDialog(true)} disabled={!selectedVideo} title="Пожаловаться">
-                            !<span>Жалоба</span>
+                          <button type="button" onClick={openReport} disabled={!selectedVideo} title="Пожаловаться">
+                            <Flag/><span>Жалоба</span>
                           </button>
                           <button type="button" onClick={() => void notInterestedSelected()} disabled={!selectedVideo} title="Не интересно">
-                            −<span>Скрыть</span>
+                            <ThumbsDown/><span>Скрыть</span>
                           </button>
                         </div>
 
                         <div className="shorts-bottom">
                           <strong>{smartTitle(selectedVideo)}</strong>
-                          <p>{selectedVideo.caption || 'Без описания'}</p>
+
                           <div className="shorts-meta-line">
                             <span>{selectedVideo.category || 'Без категории'}</span>
                             {(selectedVideo.tags || '').split(',').map((tag) => tag.trim()).filter(Boolean).slice(0, 5).map((tag) => (
@@ -2759,52 +2765,55 @@ function App() {
 
                         <div className="shorts-position">
                           <button className="shorts-back" type="button" onClick={() => moveShort(-1)} disabled={selectedIndex <= 0} aria-label="Предыдущее видео">
-                            ↑ Назад
+                            <ChevronLeft/>
                           </button>
                           {selectedIndex + 1} / {videos.length}
-                          {shortsLoading && <span role="status"> · Загружаем ещё видео…</span>}
-                          {!shortsHasMore && selectedIndex === videos.length - 1 && <span> · Конец ленты</span>}
-                          {shortsLoadError && (
-                              <button type="button" onClick={() => void loadMoreShorts()} disabled={shortsLoading}>
+                          <button className="shorts-back" onClick={()=>moveShort(1)} aria-label="Следующее видео" disabled={!hasNext}><ChevronRight/></button>
+                          {loadingMore && <span role="status"> · Загружаем ещё видео…</span>}
+                          {!cursor && !busy && selectedIndex === videos.length - 1 && (
+                              feedMode === 'recommended'
+                                  ? <button className="shorts-back" type="button" onClick={()=>navigate('/popular')}>К популярному</button>
+                                  : <span> · Конец ленты</span>
+                          )}
+                          {loadMoreError && (
+                              <button type="button" onClick={() => void loadMore()} disabled={loadingMore}>
                                 Повторить загрузку
                               </button>
                           )}
                         </div>
                       </>
                   ) : (
-                      <div className="empty-state">
-                        <img src={avatar} alt="" />
-                        <h2>Пока пусто</h2>
-                        <p>После импорта здесь появится первое видео из случайной ленты.</p>
-                      </div>
+                      emptyView
                   )}
                 </div>
-            ) : (
-                <>
-            <div className="preview-card">
-              {selectedVideo ? (
-                  <>
+            ) : selectedVideo ? <>
+              <Player key={selectedVideo.id} player={videoRef}
+                poster={selectedVideo.previewUrl ? mediaUrl(selectedVideo.previewUrl) : undefined}
+                sheet={selectedVideo.thumbnailSheetUrl ? mediaUrl(selectedVideo.thumbnailSheetUrl) : undefined}
+                columns={selectedVideo.thumbnailSheetColumns} seconds={selectedVideo.durationSec}
+                cinema={cinema} onCinema={()=>setCinema(!cinema)} error={videoError} speed={playbackRate}
+                onSpeed={changePlaybackRate} hasNext={hasNext} next={goForward}
+                onPiP={()=>void togglePictureInPicture()} onFullscreen={openFullscreen}>
                     <video
                         key={selectedVideo.id}
                         ref={videoRef}
                         src={mediaUrl(selectedVideo.url)}
                         className="preview-video"
-                        controls
+                        poster={selectedVideo.previewUrl ? mediaUrl(selectedVideo.previewUrl) : undefined}
+                        aria-label={caption(selectedVideo)}
                         playsInline
                         preload="metadata"
                         onDoubleClick={handleVideoDoubleClick}
                         onVolumeChange={(event) => rememberVolume(event.currentTarget)}
                         onLoadStart={() => {
-                          setVideoLoading(true)
                           setVideoError('')
                         }}
-                        onCanPlay={() => setVideoLoading(false)}
+                        onCanPlay={event=>restoreTime(event.currentTarget,selectedVideo.id)}
                         onError={() => {
-                          setVideoLoading(false)
                           setVideoError('Видео временно недоступно')
                         }}
                         onLoadedMetadata={(event: React.SyntheticEvent<HTMLVideoElement>) => {
-                          const duration = Math.round(event.currentTarget.duration || 0)
+                          const duration = Number.isFinite(event.currentTarget.duration) ? Math.round(event.currentTarget.duration) : selectedVideo.durationSec || 0
                           event.currentTarget.playbackRate = playbackRate
                           event.currentTarget.volume = playerSettingsRef.current.volume
                           event.currentTarget.muted = playerSettingsRef.current.muted
@@ -2824,7 +2833,7 @@ function App() {
                             )
 
                             const resumeAt = selectedVideo.progressSec ?? 0
-                            if (resumeAt >= 5 && resumeAt < duration * 0.9 && duration - resumeAt > 5) {
+                            if (!restoreTime(event.currentTarget, selectedVideo.id) && resumeAt >= 5 && resumeAt < duration * 0.9 && duration - resumeAt > 5) {
                               event.currentTarget.currentTime = Math.min(resumeAt, duration - 1)
                             }
 
@@ -2901,201 +2910,69 @@ function App() {
                           }
                         }}
                     />
-                    {videoLoading && <div className="video-state-overlay">Загрузка видео…</div>}
-                    {videoError && <div className="video-state-overlay video-state-error">{videoError}</div>}
-                  </>
-              ) : (
-                  <div className="empty-state">
-                    <img src={avatar} alt="" />
-                    <h2>Пока пусто</h2>
-                    <p>После импорта здесь появится первое видео из случайной ленты.</p>
-                  </div>
-              )}
-            </div>
+              </Player>
+              <Details key={'details'+selectedVideo.id} video={selectedVideo} mode={feedMode} admin={auth?.role==='ADMIN'}
+                like={()=>void likeSelected()} save={()=>void favoriteSelected()} share={share} hide={()=>void notInterestedSelected()}
+                remove={()=>void removeSelectedFromHistory()} report={openReport} destroy={()=>void deleteSelectedVideo()}
+                edit={()=>setDialog('edit')} filter={(key,value)=>navigate(searchPath({...emptyFilters,[key]:value}))}/>
+            </> : emptyView}
+          </div>
+          <Queue videos={videos} id={selectedVideo?.id} durations={localDurations} list={listRef} auto={autoNext}
+            toggle={()=>setAutoNext(!autoNext)} select={id=>{const video=videos.find(v=>v.id===id);if(video)jumpTo(video,shortsMode,false,true)}}
+            scroll={()=>{if(!loadMoreError)void loadMore()}}>
+            {loadMoreError && <p role="alert">{loadMoreError}</p>}
+            {cursor && <button className="soft load-more" onClick={()=>void loadMore()} disabled={busy || loadingMore}>
+              {loadingMore?'Загрузка…':loadMoreError?'Повторить загрузку':'Загрузить ещё'}</button>}
+            {!busy && !cursor && videos.length>0 && feedMode==='recommended' &&
+              <button className="soft load-more" onClick={()=>navigate('/popular')}>Открыть популярное <ArrowRight/></button>}
+          </Queue>
+        </main>
+      </Shell>}
 
-            <div className="preview-meta">
-              <div className="search-box">
-                <input
-                    value={search}
-                    onChange={(event: React.ChangeEvent<HTMLInputElement>) => setSearch(event.target.value)}
-                    placeholder="Поиск по описанию, категории, тегам"
-                />
-
-                <button className="btn btn-secondary" type="button" onClick={() => void loadFeed()} disabled={busy}>
-                  Найти
-                </button>
-              </div>
-
-              <div className="search-filters">
-                <select value={searchCategory} onChange={(event) => setSearchCategory(event.target.value)}>
-                  <option value="">Все категории</option>
-                  {quickCategories.map((category) => <option key={category} value={category}>{category}</option>)}
-                </select>
-                <input value={searchTag} onChange={(event) => setSearchTag(event.target.value)} placeholder="Тег" />
-                <select value={searchSort} onChange={(event) => setSearchSort(event.target.value)}>
-                  <option value="relevance">По релевантности</option>
-                  <option value="views">По просмотрам</option>
-                  <option value="likes">По лайкам</option>
-                  <option value="rating">По рейтингу</option>
-                  <option value="date">По дате</option>
-                </select>
-              </div>
-
-              <div className="preview-copy">
-                <strong>{selectedVideo ? smartTitle(selectedVideo) : 'Лента не загружена'}</strong>
-
-                <span>
-                {selectedVideo
-                    ? `Просмотры: ${selectedVideo.views} · Лайки: ${selectedVideo.likes} · Длительность: ${getDuration(selectedVideo, localDurations)}`
-                    : '—'}
-              </span>
-
-                {selectedVideo && (
-                    <span>
-                  Категория: {selectedVideo.category || '—'} · Теги: {selectedVideo.tags || '—'}
-                </span>
-                )}
-
-                {selectedVideo?.progressSec != null && selectedVideo.progressSec >= 5 && (
-                    <span className="resume-note">Продолжить с места остановки: {formatDuration(selectedVideo.progressSec)}</span>
-                )}
-
-                {selectedVideo && (
-                    <WatchProgress
-                        percent={selectedVideo.progressPercent}
-                        thumbnailSheetUrl={selectedVideo.thumbnailSheetUrl}
-                        thumbnailSheetColumns={selectedVideo.thumbnailSheetColumns}
-                    />
-                )}
-              </div>
-              <div className="preview-actions">
-                  <button className={`btn btn-secondary ${selectedVideo?.likedByMe ? 'is-liked' : ''}`} aria-pressed={Boolean(selectedVideo?.likedByMe)} type="button" onClick={() => void likeSelected()} disabled={!selectedVideo}>
-                  {selectedVideo?.likedByMe ? 'Убрать лайк' : 'Лайк'}
-                </button>
-
-                <button className="btn btn-secondary" type="button" onClick={() => void favoriteSelected()} disabled={!selectedVideo}>
-                  {selectedVideo?.favoriteByMe ? 'В избранном' : 'В избранное'}
-                </button>
-
-                <button className="btn btn-ghost btn-not-interested" type="button" onClick={() => void notInterestedSelected()} disabled={!selectedVideo}>
-                  Не интересно
-                </button>
-
-                {(feedMode === 'history' || feedMode === 'continue') && (
-                    <button className="btn btn-ghost" type="button" onClick={() => void removeSelectedFromHistory()} disabled={!selectedVideo}>
-                      Убрать из истории
-                    </button>
-                )}
-
-                <button className="btn btn-ghost" type="button" onClick={() => setShowReportDialog(true)} disabled={!selectedVideo}>
-                  Пожаловаться
-                </button>
-
-                <button className="btn btn-ghost" type="button" onClick={openFullscreen} disabled={!selectedVideo}>
-                  На весь экран
-                </button>
-
-                <button className="btn btn-ghost" type="button" onClick={() => void togglePictureInPicture()} disabled={!selectedVideo}>
-                  PiP
-                </button>
-
-                <label className="player-speed-control">
-                  <span>Скорость</span>
-                  <select value={playbackRate} onChange={(event) => changePlaybackRate(Number(event.target.value))} disabled={!selectedVideo}>
-                    {playbackRates.map((rate) => (
-                        <option key={rate} value={rate}>{rate}x</option>
-                    ))}
-                  </select>
-                </label>
-
-                <label className="auto-next-toggle">
-                  <input type="checkbox" checked={autoNext} onChange={(event) => setAutoNext(event.target.checked)} />
-                  Автопереход
-                </label>
-
-                {selectedVideo?.sourceMessageUrl && (
-                    <a className="btn btn-ghost" href={selectedVideo.sourceMessageUrl} target="_blank" rel="noreferrer">Источник</a>
-                )}
-
-                {auth?.role === 'ADMIN' && (
-                    <button className="btn btn-danger" type="button" onClick={() => void deleteSelectedVideo()} disabled={!selectedVideo || busy}>
-                      Удалить
-                    </button>
-                )}
-              </div>
-
-              {auth?.role === 'ADMIN' && selectedVideo && (
-                  <div className="admin-editor">
-                    <strong>Редактирование видео</strong>
-
-                    <input
-                        value={editCaption}
-                        onChange={(event: React.ChangeEvent<HTMLInputElement>) => setEditCaption(event.target.value)}
-                        placeholder="Название / описание"
-                    />
-
-                    <input
-                        value={editCategory}
-                        onChange={(event: React.ChangeEvent<HTMLInputElement>) => setEditCategory(event.target.value)}
-                        placeholder="Категория"
-                    />
-
-                    <input
-                        value={editTags}
-                        onChange={(event: React.ChangeEvent<HTMLInputElement>) => setEditTags(event.target.value)}
-                        placeholder="Теги через запятую"
-                    />
-
-                    <button className="btn btn-secondary" type="button" onClick={() => void saveVideoMeta()} disabled={busy}>
-                      Сохранить
-                    </button>
-                  </div>
-              )}
-
-              <div className="video-list">
-                {videos.map((video) => (
-                    <button
-                        key={video.id}
-                        type="button"
-                        className={`video-pill ${selectedVideo?.id === video.id ? 'active' : ''}`}
-                        onClick={() => selectVideo(video.id)}
-                    >
-                      {video.previewUrl && (
-                          <img
-                              className="video-thumb"
-                              src={mediaUrl(video.previewUrl)}
-                              alt=""
-                              loading="lazy"
-                          />
-                      )}
-
-                      <div className="video-pill-text">
-                        <strong>{smartTitle(video)}</strong>
-                        <span>
-                      Просмотры: {video.views} · Лайки: {video.likes} · Длительность: {getDuration(video, localDurations)}
-                    </span>
-                        <WatchProgress percent={video.progressPercent} compact />
-                      </div>
-                    </button>
-                ))}
-
-                {videos.length === 0 && (
-                    <div className="video-list-empty">
-                      Лента пуста. Это нормально до первого импорта.
-                    </div>
-                )}
-
-                {searchHasMore && (
-                    <button className="btn btn-secondary load-more" type="button" onClick={() => void loadMoreSearch()} disabled={busy}>
-                      Загрузить ещё
-                    </button>
-                )}
-              </div>
-            </div>
-                </>
-            )}
-          </section>
-        </div>
+      {undoToast && <div className="toast" role="status">{undoToast.message}<button onClick={()=>void runUndo()}>{undoToast.actionLabel}</button></div>}
+      {!dialog && (error || (message && (selectedVideo || showBulk)) || networkStatus.message) &&
+        <div className={'toast'+(error?' warning':'')} role="status">{error || message || networkStatus.message}
+          <button aria-label="Скрыть уведомление" onClick={()=>{setMessage('');setError('');setNetworkStatus(current=>({...current,message:''}))}}><X/></button>
+        </div>}
+      {dialog==='login' && <Dialog title={mode==='login'?'Вход в MellTok':'Регистрация'} close={closeDialog}>
+        <form className="login-form" onSubmit={submitAuth}>
+          <div className="auth-switch">
+            <button type="button" className={mode==='login'?'active':''} onClick={()=>{setMode('login');setError('')}}>Вход</button>
+            <button type="button" className={mode==='register'?'active':''} onClick={()=>{setMode('register');setError('')}}>Регистрация</button>
+          </div>
+          <label>Логин<input autoFocus required value={username} onChange={e=>setUsername(e.target.value)} placeholder="Ваш логин" autoComplete="username"/></label>
+          <label>Пароль<input required value={password} onChange={e=>setPassword(e.target.value)} type="password" placeholder="Пароль" autoComplete={mode==='login'?'current-password':'new-password'}/></label>
+          {error && <p role="alert">{error}</p>}
+          <button className="hot" disabled={busy}>{busy?'Подождите…':mode==='login'?'Войти':'Зарегистрироваться'}</button>
+          <button type="button" className="subtle" onClick={closeDialog}>Смотреть без входа</button>
+        </form>
+      </Dialog>}
+      {dialog==='settings' && auth && <Dialog title="Настройки" close={closeDialog}>
+        <strong>{auth.username}</strong>
+        <label className="check"><input type="checkbox" checked={autoNext} onChange={()=>setAutoNext(!autoNext)}/>Автопереход к следующему видео</label>
+        <h3>Смена пароля</h3>
+        <label>Текущий пароль<input value={oldPassword} type="password" autoComplete="current-password" onChange={e=>setOldPassword(e.target.value)}/></label>
+        <label>Новый пароль<input value={newPassword} type="password" autoComplete="new-password" onChange={e=>setNewPassword(e.target.value)}/></label>
+        {(error||message)&&<p role="status">{error||message}</p>}
+        <button className="hot" onClick={()=>void changePassword()} disabled={busy||!oldPassword||!newPassword}>Изменить пароль</button>
+        <button className="subtle danger" onClick={()=>void deleteMyAccount()} disabled={busy}>Удалить мой аккаунт</button>
+      </Dialog>}
+      {dialog==='share' && selectedVideo && <ShareDialog id={selectedVideo.id} seconds={shareTime} close={closeDialog}/>}
+      {dialog==='shortcuts' && <Dialog title="Горячие клавиши" close={closeDialog}>
+        {Object.entries({'Поиск':'/','Воспроизведение и пауза':'Пробел','Перемотка на 10 секунд':'← →','Громкость или смена Shorts':'↑ ↓','Звук':'M','На весь экран':'F','Кинозал':'T','Лайк':'L','Закрыть':'Esc'}).map(([label,key])=>
+          <div className="shortcut" key={key}>{label}<kbd>{key}</kbd></div>)}
+      </Dialog>}
+      {dialog==='edit' && auth?.role==='ADMIN' && <Dialog title="Редактировать видео" close={closeDialog}>
+        <label>Подпись<textarea value={editCaption} onChange={e=>setEditCaption(e.target.value)}/></label>
+        <label>Категория<select value={editCategory} onChange={e=>setEditCategory(e.target.value)}><option value="">Без категории</option>{quickCategories.map(c=><option key={c}>{c}</option>)}</select></label>
+        <label>Теги<input value={editTags} onChange={e=>setEditTags(e.target.value)}/></label>
+        <p role="status">{error || message}</p>
+        <button className="hot" disabled={busy} onClick={()=>void saveVideoMeta()}>Сохранить</button>
+      </Dialog>}
+      {showBulk && auth?.role==='ADMIN' && adminPreview && <Dialog title="Просмотр видео" close={()=>setAdminPreview(null)}>
+        <video className="studio-video" src={mediaUrl(adminPreview.url)} controls playsInline autoPlay/>
+        <p>{caption(adminPreview)}</p>
+      </Dialog>}
         {showOnboarding && (
             <div className="modal-backdrop" onClick={() => setShowOnboarding(false)}>
               <div className="onboarding-modal" onClick={(event) => event.stopPropagation()}>
@@ -3189,7 +3066,7 @@ function App() {
                           </div>
                       ) : (
                           <div className="empty-state">
-                            <img src={avatar} alt="" />
+                            <img src="/mell.svg" alt="" />
                             <h2>Карточек пока нет</h2>
                             <p>Интересы уже сохранены, лента начнёт подстраиваться сразу.</p>
                             <button className="btn btn-primary" type="button" onClick={() => void finishOnboarding()}>
@@ -3199,68 +3076,6 @@ function App() {
                       )}
                     </>
                 )}
-              </div>
-            </div>
-        )}
-        {auth?.role === 'ADMIN' && showUsers && (
-            <div className="modal-backdrop" onClick={() => setShowUsers(false)}>
-              <div className="users-modal" onClick={(event) => event.stopPropagation()}>
-                <div className="users-modal-head">
-                  <div>
-                    <h2>Пользователи</h2>
-                    <p>Управление ролями и удаление аккаунтов</p>
-                  </div>
-
-                  <button className="btn btn-danger" type="button" onClick={() => setShowUsers(false)}>
-                    Закрыть
-                  </button>
-                </div>
-
-                <input
-                    className="users-search"
-                    value={userSearch}
-                    onChange={(event: React.ChangeEvent<HTMLInputElement>) => setUserSearch(event.target.value)}
-                    placeholder="Поиск по username"
-                />
-
-                <div className="users-modal-list">
-                  {filteredUsers.map((user) => (
-                      <div className="user-modal-row" key={user.id}>
-                        <div className="user-modal-info">
-                          <strong>{user.username}</strong>
-                          <span>{user.role}</span>
-                        </div>
-
-                        <div className="role-switch">
-                          <button
-                              type="button"
-                              className={user.role === 'USER' ? 'active' : ''}
-                              onClick={() => void updateUserRole(user.id, 'USER')}
-                          >
-                            USER
-                          </button>
-
-                          <button
-                              type="button"
-                              className={user.role === 'ADMIN' ? 'active' : ''}
-                              onClick={() => void updateUserRole(user.id, 'ADMIN')}
-                          >
-                            ADMIN
-                          </button>
-                        </div>
-
-                        <button className="btn btn-danger" type="button" onClick={() => void deleteUser(user.id)}>
-                          Удалить
-                        </button>
-                      </div>
-                  ))}
-
-                  {filteredUsers.length === 0 && (
-                      <div className="users-empty">
-                        Пользователи не найдены.
-                      </div>
-                  )}
-                </div>
               </div>
             </div>
         )}
@@ -3311,20 +3126,68 @@ function App() {
             </div>
         )}
 
-        {auth?.role === 'ADMIN' && showReports && (
-            <div className="modal-backdrop" onClick={() => setShowReports(false)}>
-              <div className="reports-modal" onClick={(event) => event.stopPropagation()}>
-                <div className="users-modal-head">
-                  <div>
-                    <h2>Жалобы</h2>
-                    <p>Видео, на которые пользователи отправили жалобы</p>
-                  </div>
+        {auth?.role === 'ADMIN' && showBulk && (
+          <div className="studio">
+            <div className="bulk-modal content-center-modal">
+              <div className="studio-head">
+                <a className="wordmark" href="/" onClick={e=>{e.preventDefault();navigate('/')}}><img src="/mell.svg" alt=""/>MellTok</a>
+                <span>Управление</span>
+                <button className="soft" onClick={leaveSection}><ArrowLeft/>К просмотру</button>
+              </div>
+              <nav className="content-tabs" aria-label="Управление">
+                {Object.entries({filters:'Каталог',editor:'Редактор',telegram:'Telegram',ai:'AI',stats:'Статистика',reports:'Жалобы',users:'Пользователи',system:'Система'}).map(([key,label])=>
+                  <button key={key} type="button" className={contentTab===key?'active':''} onClick={()=>navigate('/admin/'+key)}>{label}</button>)}
+              </nav>
+              {contentTab==='users' && <div className="content-tab-panel">
+                <h2>Пользователи</h2>
+                <input
+                    className="users-search"
+                    value={userSearch}
+                    onChange={(event: React.ChangeEvent<HTMLInputElement>) => setUserSearch(event.target.value)}
+                    placeholder="Поиск по username"
+                />
 
-                  <button className="btn btn-danger" type="button" onClick={() => setShowReports(false)}>
-                    Закрыть
-                  </button>
+                <div className="users-modal-list">
+                  {filteredUsers.map((user) => (
+                      <div className="user-modal-row" key={user.id}>
+                        <div className="user-modal-info">
+                          <strong>{user.username}</strong>
+                          <span>{user.role}</span>
+                        </div>
+
+                        <div className="role-switch">
+                          <button
+                              type="button"
+                              className={user.role === 'USER' ? 'active' : ''}
+                              onClick={() => void updateUserRole(user.id, 'USER')}
+                          >
+                            USER
+                          </button>
+
+                          <button
+                              type="button"
+                              className={user.role === 'ADMIN' ? 'active' : ''}
+                              onClick={() => void updateUserRole(user.id, 'ADMIN')}
+                          >
+                            ADMIN
+                          </button>
+                        </div>
+
+                        <button className="btn btn-danger" type="button" onClick={() => void deleteUser(user.id)}>
+                          Удалить
+                        </button>
+                      </div>
+                  ))}
+
+                  {filteredUsers.length === 0 && (
+                      <div className="users-empty">
+                        Пользователи не найдены.
+                      </div>
+                  )}
                 </div>
-
+              </div>}
+              {contentTab==='reports' && <div className="content-tab-panel">
+                <h2>Жалобы</h2>
                 <div className="reports-list">
                   {adminReports.map((report) => (
                       <div className="report-card" key={report.id}>
@@ -3395,86 +3258,13 @@ function App() {
                       </div>
                   )}
                 </div>
-              </div>
-            </div>
-        )}
-
-        {auth?.role === 'ADMIN' && showBulk && (
-            <div className="modal-backdrop" onClick={() => setShowBulk(false)}>
-              <div className="bulk-modal content-center-modal" onClick={(event) => event.stopPropagation()}>
-                <div className="users-modal-head">
-                  <div>
-                    <h2>Контент-центр</h2>
-                    <p>Управление видео, фильтрами, импортом и пакетным редактированием</p>
-                  </div>
-
-                  <button className="btn btn-danger" type="button" onClick={() => setShowBulk(false)}>
-                    Закрыть
-                  </button>
-                </div>
-
-                <div className="content-tabs">
-                  <button
-                      type="button"
-                      className={contentTab === 'filters' ? 'active' : ''}
-                      onClick={() => setContentTab('filters')}
-                  >
-                    Фильтры
-                  </button>
-
-                  <button
-                      type="button"
-                      className={contentTab === 'editor' ? 'active' : ''}
-                      onClick={() => setContentTab('editor')}
-                  >
-                    Редактор
-                  </button>
-
-                  <button
-                      type="button"
-                      className={contentTab === 'telegram' ? 'active' : ''}
-                      onClick={() => setContentTab('telegram')}
-                  >
-                    Telegram
-                  </button>
-
-                  <button
-                      type="button"
-                      className={contentTab === 'ai' ? 'active' : ''}
-                      onClick={() => setContentTab('ai')}
-                  >
-                    AI
-                  </button>
-
-                  <button
-                      type="button"
-                      className={contentTab === 'stats' ? 'active' : ''}
-                      onClick={() => setContentTab('stats')}
-                  >
-                    Статистика
-                  </button>
-
-                  <button type="button" onClick={() => void loadReports()}>
-                    Жалобы
-                  </button>
-
-                  <button
-                      type="button"
-                      className={contentTab === 'system' ? 'active' : ''}
-                      onClick={() => {
-                        setContentTab('system')
-                        void loadSystemDiagnostics()
-                      }}
-                  >
-                    Система
-                  </button>
-                </div>
+              </div>}
 
                 {contentTab === 'filters' && (
                     <div className="content-tab-panel">
                       <div className="content-section-title">
-                        <strong>Фильтрация ленты</strong>
-                        <span>Сейчас в ленте: {videos.length}</span>
+                        <strong>Фильтры каталога</strong>
+                        <span>В подборке · {videos.length}</span>
                       </div>
 
                       <div className="content-block">
@@ -3489,7 +3279,7 @@ function App() {
                                   key={category}
                                   type="button"
                                   className={bulkFilterCategory === category ? 'active' : ''}
-                                  onClick={() => void loadQuickCategory(category)}
+                                  onClick={() => void loadCatalogFilter('category',category)}
                                   disabled={busy}
                               >
                                 {category}
@@ -3510,7 +3300,7 @@ function App() {
                                   key={tag}
                                   type="button"
                                   className={bulkFilterTag === tag ? 'active' : ''}
-                                  onClick={() => void loadQuickTag(tag)}
+                                  onClick={() => void loadCatalogFilter('tag',tag)}
                                   disabled={busy}
                               >
                                 {tag}
@@ -3526,7 +3316,7 @@ function App() {
                             placeholder="Найти по категории"
                         />
 
-                        <button className="btn btn-secondary" type="button" onClick={() => void loadVideosByCategory()} disabled={busy}>
+                        <button className="btn btn-secondary" type="button" onClick={() => void loadCatalogFilter('category',bulkFilterCategory)} disabled={busy}>
                           Категория
                         </button>
 
@@ -3536,7 +3326,7 @@ function App() {
                             placeholder="Найти по тегу"
                         />
 
-                        <button className="btn btn-secondary" type="button" onClick={() => void loadVideosByTag()} disabled={busy}>
+                        <button className="btn btn-secondary" type="button" onClick={() => void loadCatalogFilter('tag',bulkFilterTag)} disabled={busy}>
                           Тег
                         </button>
 
@@ -3552,7 +3342,7 @@ function App() {
                         </select>
 
                         <button className="btn btn-secondary" type="button" onClick={() => void loadAdminVideos()} disabled={busy}>
-                          Показать проблемы
+                          Применить
                         </button>
                       </div>
 
@@ -3560,7 +3350,7 @@ function App() {
                         <button
                             className="btn btn-secondary"
                             type="button"
-                            onClick={() => void loadLatestVideos()}
+                            onClick={() => {setAdminIssue('');void loadAdminVideos('')}}
                             disabled={busy}
                         >
                           Последние 50 видео
@@ -3572,14 +3362,17 @@ function App() {
                             onClick={() => {
                               setBulkFilterCategory('')
                               setBulkFilterTag('')
-                              setSearch('')
-                              void loadFeed()
+                              setAdminIssue('')
+                              void loadAdminVideos('')
                             }}
                             disabled={busy}
                         >
                           Сбросить фильтры
                         </button>
                       </div>
+                      <StudioCatalog videos={videos} page={catalog} busy={busy} preview={id=>void openReportedVideo(id)}
+                        switchPage={page=>void loadAdminVideos(catalog?.issue,catalog?.status,page)}
+                        edit={id=>{setSelectedId(id);setDialog('edit')}}/>
                     </div>
                 )}
 
@@ -3949,7 +3742,7 @@ function App() {
                         <button
                             className="content-stat-button"
                             type="button"
-                            onClick={() => void loadReports()}
+                            onClick={() => navigate('/admin/reports')}
                             disabled={busy}
                         >
                           <span>Жалобы</span>
@@ -4090,7 +3883,7 @@ function App() {
                                   key={item.name}
                                   type="button"
                                   className="top-stat-row"
-                                  onClick={() => void loadQuickCategory(item.name)}
+                                  onClick={() => void loadCatalogFilter('category',item.name)}
                               >
                                 <span>{item.name}</span>
                                 <b>{item.total}</b>
@@ -4110,7 +3903,7 @@ function App() {
                                   key={item.name}
                                   type="button"
                                   className="top-stat-row"
-                                  onClick={() => void loadQuickTag(item.name)}
+                                  onClick={() => void loadCatalogFilter('tag',item.name)}
                               >
                                 <span>{item.name}</span>
                                 <b>{item.total}</b>
@@ -4133,8 +3926,7 @@ function App() {
                                   type="button"
                                   className="top-video-row"
                                   onClick={() => {
-                                    setShowBulk(false)
-                                    setSelectedId(video.id)
+                                    void openReportedVideo(video.id)
                                   }}
                               >
                                 {video.previewUrl ? (
@@ -4164,8 +3956,7 @@ function App() {
                                   type="button"
                                   className="top-video-row"
                                   onClick={() => {
-                                    setShowBulk(false)
-                                    setSelectedId(video.id)
+                                    void openReportedVideo(video.id)
                                   }}
                               >
                                 {video.previewUrl ? (
@@ -4197,8 +3988,7 @@ function App() {
                                   type="button"
                                   className="top-video-row"
                                   onClick={() => {
-                                    setShowBulk(false)
-                                    setSelectedId(video.id)
+                                    void openReportedVideo(video.id)
                                   }}
                               >
                                 {video.previewUrl ? (
@@ -4228,8 +4018,7 @@ function App() {
                                   type="button"
                                   className="top-video-row"
                                   onClick={() => {
-                                    setShowBulk(false)
-                                    setSelectedId(video.id)
+                                    void openReportedVideo(video.id)
                                   }}
                               >
                                 {video.previewUrl ? (
@@ -4261,8 +4050,7 @@ function App() {
                                   type="button"
                                   className="top-video-row"
                                   onClick={() => {
-                                    setShowBulk(false)
-                                    setSelectedId(video.id)
+                                    void openReportedVideo(video.id)
                                   }}
                               >
                                 {video.previewUrl ? (
@@ -4292,8 +4080,7 @@ function App() {
                                   type="button"
                                   className="top-video-row"
                                   onClick={() => {
-                                    setShowBulk(false)
-                                    setSelectedId(video.id)
+                                    void openReportedVideo(video.id)
                                   }}
                               >
                                 {video.previewUrl ? (

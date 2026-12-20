@@ -92,6 +92,35 @@ class ImportFailureTests(unittest.IsolatedAsyncioTestCase):
     async def run_message(self):
         return await importer.process_message(self.conn, self.message, self.counters)
 
+    async def test_verified_duplicate_drops_only_new_files_and_keeps_canonical_name(self):
+        async def download(file):
+            Path(file).write_bytes(b'abc')
+        self.message.download_media.side_effect = download
+        (self.root / 'original.mp4').write_bytes(b'abc')
+        (self.root / 'thumbs_123.jpg').write_bytes(b'prior')
+        def preview(*args):
+            (self.root / 'preview_123.jpg').write_bytes(b'new')
+            return 'preview_123.jpg'
+        with patch.object(importer, 'make_preview', side_effect=preview), \
+             patch.object(importer, 'make_thumbnail_sheet', return_value='thumbs_123.jpg'), \
+             patch.object(importer, 'send_to_backend', return_value={'saved': False, 'duplicateOfFile': 'original.mp4'}):
+            await self.run_message()
+        self.assertEqual({p.name for p in self.root.iterdir()}, {'original.mp4', 'thumbs_123.jpg'})
+        self.assertEqual(self.conn.execute('SELECT file_name FROM import_jobs WHERE message_id=123').fetchone()[0], 'original.mp4')
+        self.assertEqual(self.counters['skipped'], 1)
+
+    async def test_repeat_or_legacy_registration_keeps_download(self):
+        async def download(file):
+            Path(file).write_bytes(b'abc')
+        self.message.download_media.side_effect = download
+        with patch.object(importer, 'send_to_backend', return_value={'saved': False}):
+            await self.run_message()
+        self.assertEqual((self.root / 'tg_123.mp4').read_bytes(), b'abc')
+        (self.root / 'other.mp4').write_bytes(b'abc')
+        with patch.object(importer, 'send_to_backend', return_value={'saved': False, 'duplicateOfFile': 'other.mp4'}):
+            await self.run_message()
+        self.assertEqual((self.root / 'tg_123.mp4').read_bytes(), b'abc')
+
     async def test_interrupted_download_cleans_part(self):
         async def download(file):
             Path(file).write_bytes(b'partial')

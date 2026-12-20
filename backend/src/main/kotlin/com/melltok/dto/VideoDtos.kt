@@ -53,6 +53,7 @@ data class VideoDto(
     val maxProgressSec: Int? = null,
     @field:Schema(description = "Фактически проигранное время без перемоток и буферизации", nullable = true, example = "14")
     val watchedSec: Double? = null,
+    val completed: Boolean = false,
     @field:Schema(description = "Длительность видео в секундах", nullable = true, example = "31")
     val durationSec: Int?,
     @field:Schema(description = "Категория видео", nullable = true, maxLength = 50, example = "Животные")
@@ -108,7 +109,8 @@ data class ImportVideoRequest(
 
 data class ImportVideoResponse(
     val saved: Boolean,
-    val video: VideoDto
+    val video: VideoDto,
+    val duplicateOfFile: String? = null
 )
 
 data class ViewRequest(

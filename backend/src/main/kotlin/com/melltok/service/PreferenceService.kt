@@ -1,5 +1,6 @@
 package com.melltok.service
 
+import com.melltok.model.HiddenVideo
 import com.melltok.model.PreferenceType
 import com.melltok.model.User
 import com.melltok.model.UserPreference
@@ -16,20 +17,6 @@ import kotlin.math.exp
 
 @Service
 class PreferenceService(private val repository: UserPreferenceRepository) {
-    fun positive(userId: Long, type: PreferenceType, limit: Int = 5): List<String> =
-        repository.findAllByUserIdAndType(userId, type)
-            .map { it to effectiveWeight(it) }
-            .filter { (_, weight) -> weight > 0.25 }
-            .sortedByDescending { (_, weight) -> weight }
-            .take(limit)
-            .map { (preference, _) -> preference.value }
-
-    fun negative(userId: Long): List<UserPreference> =
-        repository.findAllByUserIdOrderByScoreDesc(userId)
-            .map { it to effectiveWeight(it) }
-            .filter { (_, weight) -> weight < -1.0 }
-            .sortedBy { (_, weight) -> weight }
-            .map { (preference, _) -> preference }
 
     @Transactional
     fun view(user: User, video: Video, repeat: Boolean) {
@@ -44,8 +31,24 @@ class PreferenceService(private val repository: UserPreferenceRepository) {
     fun favorite(user: User, video: Video, added: Boolean) =
         adjustVideo(user.id, video, if (added) 5 else -5, if (added) 2 else -2, if (added) 90.0 else 30.0)
 
-    @Transactional
-    fun notInterested(user: User, video: Video) = adjustVideo(user.id, video, -10, -10, 30.0)
+    // Keep hides separate from permanent scores so undo preserves intervening likes and edits.
+    fun recommendationWeights(userId: Long, hides: List<HiddenVideo>): Map<Pair<PreferenceType, String>, Double> {
+        val now = Instant.now()
+        val weights = repository.findAllByUserIdOrderByScoreDesc(userId)
+            .associate { (it.type to it.value.lowercase()) to effectiveWeight(it, now) }.toMutableMap()
+        for (hide in hides) {
+            val days = Duration.between(hide.createdAt, now).toMillis().coerceAtLeast(0) / 86_400_000.0
+            val penalty = 10.0 * exp(-days / 30.0)
+            fun apply(type: PreferenceType, value: String) {
+                if (value.isBlank()) return
+                val key = type to value.trim().lowercase()
+                weights[key] = (weights[key] ?: 0.0) - penalty
+            }
+            apply(PreferenceType.CATEGORY, hide.hiddenCategory.orEmpty())
+            hide.hiddenTags.orEmpty().split(',').distinct().forEach { apply(PreferenceType.TAG, it) }
+        }
+        return weights
+    }
 
     @Transactional
     fun report(user: User, video: Video, reason: String) {

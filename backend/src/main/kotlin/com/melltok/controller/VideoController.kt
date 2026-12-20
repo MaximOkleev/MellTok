@@ -12,6 +12,7 @@ import org.springframework.core.io.Resource
 import org.springframework.http.*
 import org.springframework.validation.annotation.Validated
 import org.springframework.web.bind.annotation.*
+import java.util.UUID
 
 @Validated
 @Tag(name = "Videos")
@@ -51,6 +52,15 @@ class VideoController(
         @RequestHeader(HttpHeaders.RANGE) rangeHeader: String
     ): ResponseEntity<Resource> = responses.fileRange(videoService.file(id), rangeHeader)
 
+    @Operation(summary = "Учесть показ активного ролика", operationId = "recordImpression")
+    @PostMapping("/{id}/impression")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun impression(
+        @PathVariable id: Long,
+        @RequestParam surface: String,
+        @RequestHeader("Authorization", required = false) authorization: String?
+    ) = videoService.recordImpression(id, authService.optionalUser(authorization), surface)
+
     @Operation(summary = "Получить основную ленту видео", operationId = "getVideoFeed")
     @GetMapping("/feed")
     fun feed(
@@ -76,6 +86,14 @@ class VideoController(
         authService.requireUser(authorization),
         excludeIds.orEmpty().split(',').mapNotNull { it.trim().toLongOrNull() }.take(100).toSet()
     )
+
+    @Operation(summary = "Получить следующую порцию рекомендаций", operationId = "getRecommendationPage", tags = ["Recommendations"])
+    @PostMapping("/recommended/page")
+    fun recommendationPage(
+        @RequestParam(required = false) sessionId: UUID?,
+        @RequestParam(defaultValue = "0") @Min(0) page: Int,
+        @RequestHeader("Authorization", required = false) authorization: String?
+    ): RecommendationPageDto = videoService.recommendationPage(authService.requireUser(authorization), sessionId, page)
 
     @Operation(summary = "Получить новые видео", operationId = "getLatestVideos")
     @GetMapping("/latest")

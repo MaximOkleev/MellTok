@@ -23,6 +23,7 @@ export interface ImportVideoRequest {
 export interface ImportVideoResponse {
   "saved": boolean
   "video": VideoDto
+  "duplicateOfFile"?: string
 }
 
 export interface VideoDto {
@@ -47,6 +48,7 @@ export interface VideoDto {
   "progressPercent"?: number | null
   "maxProgressSec"?: number | null
   "watchedSec"?: number | null
+  "completed": boolean
   "durationSec"?: number | null
   "category"?: string | null
   "tags"?: string | null
@@ -75,6 +77,13 @@ export interface VideoProgressRequest {
   "positionSec": number
   "durationSec"?: number | null
   "watchedSec"?: number | null
+}
+
+export interface RecommendationPageDto {
+  "items": Array<VideoDto>
+  "sessionId": string
+  "page": number
+  "hasMore": boolean
 }
 
 export interface RegisterRequest {
@@ -485,8 +494,16 @@ export class ApiClient {
     return this.request<VideoDto>("POST", buildUrl("/api/videos/{id}/like", args), { ...options })
   }
 
+  async recordImpression(args: { path: { "id": number }; query?: { "surface": string } } = {} as { path: { "id": number }; query?: { "surface": string } }, options: RequestOptions = {}): Promise<void> {
+    return this.request<void>("POST", buildUrl("/api/videos/{id}/impression", args), { ...options })
+  }
+
   async addVideoToFavorites(args: { path: { "id": number } } = {} as { path: { "id": number } }, options: RequestOptions = {}): Promise<VideoDto> {
     return this.request<VideoDto>("POST", buildUrl("/api/videos/{id}/favorite", args), { ...options })
+  }
+
+  async getRecommendationPage(args: { query?: { "sessionId"?: string; "page"?: number } } = {} as { query?: { "sessionId"?: string; "page"?: number } }, options: RequestOptions = {}): Promise<RecommendationPageDto> {
+    return this.request<RecommendationPageDto>("POST", buildUrl("/api/videos/recommended/page", args), { ...options })
   }
 
   async register(args: { body: RegisterRequest } = {} as { body: RegisterRequest }, options: RequestOptions = {}): Promise<AuthResponse> {

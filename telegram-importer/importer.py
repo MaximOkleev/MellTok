@@ -304,10 +304,13 @@ async def process_message(conn, message, counters: dict):
     if not meta:
         return False
     stored_name = safe_file_name(message.id, meta["original_name"])
-    file_path = (VIDEO_DIR / stored_name).resolve()
+    file_path = VIDEO_DIR / stored_name
     part_path = VIDEO_DIR / f".{stored_name}.part"
     # Record failures even when validation fails before downloading.
     begin_job(conn, message.id, stored_name)
+    if file_path.is_symlink():
+        raise ValueError("unexpected link in video storage")
+    new_file = not file_path.exists()
     needs_download = not file_path.is_file() or file_path.stat().st_size == 0
     if meta["size"] and meta["size"] > MAX_VIDEO_SIZE_BYTES:
         raise ValueError(f"video exceeds MAX_VIDEO_SIZE_MB ({meta['size']} bytes)")
@@ -341,6 +344,8 @@ async def process_message(conn, message, counters: dict):
         raise ValueError("stored video exceeds MAX_VIDEO_SIZE_MB")
     file_hash = sha256(file_path)
     update_job(conn, message.id, "PROCESSING", file_hash=file_hash, size_bytes=size)
+    generated_names = (f"preview_{message.id}.jpg", f"thumbs_{message.id}.jpg")
+    new_images = {name for name in generated_names if not (VIDEO_DIR / name).exists()}
     preview_name = make_preview(file_path, message.id)
     if preview_name:
         counters["previewed"] += 1
@@ -348,7 +353,20 @@ async def process_message(conn, message, counters: dict):
     thumbnail_sheet_name = make_thumbnail_sheet(file_path, message.id, meta.get("duration"))
     metadata = analyze_preview(preview_name, message.id)
     backend = send_to_backend(message.id, stored_name, meta, preview_name, thumbnail_sheet_name, metadata, file_hash, size)
-    update_job(conn, message.id, "READY", file_name=stored_name, file_hash=file_hash, size_bytes=size)
+    # Older backends and repeat registrations only return saved=false. Keep their files.
+    original = backend.get("duplicateOfFile")
+    cleanup = (backend.get("saved") is False and new_file and isinstance(original, str)
+               and Path(original).name == original and original != stored_name
+               and (VIDEO_DIR / original).is_file())
+    update_job(conn, message.id, "READY", file_name=original if cleanup else stored_name,
+               file_hash=file_hash, size_bytes=size)
+    if cleanup:
+        # Delete only names created locally in this attempt, never paths from the response.
+        for name in [stored_name, *new_images.intersection({preview_name, thumbnail_sheet_name})]:
+            try:
+                (VIDEO_DIR / name).unlink(missing_ok=True)
+            except OSError:
+                logger.warning("duplicate cleanup failed", extra={"operation": "cleanup", "message_id": message.id})
     if backend.get("saved", False):
         counters["registered"] += 1
     else:

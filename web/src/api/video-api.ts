@@ -28,6 +28,7 @@ export type VideoDto = {
   tagsSource?: string
   maxProgressSec?: number | null
   watchedSec?: number | null
+  completed?: boolean
 }
 
 export function getVideoFeed(limit = 20, options: ApiRequestOptions = {}): Promise<VideoDto[]> {
@@ -42,8 +43,14 @@ export function getPopularVideos(limit = 20, options: ApiRequestOptions = {}): P
   return apiClient.request<VideoDto[]>('GET', `/api/videos/popular?limit=${limit}`, options)
 }
 
-export function getLatestVideos(limit = 50, options: ApiRequestOptions = {}): Promise<VideoDto[]> {
-  return apiClient.request<VideoDto[]>('GET', `/api/videos/latest?limit=${limit}`, options)
+export function getLatestVideos(limit = 50, options: ApiRequestOptions = {}, afterId?: number): Promise<VideoDto[]> {
+  const params = new URLSearchParams({ limit: String(limit) })
+  if (afterId != null) params.set('afterId', String(afterId))
+  return apiClient.request<VideoDto[]>('GET', `/api/videos/latest?${params}`, options)
+}
+
+export function recordImpression(videoId: number, surface: string, token?: string): Promise<void> {
+  return apiClient.recordImpression({ path: { id: videoId }, query: { surface } }, { token })
 }
 
 export function getFavoriteVideos(limit = 50, options: ApiRequestOptions = {}): Promise<VideoDto[]> {

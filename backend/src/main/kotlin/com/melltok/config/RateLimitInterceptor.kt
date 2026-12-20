@@ -44,6 +44,8 @@ class RateLimitInterceptor(
     private fun ruleFor(path: String): Pair<String, Int>? = when {
         path == "/api/auth/login" || path == "/api/auth/register" -> "auth" to 20
         path.endsWith("/report") -> "report" to 10
+        path.endsWith("/impression") -> "impression" to 120
+        path.endsWith("/recommended/page") -> "recommendations" to 60
         path.endsWith("/progress") -> "progress" to 120
         path.startsWith("/api/videos/search") -> "search" to 60
         path.contains("/import") -> "import" to 5

@@ -1,0 +1,50 @@
+export type FeedMode = 'feed' | 'recommended' | 'popular' | 'latest' | 'favorites' | 'history' | 'continue' | 'search'
+export type Filters = { q: string; tag: string; category: string; sort: string }
+export const emptyFilters: Filters = { q: '', tag: '', category: '', sort: 'relevance' }
+export const adminTabs = ['filters','editor','telegram','ai','stats','system','users','reports'] as const
+export type AdminTab = typeof adminTabs[number]
+export const titles: Record<FeedMode,string> = {
+  feed:'Для тебя', recommended:'Для тебя', popular:'Популярное', latest:'Новое',
+  favorites:'Избранное', history:'История', continue:'Продолжить', search:'Поиск'
+}
+export function searchPath(filters: Filters) {
+  const params = new URLSearchParams()
+  for (const key of ['q','category','tag','sort'] as const) {
+    const value = filters[key].trim()
+    if (value && value !== emptyFilters[key]) params.set(key, value)
+  }
+  return params.size ? '/search?' + params : '/'
+}
+export function videoPath(id: number, shorts = false, seconds = 0) {
+  const t = Number.isFinite(seconds) ? Math.floor(seconds) : 0
+  return (shorts ? '/shorts/' : '/watch/') + id + (t > 0 ? '?t=' + t : '')
+}
+export function readRoute(url: URL) {
+  const path = url.pathname.replace(/\/$/, '') || '/'
+  const match = /^\/(watch|shorts)\/([1-9]\d*)$/.exec(path)
+  if (match && Number.isSafeInteger(Number(match[2]))) {
+    const value = url.searchParams.get('t')
+    return { kind:'video', id:Number(match[2]), shorts:match[1] === 'shorts',
+      time: value && /^\d{1,5}$/.test(value) ? Number(value) : null } as const
+  }
+  if (path === '/admin' || path.startsWith('/admin/')) {
+    return {kind:'admin', tab:adminTabs.find(tab => path === '/admin/' + tab) ?? 'filters'} as const
+  }
+  if (path === '/settings') return {kind:'settings'} as const
+  if (path === '/search') {
+    const param = (key: string) => url.searchParams.get(key)?.trim() ?? ''
+    const sort = param('sort')
+    return {kind:'search', filters:{q:param('q'), category:param('category'), tag:param('tag'),
+      sort:['views','likes','oldest','rating'].includes(sort) ? sort : 'relevance'}} as const
+  }
+  const section = (['popular','latest','continue','favorites','history'] as const).find(item => path === '/' + item)
+  if (section) return {kind:'section', section} as const
+  return {kind:path === '/' ? 'home' : 'unknown'} as const
+}
+export function clock(seconds: number) {
+  const value = Number.isFinite(seconds) ? Math.max(0, Math.floor(seconds)) : 0
+  const pad = (n: number) => String(n).padStart(2,'0')
+  const h = Math.floor(value/3600), m = Math.floor(value/60)%60
+  return (h ? h + ':' + pad(m) : m) + ':' + pad(value%60)
+}
+export const count = (n: number) => n.toLocaleString('ru-RU', {notation: n > 9999 ? 'compact' : 'standard', maximumFractionDigits:1})

@@ -61,6 +61,7 @@ class ApiIntegrationTest @Autowired constructor(
         assertTrue(openApi["paths"]["/api/videos/favorites"]["get"]["security"].any { it.has("bearerAuth") })
 
         mvc.get("/api/videos/favorites").andExpect { status { isUnauthorized() } }
+        mvc.post("/api/videos/recommended/page").andExpect { status { isUnauthorized() } }
 
         val registration = mvc.post("/api/auth/register") {
             contentType = MediaType.APPLICATION_JSON
@@ -71,6 +72,17 @@ class ApiIntegrationTest @Autowired constructor(
         mvc.get("/api/videos/favorites") {
             header("Authorization", "Bearer $token")
         }.andExpect { status { isOk() } }
+        mvc.post("/api/videos/recommended/page") {
+            header("Authorization", "Bearer $token")
+        }.andExpect {
+            status { isOk() }
+            jsonPath("$.page") { value(0) }
+            jsonPath("$.sessionId") { isString() }
+            jsonPath("$.items") { isArray() }
+        }
+        mvc.post("/api/videos/recommended/page?page=1") {
+            header("Authorization", "Bearer $token")
+        }.andExpect { status { isBadRequest() } }
     }
 
     @Test

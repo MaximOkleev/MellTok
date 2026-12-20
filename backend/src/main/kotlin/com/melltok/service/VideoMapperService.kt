@@ -71,6 +71,7 @@ class VideoMapperService(
             progressPercent = VideoScoring.progressPercent(row?.maxPositionSec, progressDuration),
             maxProgressSec = row?.maxPositionSec,
             watchedSec = row?.watchedSec,
+            completed = row?.completed == true,
             durationSec = video.durationSec ?: row?.durationSec,
             category = video.category,
             tags = video.tags,

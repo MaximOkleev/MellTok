@@ -28,6 +28,7 @@ telegram-importer/data/*
 !telegram-importer/data/.gitkeep
 
 # Local databases and backups
+/backups/
 *.sqlite
 *.sqlite-journal
 *.sqlite-wal

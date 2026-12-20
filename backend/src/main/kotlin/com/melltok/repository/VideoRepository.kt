@@ -40,6 +40,10 @@ interface VideoRepository : JpaRepository<Video, Long>, JpaSpecificationExecutor
     fun findByTelegramMessageId(telegramMessageId: Long): Video?
     fun existsByTelegramMessageId(telegramMessageId: Long): Boolean
     fun findByFileHash(fileHash: String): Video?
+
+    @Query("""select count(v) from Video v where v.storedFileName in :names
+        or v.previewFileName in :names or v.thumbnailSheetFileName in :names""")
+    fun countMediaReferences(@Param("names") names: Collection<String>): Long
     fun findAllByStatus(status: VideoStatus, pageable: Pageable): Page<Video>
     fun countByStatus(status: VideoStatus): Long
 

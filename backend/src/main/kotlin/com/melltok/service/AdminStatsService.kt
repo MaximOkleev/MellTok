@@ -159,7 +159,7 @@ class AdminStatsService(
             conversions = ProductConversionDto(
                 firstLikeUserPercent = percent(allLikes.map { it.userId }.distinct().size.toLong(), allUsers.size.toLong()),
                 openedFavoritesUserPercent = percent(allFavorites.map { it.userId }.distinct().size.toLong(), allUsers.size.toLong()),
-                impressionToViewPercent = percent(viewEvents.countBySuspiciousFalse(), totalImpressions),
+                impressionToViewPercent = percent(allViewEvents.count { it.watchedAt >= monthAgo }.toLong(), totalImpressions),
                 viewToLikePercent = percent(likes.count(), views.count())
             ),
             skips = SkipStatsDto(
@@ -273,7 +273,7 @@ class AdminStatsService(
             val userProgress = progressRows.filter { it.userId in ids }
             val userLikes = likeRows.count { it.userId in ids }.toLong()
             return percent(userLikes, userProgress.size.toLong()) to
-                percent(userProgress.count { progressPercent(it) >= 90 }.toLong(), userProgress.size.toLong())
+                percent(userProgress.count { it.completed }.toLong(), userProgress.size.toLong())
         }
         val (newLike, newComplete) = group(newUserIds)
         val (oldLike, oldComplete) = group(returningUserIds)
