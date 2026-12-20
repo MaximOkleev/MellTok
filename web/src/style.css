@@ -548,7 +548,7 @@ input {
 
   .shell {
     height: auto;
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .panel-right {
@@ -1748,6 +1748,18 @@ button.top-video-row small {
           #000;
 }
 
+.shorts-stage-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  height: 100dvh;
+  touch-action: none;
+}
+
+.shorts-video::-webkit-media-controls-fullscreen-button {
+  display: none;
+}
+
 .shorts-stack {
   position: absolute;
   inset: 0;
@@ -2217,8 +2229,16 @@ select {
   .panel-left, .panel-right { padding: 12px; }
   .panel-right { gap: 12px; }
   .preview-card { height: min(58vh, 480px); border-radius: 16px; }
-  .feed-nav { display: flex; overflow-x: auto; }
-  .feed-nav button { flex: 0 0 auto; min-width: 105px; }
+  .feed-nav {
+    flex: 0 0 auto;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .feed-nav button {
+    min-width: 0;
+    min-height: 44px;
+    overflow-wrap: anywhere;
+  }
   .search-box, .search-filters, .upload-panel, .system-health-grid { grid-template-columns: 1fr; }
   .search-box { display: grid; }
   .preview-actions .btn, .auto-next-toggle { flex: 1 1 calc(50% - 8px); }

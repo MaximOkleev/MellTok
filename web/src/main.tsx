@@ -543,7 +543,6 @@ function App() {
     retrying: false,
     message: navigator.onLine ? '' : 'Соединение потеряно'
   }))
-  const [queuedProgressCount, setQueuedProgressCount] = useState(() => queuedProgress().length)
   const [localDurations, setLocalDurations] = useState<Record<number, number>>({})
   const [search, setSearch] = useState('')
   const [searchCategory, setSearchCategory] = useState('')
@@ -587,6 +586,7 @@ function App() {
   const playerSettingsRef = useRef(initialPlayerSettings)
   const [playbackRate, setPlaybackRate] = useState(initialPlayerSettings.rate)
   const [shortsMode, setShortsMode] = useState(false)
+  const [shortsFullscreen, setShortsFullscreen] = useState(false)
   const [shortsPausedByUser, setShortsPausedByUser] = useState(false)
   const [shortsLoading, setShortsLoading] = useState(false)
   const [shortsHasMore, setShortsHasMore] = useState(false)
@@ -707,7 +707,6 @@ function App() {
     playbackSamplesRef.current.clear()
     progressPayloadRef.current.clear()
     progressSaveAtRef.current.clear()
-    setQueuedProgressCount(queuedProgress(auth?.token).length)
     if (auth?.token && navigator.onLine) void syncQueuedProgress()
   }, [auth?.token])
 
@@ -778,6 +777,11 @@ function App() {
         }
         return
       }
+      if (shortsFullscreen && event.key === 'Escape') {
+        event.preventDefault()
+        setShortsFullscreen(false)
+        return
+      }
       const target = event.target as HTMLElement | null
       if (target?.closest('input, textarea, select, button, [contenteditable="true"]')) return
       const key = event.key.toLowerCase()
@@ -823,7 +827,7 @@ function App() {
     }
     window.addEventListener('keydown', handleKey)
     return () => window.removeEventListener('keydown', handleKey)
-  }, [videos, selectedVideo?.id, auth?.token, shortsMode, showReportDialog])
+  }, [videos, selectedVideo?.id, auth?.token, shortsMode, shortsFullscreen, showReportDialog])
 
   useEffect(() => {
     const flushProgress = (): void => {
@@ -1081,13 +1085,11 @@ function App() {
     if (!token || progressSyncingRef.current || !navigator.onLine) return
     const queue = queuedProgress(token)
     if (queue.length === 0) {
-      setQueuedProgressCount(0)
       setNetworkStatus((current) => current.online ? { ...current, retrying: false, message: '' } : current)
       return
     }
 
     progressSyncingRef.current = true
-    setQueuedProgressCount(queue.length)
     setNetworkStatus({ online: true, retrying: true, message: 'Повторная попытка...' })
     try {
       for (const item of queue) {
@@ -1102,7 +1104,6 @@ function App() {
         }
         acknowledgeProgress(localStorage, token, item)
         if (authTokenRef.current !== token) return
-        setQueuedProgressCount(queuedProgress(token).length)
       }
       setNetworkStatus({ online: true, retrying: false, message: 'Прогресс синхронизирован' })
       window.setTimeout(() => {
@@ -1114,7 +1115,6 @@ function App() {
       setNetworkStatus({ online: navigator.onLine, retrying: false, message: navigator.onLine ? 'Видео временно недоступно' : 'Соединение потеряно' })
     } finally {
       progressSyncingRef.current = false
-      setQueuedProgressCount(queuedProgress().length)
       if (authTokenRef.current && authTokenRef.current !== token) void syncQueuedProgress()
     }
   }
@@ -1150,7 +1150,6 @@ function App() {
     const queued = enqueueProgress(localStorage, token, queueItem)
     if (!navigator.onLine) {
       setNetworkStatus({ online: false, retrying: false, message: queued ? 'Соединение потеряно. Прогресс сохранён локально.' : 'Не удалось сохранить прогресс: сеть и локальное хранилище недоступны.' })
-      setQueuedProgressCount(queuedProgress(token).length)
       return
     }
 
@@ -1159,7 +1158,6 @@ function App() {
       acknowledgeProgress(localStorage, token, queueItem)
       if (authTokenRef.current !== token) return
       watchedSecondsRef.current.set(videoId, Math.max(watchedSec, updated.watchedSec ?? 0))
-      setQueuedProgressCount(queuedProgress(token).length)
 
       setVideos((current) => {
         if (feedModeRef.current === 'continue' && (updated.progressPercent ?? 0) >= 90) {
@@ -1176,7 +1174,6 @@ function App() {
       }
       if (authTokenRef.current !== token) return
       progressPayloadRef.current.delete(videoId)
-      setQueuedProgressCount(queuedProgress(token).length)
       if (force) {
         setMessage('Продолжить с места остановки можно будет после восстановления сети.')
       }
@@ -1323,6 +1320,10 @@ function App() {
   }
 
   function openFullscreen(): void {
+    if (shortsMode) {
+      setShortsFullscreen((current) => !current)
+      return
+    }
     const player = videoRef.current
     if (player?.requestFullscreen) void player.requestFullscreen()
   }
@@ -1373,7 +1374,9 @@ function App() {
       }
       setMessage(mode === 'register' ? 'Регистрация выполнена.' : 'Вход выполнен.')
     } catch (err) {
-      setError(getUserErrorMessage(err, 'Ошибка авторизации'))
+      setError(mode === 'login' && isApiError(err) && err.status === 401
+          ? 'Неверный логин или пароль.'
+          : getUserErrorMessage(err, 'Ошибка авторизации'))
     } finally {
       setBusy(false)
     }
@@ -2575,7 +2578,10 @@ function App() {
               <button
                   className={shortsMode ? 'active' : ''}
                   type="button"
-                  onClick={() => setShortsMode((current) => !current)}
+                  onClick={() => {
+                    setShortsFullscreen(false)
+                    setShortsMode((current) => !current)
+                  }}
                   disabled={videos.length === 0}
               >
                 Shorts
@@ -2597,10 +2603,9 @@ function App() {
                 </div>
             )}
 
-            {(networkStatus.message || queuedProgressCount > 0) && (
+            {networkStatus.message && (
                 <div className={`network-banner ${networkStatus.online ? '' : 'offline'}`} role="status">
-                  <strong>{networkStatus.message || 'Прогресс ждёт синхронизации'}</strong>
-                  {queuedProgressCount > 0 && <span>{queuedProgressCount} сохранено локально</span>}
+                  <strong>{networkStatus.message}</strong>
                 </div>
             )}
           </section>
@@ -2608,10 +2613,11 @@ function App() {
           <section className={`panel panel-right ${shortsMode ? 'panel-shorts' : ''}`}>
             {shortsMode ? (
                 <div
-                    className="shorts-stage"
+                    className={`shorts-stage ${shortsFullscreen ? 'shorts-stage-fullscreen' : ''}`}
                     onWheel={handleShortsWheel}
                     onTouchStart={handleShortsTouchStart}
                     onTouchEnd={handleShortsTouchEnd}
+                    onTouchCancel={() => { shortsTouchStartRef.current = null }}
                 >
                   {selectedVideo ? (
                       <>
@@ -2702,6 +2708,13 @@ function App() {
                         </div>
 
                         <div className="shorts-side-actions">
+                          <button
+                              type="button"
+                              aria-label={shortsFullscreen ? 'Выйти из полноэкранного режима' : 'На весь экран'}
+                              onClick={openFullscreen}
+                          >
+                            ⛶<span>{shortsFullscreen ? 'Свернуть' : 'На весь экран'}</span>
+                          </button>
                           <button
                               type="button"
                               aria-label={shortsPausedByUser ? 'Продолжить воспроизведение' : 'Пауза'}

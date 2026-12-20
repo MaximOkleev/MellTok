@@ -36,7 +36,7 @@ services:
       IMPORT_TOKEN: ${IMPORT_TOKEN:?Set a random IMPORT_TOKEN of at least 24 characters}
       IMPORTER_URL: http://telegram-importer:8090
       VIDEO_DIR: /videos
-      FRONTEND_ORIGIN: http://localhost:5173
+      FRONTEND_ORIGIN: "${FRONTEND_ORIGIN:-http://localhost:5173,http://127.0.0.1:5173}"
       ADMIN_USERNAME: ${ADMIN_USERNAME:-}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       MAX_STORAGE_BYTES: ${MAX_STORAGE_BYTES:-0}
