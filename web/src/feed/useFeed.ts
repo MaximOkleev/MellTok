@@ -1,0 +1,335 @@
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { emptyFilters, searchPath, titles, type Filters, type FeedMode } from '../site/navigation'
+import { getUserErrorMessage } from '../api/errors'
+import { getRecommendationPage } from '../api/recommendation-api'
+import { searchVideos } from '../api/search-api'
+import { nextFeedBatch } from '../api/shorts-pagination'
+import {
+  getFavoriteVideos, type VideoDto as Video, getContinueWatchingVideos, getLatestVideos,
+  getPopularVideos, getVideoFeed, getWatchHistory
+} from '../api/video-api'
+import { type AuthResponse as Auth } from '../api/auth-api'
+import { type Setter, type FeedCursor, type VideoCollectionSource } from '../app/types'
+
+type Options = {
+  auth: Auth | null
+  authTokenRef: RefObject<string | undefined>
+  busy: boolean
+  setBusy: Setter<boolean>
+  setMessage: Setter<string>
+  setError: Setter<string>
+  shortsMode: boolean
+  shortsModeRef: RefObject<boolean>
+  setShortsFullscreen: Setter<boolean>
+  setShortsPausedByUser: Setter<boolean>
+  videoRef: RefObject<HTMLVideoElement | null>
+  navigate: (path: string, replace?: boolean) => void
+  beforeLoad: () => void
+  onReset: () => void
+  onCollectionLoaded: () => void
+  onLatest: () => void
+}
+
+export function useFeed({
+  auth, authTokenRef, busy, setBusy, setMessage, setError, shortsMode, shortsModeRef,
+  setShortsFullscreen, setShortsPausedByUser, videoRef, navigate, beforeLoad, onReset,
+  onCollectionLoaded, onLatest
+}: Options) {
+  const [videos, setVideos] = useState<Video[]>([])
+  const [selectedId, setSelectedId] = useState<number | null>(null)
+  const [feedMode, setFeedMode] = useState<FeedMode>('feed')
+
+  const [localDurations, setLocalDurations] = useState<Record<number, number>>({})
+  const [filters, applyFilters] = useState<Filters>(emptyFilters)
+  const searchTimerRef = useRef<number | undefined>(undefined)
+
+  const [missing,setMissing] = useState(false)
+  const [loadingFeed,setLoadingFeed] = useState(true)
+
+  const [loadingMore, setLoadingMore] = useState(false)
+  const [cursor, setCursor] = useState<FeedCursor | null>(null)
+  const [loadMoreError, setLoadMoreError] = useState('')
+  const moreRequestRef = useRef<AbortController | null>(null)
+  const advanceFromRef = useRef<number | null>(null)
+  const playNextRef = useRef<number | null>(null)
+  const queueRef = useRef(videos)
+  const listRef = useRef<HTMLDivElement | null>(null)
+  const impressionRef = useRef<string | null>(null)
+  queueRef.current = videos
+
+  const selectedVideoRef = useRef<Video | null>(null)
+
+  const feedModeRef = useRef<FeedMode>(feedMode)
+
+  const feedAbortRef = useRef<AbortController | null>(null)
+  const collectionVersion = useRef(0)
+
+  const selectedVideo = useMemo(
+      () => videos.find((video) => video.id === selectedId) ?? videos[0] ?? null,
+      [videos, selectedId]
+  )
+
+  const selectedIndex = useMemo(
+      () => selectedVideo ? videos.findIndex((video) => video.id === selectedVideo.id) : -1,
+      [videos, selectedVideo?.id]
+  )
+
+  selectedVideoRef.current = selectedVideo
+
+  feedModeRef.current = feedMode
+
+  useEffect(() => () => {
+    feedAbortRef.current?.abort()
+    moreRequestRef.current?.abort()
+  }, [])
+
+  useEffect(() => {
+    if (!busy && !loadingMore && cursor && !loadMoreError &&
+        (videos.length === 0 || selectedIndex >= videos.length - 3)) {
+      void loadMore()
+    }
+  }, [selectedIndex, videos.length, busy, loadingMore, cursor, loadMoreError])
+
+  useEffect(() => {
+    if (!selectedVideo) setShortsFullscreen(false)
+    if (shortsMode || !selectedVideo || playNextRef.current !== selectedVideo.id) return
+    playNextRef.current = null
+    if (document.visibilityState === 'visible') void videoRef.current?.play().catch(() => undefined)
+  }, [shortsMode, selectedVideo?.id])
+
+  function resetPagination(): void {
+    onReset()
+    collectionVersion.current++
+    window.clearTimeout(searchTimerRef.current)
+    moreRequestRef.current?.abort()
+    moreRequestRef.current = null
+    advanceFromRef.current = null
+    playNextRef.current = null
+    setLoadingMore(false)
+    setCursor(null)
+    setLoadMoreError('')
+  }
+
+  async function loadVideoCollection(
+      source: VideoCollectionSource,
+      nextMode: FeedMode,
+      emptyMessage: string,
+      tokenOverride?: string | null
+  ): Promise<void> {
+    beforeLoad()
+    resetPagination()
+    feedAbortRef.current?.abort()
+    const controller = new AbortController()
+    feedAbortRef.current = controller
+    setLoadingFeed(true)
+    setMissing(false)
+    const token = tokenOverride === null ? undefined : tokenOverride ?? authTokenRef.current
+    setBusy(true)
+    setError('')
+    setMessage('')
+    try {
+      const data = await source({ token, signal: controller.signal })
+      if (controller.signal.aborted || token !== authTokenRef.current) return
+      const nextVideos = Array.isArray(data) ? data : data.items
+      impressionRef.current = null
+      if (listRef.current) listRef.current.scrollTop = 0
+      setVideos(nextVideos)
+      setSelectedId(nextVideos[0]?.id ?? null)
+      onCollectionLoaded()
+      setFeedMode(nextMode)
+      setCursor(Array.isArray(data) ? null : data.cursor)
+      setShortsPausedByUser(false)
+      if (nextMode !== 'search') {
+        applyFilters(emptyFilters)
+      }
+      if (!nextVideos.length) setMessage(emptyMessage)
+    } catch (err) {
+      if (!controller.signal.aborted && token === authTokenRef.current) {
+        setError(getUserErrorMessage(err, 'Не удалось загрузить видео'))
+      }
+    } finally {
+      if (feedAbortRef.current === controller) {
+        setLoadingFeed(false)
+        feedAbortRef.current = null
+        setBusy(false)
+      }
+    }
+  }
+
+  async function loadMore(): Promise<void> {
+    if (!cursor || moreRequestRef.current || busy || feedAbortRef.current) return
+    const controller = new AbortController()
+    moreRequestRef.current = controller
+    const token = authTokenRef.current
+    const options = { token, signal: controller.signal }
+    setLoadingMore(true)
+    setLoadMoreError('')
+    try {
+      const knownIds = new Set(queueRef.current.map(({ id }) => id))
+      const batch = await nextFeedBatch<Video>(cursor.page, knownIds, async (page) => {
+        if (cursor.kind === 'recommended') return getRecommendationPage(options, cursor.sessionId, page)
+        if (cursor.kind === 'search') return searchVideos({ ...cursor.filters, page }, options)
+        const items = await getLatestVideos(20, options, page || undefined)
+        return { items, page, nextPage: items[items.length - 1]?.id, hasMore: items.length === 20 }
+      }, controller.signal)
+      if (moreRequestRef.current !== controller || authTokenRef.current !== token) return
+      setCursor(batch.hasMore ? { ...cursor, page: batch.nextPage } : null)
+      setVideos((current) => {
+        const ids = new Set(current.map(({ id }) => id))
+        return [...current, ...batch.items.filter(({ id }) => !ids.has(id))]
+      })
+      const advanceFrom = advanceFromRef.current
+      if (batch.items.length && advanceFrom != null && selectedVideoRef.current?.id === advanceFrom) {
+        if (!shortsModeRef.current) playNextRef.current = batch.items[0].id
+        setShortsPausedByUser(false)
+        setSelectedId(batch.items[0].id)
+      }
+      advanceFromRef.current = null
+    } catch (err) {
+      if (!controller.signal.aborted && authTokenRef.current === token) {
+        setLoadMoreError(getUserErrorMessage(err, 'Не удалось загрузить следующие видео'))
+      }
+    } finally {
+      if (moreRequestRef.current === controller) {
+        moreRequestRef.current = null
+        setLoadingMore(false)
+      }
+    }
+  }
+
+  async function loadHome(tokenOverride?: string | null): Promise<void> {
+    const token = tokenOverride === null ? undefined : tokenOverride ?? authTokenRef.current
+    if (token) {
+      await loadVideoCollection(async (options) => {
+        const data = await getRecommendationPage(options)
+        return {
+          items: data.items,
+          cursor: data.hasMore ? { kind: 'recommended', sessionId: data.sessionId, page: data.page + 1 } : null
+        }
+      }, 'recommended', 'Новых рекомендаций пока нет. Попробуйте «Популярное» или «История».', token)
+    } else {
+      await loadVideoCollection(async (options) => {
+        const items = await getVideoFeed(20, options)
+        return { items, cursor: items.length === 20 ? { kind: 'latest', page: 0 } : null }
+      }, 'feed', 'Лента пока пустая.', null)
+    }
+  }
+
+  async function loadFeed(input: Filters = filters): Promise<void> {
+    const filters = { ...input, size: 20 }
+    if (!filters.q && !filters.category && !filters.tag && filters.sort === 'relevance') return loadHome()
+    await loadVideoCollection(async (options) => {
+      const data = await searchVideos({ ...filters, page: 0 }, options)
+      return { items: data.items, cursor: data.hasMore ? { kind: 'search', filters, page: 1 } : null }
+    }, 'search', 'Ничего не найдено. Измените запрос или сбросьте фильтры.')
+  }
+
+  function selectVideo(videoId: number): void {
+    if (videoId === selectedVideoRef.current?.id) return
+
+    beforeLoad()
+    advanceFromRef.current = null
+    setSelectedId(videoId)
+  }
+
+  function moveSelection(offset: number): void {
+    const currentId = selectedVideoRef.current?.id
+    const queue = queueRef.current
+    const current = queue.findIndex((video) => video.id === currentId)
+    if (current < 0) return
+    const next = queue[current + offset]
+    if (next) {
+      if (!shortsModeRef.current) playNextRef.current = next.id
+      setShortsPausedByUser(false)
+      selectVideo(next.id)
+    } else if (offset > 0 && cursor) {
+      advanceFromRef.current = currentId ?? null
+      void loadMore()
+    }
+  }
+
+  function moveShort(offset: number): void {
+    if (shortsModeRef.current) moveSelection(offset)
+  }
+
+  async function loadFavorites(): Promise<void> {
+    if (!auth?.token) {
+      setError('Избранное доступно только после входа.')
+      return
+    }
+
+    await loadVideoCollection(
+        (options) => getFavoriteVideos(50, options),
+        'favorites',
+        'В избранном пока ничего нет.'
+    )
+  }
+
+  async function loadPopular(): Promise<void> {
+    await loadVideoCollection(
+        (options) => getPopularVideos(20, options),
+        'popular',
+        'Популярных видео пока нет.'
+    )
+  }
+
+  async function loadHistory(): Promise<void> {
+    if (!auth?.token) {
+      setError('История доступна только после входа.')
+      return
+    }
+
+    await loadVideoCollection(
+        (options) => getWatchHistory(50, options),
+        'history',
+        'История пока пуста.'
+    )
+  }
+
+  async function loadContinueWatching(): Promise<void> {
+    if (!auth?.token) {
+      setError('Продолжение просмотра доступно только после входа.')
+      return
+    }
+
+    await loadVideoCollection(
+        (options) => getContinueWatchingVideos(50, options),
+        'continue',
+        'Нет незавершённых видео.'
+    )
+  }
+
+  async function loadLatestVideos(): Promise<void> {
+    onLatest()
+    await loadVideoCollection(
+        async (options) => {
+          const items = await getLatestVideos(20, options)
+          return { items, cursor: items.length === 20 ? { kind: 'latest', page: items[items.length - 1].id } : null }
+        },
+        'latest',
+        'Новых видео пока нет.'
+    )
+  }
+
+  function editSearch(filters: Filters) {
+    applyFilters(filters)
+    window.clearTimeout(searchTimerRef.current)
+    searchTimerRef.current = window.setTimeout(()=>navigate(searchPath(filters),location.pathname==='/search'),400)
+  }
+
+  const { q: search, category: searchCategory, tag: searchTag } = filters
+  const pageTitle=feedMode==='search' ? (search.trim()? 'Поиск по «'+search.trim()+'»':searchCategory || (searchTag?'#'+searchTag:'Результаты поиска')) : titles[feedMode]
+  const hasNext=selectedIndex<videos.length-1 || Boolean(cursor)
+
+  return {
+    videos, setVideos, selectedId, setSelectedId, feedMode, setFeedMode, localDurations,
+    setLocalDurations, filters, applyFilters, editSearch, searchTimerRef, missing, setMissing,
+    loadingFeed, setLoadingFeed, loadingMore, cursor, setCursor, loadMoreError, playNextRef,
+    queueRef, listRef, impressionRef, selectedVideoRef, feedModeRef, feedAbortRef,
+    collectionVersion, selectedVideo, selectedIndex, resetPagination, loadVideoCollection, loadMore,
+    loadHome, loadFeed, selectVideo, moveSelection, moveShort, loadFavorites, loadPopular,
+    loadHistory, loadContinueWatching, loadLatestVideos, pageTitle, hasNext
+  }
+}
+
+export type Feed = ReturnType<typeof useFeed>

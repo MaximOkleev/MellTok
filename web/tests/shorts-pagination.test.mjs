@@ -1,22 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFile, mkdtemp, rm } from 'node:fs/promises'
-import { execFileSync } from 'node:child_process'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { loadSource } from './load-source.mjs'
 
-const output = await mkdtemp(join(tmpdir(), 'melltok-queue-test-'))
-let compiled
-try {
-  execFileSync(process.execPath, [fileURLToPath(new URL('../node_modules/typescript/bin/tsc', import.meta.url)),
-    fileURLToPath(new URL('../src/api/shorts-pagination.ts', import.meta.url)),
-    '--module', 'esnext', '--target', 'es2020', '--skipLibCheck', '--outDir', output], { cwd: output, stdio: 'pipe' })
-  compiled = await readFile(join(output, 'shorts-pagination.js'), 'utf8')
-} finally {
-  await rm(output, { recursive: true, force: true })
-}
-const { nextFeedBatch: nextShortsBatch } = await import(`data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`)
+const { nextFeedBatch: nextShortsBatch } = await loadSource('api/shorts-pagination.ts')
 
 test('skips already loaded pages and appends only unseen videos', async () => {
   const requested = []

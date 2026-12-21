@@ -1,0 +1,367 @@
+import React, { useEffect, useRef, useState, type RefObject } from 'react'
+import { type FeedMode } from '../site/navigation'
+import { acknowledgeProgress, enqueueProgress, readProgressQueue, type ProgressQueueItem } from '../api/progress-queue'
+import { isApiError, getUserErrorMessage } from '../api/errors'
+import { readPlayerSettings, savePlayerSettings } from '../api/player-settings'
+import { advancePlayback, playbackSample, type PlaybackSample } from '../api/playback-tracker'
+import { type VideoDto as Video, saveVideoProgress as saveVideoProgressRequest } from '../api/video-api'
+import { type AuthResponse as Auth } from '../api/auth-api'
+import { type Setter } from '../app/types'
+import { readAuth } from '../api/session'
+import { type NetworkStatus, api } from '../api/request'
+
+function queuedProgress(token = readAuth()?.token): ProgressQueueItem[] {
+  return readProgressQueue(localStorage, token)
+}
+
+type Options = {
+  auth: Auth | null
+  setVideos: Setter<Video[]>
+  setMessage: Setter<string>
+  setError: Setter<string>
+  shortsMode: boolean
+  setShortsFullscreen: Setter<boolean>
+  videoRef: RefObject<HTMLVideoElement | null>
+  selectedVideoRef: RefObject<Video | null>
+  authTokenRef: RefObject<string | undefined>
+  feedModeRef: RefObject<FeedMode>
+  shortsModeRef: RefObject<boolean>
+}
+
+export function usePlayback({
+  auth, setVideos, setMessage, setError, shortsMode, setShortsFullscreen, videoRef,
+  selectedVideoRef, authTokenRef, feedModeRef, shortsModeRef
+}: Options) {
+  const [networkStatus, setNetworkStatus] = useState<NetworkStatus>(() => ({
+    online: navigator.onLine,
+    retrying: false,
+    message: navigator.onLine ? '' : 'Соединение потеряно'
+  }))
+
+  const [initialPlayerSettings] = useState(() => readPlayerSettings(localStorage))
+  const playerSettingsRef = useRef(initialPlayerSettings)
+  const [playbackRate, setPlaybackRate] = useState(initialPlayerSettings.rate)
+
+  const suppressShortsPauseRef = useRef(false)
+
+  const progressSaveAtRef = useRef<Map<number, number>>(new Map())
+  const progressPayloadRef = useRef<Map<number, string>>(new Map())
+  const watchedSecondsRef = useRef<Map<number, number>>(new Map())
+  const playbackSamplesRef = useRef<Map<number, PlaybackSample>>(new Map())
+
+  const progressSyncingRef = useRef(false)
+  const pausedByVisibilityRef = useRef(false)
+
+  useEffect(() => {
+    clearSamples()
+    progressPayloadRef.current.clear()
+    progressSaveAtRef.current.clear()
+    if (auth?.token && navigator.onLine) void syncQueuedProgress()
+  }, [auth?.token])
+
+  useEffect(() => {
+    const handleOnline = (): void => {
+      setNetworkStatus({ online: true, retrying: true, message: 'Повторная попытка...' })
+      void syncQueuedProgress()
+    }
+    const handleOffline = (): void => {
+      setNetworkStatus({ online: false, retrying: false, message: 'Соединение потеряно' })
+    }
+    const handleNetworkStatus = (event: Event): void => {
+      const detail = (event as CustomEvent<Partial<NetworkStatus>>).detail
+      setNetworkStatus((current) => ({ ...current, ...detail }))
+    }
+
+    window.addEventListener('online', handleOnline)
+    window.addEventListener('offline', handleOffline)
+    window.addEventListener('melltok:network-status', handleNetworkStatus)
+    if (navigator.onLine) void syncQueuedProgress()
+    return () => {
+      window.removeEventListener('online', handleOnline)
+      window.removeEventListener('offline', handleOffline)
+      window.removeEventListener('melltok:network-status', handleNetworkStatus)
+    }
+  }, [])
+
+  useEffect(() => {
+    const flushProgress = (): void => {
+      const player = videoRef.current
+      const video = selectedVideoRef.current
+      const token = authTokenRef.current
+      if (!player || !video || !token || player.currentTime <= 0) return
+
+      const positionSec = Math.max(0, Math.floor(player.currentTime))
+      const durationSec = Number.isFinite(player.duration) && player.duration > 0
+          ? Math.round(player.duration)
+          : video.durationSec
+      trackPlayback(video.id, player)
+      const watchedSec = Math.min(86400, Math.max(0, watchedSecondsRef.current.get(video.id) ?? video.watchedSec ?? 0))
+
+      void api(`/api/videos/${video.id}/progress`, {
+        method: 'POST',
+        body: JSON.stringify({ positionSec, durationSec, watchedSec }),
+        keepalive: true
+      }, token).catch(() => undefined)
+    }
+
+    const handleVisibilityChange = (): void => {
+      const player = videoRef.current
+      if (document.visibilityState === 'hidden') {
+        if (player && selectedVideoRef.current) trackPlayback(selectedVideoRef.current.id, player)
+        clearPlaybackTracking()
+        if (player && !player.paused) {
+          pausedByVisibilityRef.current = true
+          if (shortsModeRef.current) suppressShortsPauseRef.current = true
+          player.pause()
+        }
+        flushProgress()
+      } else {
+        pausedByVisibilityRef.current = false
+      }
+    }
+
+    window.addEventListener('beforeunload', flushProgress)
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+
+    return () => {
+      window.removeEventListener('beforeunload', flushProgress)
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
+    }
+  }, [])
+
+  async function syncQueuedProgress(): Promise<void> {
+    const token = authTokenRef.current
+    if (!token || progressSyncingRef.current || !navigator.onLine) return
+    const queue = queuedProgress(token)
+    if (queue.length === 0) {
+      setNetworkStatus((current) => current.online ? { ...current, retrying: false, message: '' } : current)
+      return
+    }
+
+    progressSyncingRef.current = true
+    setNetworkStatus({ online: true, retrying: true, message: 'Повторная попытка...' })
+    try {
+      for (const item of queue) {
+        if (authTokenRef.current !== token) return
+        const current = queuedProgress(token).find((row) => row.videoId === item.videoId)
+        if (current?.revision !== item.revision) continue
+        try {
+          await saveVideoProgressRequest(item.videoId, token, item.positionSec, item.durationSec, item.watchedSec ?? null)
+        } catch (err) {
+          // Deleted/unavailable videos must not block every later queue item.
+          if (!isApiError(err) || ![400, 403, 404].includes(err.status)) throw err
+        }
+        acknowledgeProgress(localStorage, token, item)
+        if (authTokenRef.current !== token) return
+      }
+      setNetworkStatus({ online: true, retrying: false, message: 'Прогресс синхронизирован' })
+      window.setTimeout(() => {
+        setNetworkStatus((current) =>
+            current.message === 'Прогресс синхронизирован' ? { ...current, message: '' } : current
+        )
+      }, 2200)
+    } catch {
+      setNetworkStatus({ online: navigator.onLine, retrying: false, message: navigator.onLine ? 'Видео временно недоступно' : 'Соединение потеряно' })
+    } finally {
+      progressSyncingRef.current = false
+      if (authTokenRef.current && authTokenRef.current !== token) void syncQueuedProgress()
+    }
+  }
+
+  async function saveVideoProgress(
+      videoId: number,
+      position: number,
+      duration: number | null,
+      force = false
+  ): Promise<void> {
+    const token = authTokenRef.current
+    if (!token || !Number.isFinite(position) || position <= 0) return
+
+    const positionSec = Math.max(0, Math.floor(position))
+    const durationSec = duration != null && Number.isFinite(duration) && duration > 0
+        ? Math.round(duration)
+        : null
+    const selectedWatchedSec = selectedVideoRef.current?.id === videoId
+        ? selectedVideoRef.current.watchedSec ?? 0
+        : 0
+    const watchedSec = Math.min(86400, Math.max(0, watchedSecondsRef.current.get(videoId) ?? selectedWatchedSec))
+    const now = Date.now()
+    const previousSaveAt = progressSaveAtRef.current.get(videoId) ?? 0
+    const payloadKey = `${positionSec}:${durationSec ?? ''}:${watchedSec}`
+
+    if (!force && now - previousSaveAt < 5000) return
+    if (force && progressPayloadRef.current.get(videoId) === payloadKey) return
+
+    progressSaveAtRef.current.set(videoId, now)
+    progressPayloadRef.current.set(videoId, payloadKey)
+
+    const queueItem = { videoId, positionSec, durationSec, watchedSec, updatedAt: now, revision: `${now}-${Math.random()}` }
+    const queued = enqueueProgress(localStorage, token, queueItem)
+    if (!navigator.onLine) {
+      setNetworkStatus({ online: false, retrying: false, message: queued ? 'Соединение потеряно. Прогресс сохранён локально.' : 'Не удалось сохранить прогресс: сеть и локальное хранилище недоступны.' })
+      return
+    }
+
+    try {
+      const updated = await saveVideoProgressRequest(videoId, token, positionSec, durationSec, watchedSec)
+      acknowledgeProgress(localStorage, token, queueItem)
+      if (authTokenRef.current !== token) return
+      watchedSecondsRef.current.set(videoId, Math.max(watchedSec, updated.watchedSec ?? 0))
+
+      setVideos((current) => {
+        if (feedModeRef.current === 'continue' && updated.completed) {
+          return current.filter((video) => video.id !== videoId)
+        }
+
+        return current.map((video) =>
+            video.id === videoId ? { ...video, ...updated } : video
+        )
+      })
+    } catch (err) {
+      if (isApiError(err) && [400, 403, 404].includes(err.status)) {
+        acknowledgeProgress(localStorage, token, queueItem)
+      }
+      if (authTokenRef.current !== token) return
+      progressPayloadRef.current.delete(videoId)
+      if (force) {
+        setMessage('Продолжить с места остановки можно будет после восстановления сети.')
+      }
+    }
+  }
+
+  function clearPlaybackTracking(videoId = selectedVideoRef.current?.id): void {
+    if (videoId != null) playbackSamplesRef.current.delete(videoId)
+  }
+
+  function beginPlaybackTracking(player: HTMLVideoElement): void {
+    const video = selectedVideoRef.current
+    if (document.visibilityState === 'hidden') return
+    if (!video || !authTokenRef.current) return
+    if (!watchedSecondsRef.current.has(video.id)) {
+      watchedSecondsRef.current.set(video.id, video.watchedSec ?? 0)
+    }
+    playbackSamplesRef.current.set(video.id, playbackSample(player.currentTime))
+  }
+
+  function trackPlayback(videoId: number, player: HTMLVideoElement): { before: number; after: number } {
+    const previous = playbackSamplesRef.current.get(videoId)
+    const advanced = advancePlayback(previous, player.currentTime, performance.now(), player.playbackRate)
+    playbackSamplesRef.current.set(videoId, advanced.sample)
+    const baseline = watchedSecondsRef.current.get(videoId) ?? selectedVideoRef.current?.watchedSec ?? 0
+    if (advanced.watchedDeltaSec <= 0) return { before: baseline, after: baseline }
+    const after = baseline + advanced.watchedDeltaSec
+    watchedSecondsRef.current.set(videoId, after)
+    return { before: baseline, after }
+  }
+
+  function resetPlaybackAfterSeek(videoId: number, player: HTMLVideoElement): void {
+    playbackSamplesRef.current.set(videoId, playbackSample(player.currentTime))
+  }
+
+  function flushCurrentVideo(): void {
+    const player = videoRef.current
+    const currentVideo = selectedVideoRef.current
+
+    if (!player || !currentVideo) return
+    if (document.visibilityState === 'visible') trackPlayback(currentVideo.id, player)
+    clearPlaybackTracking(currentVideo.id)
+
+    if (shortsMode) suppressShortsPauseRef.current = true
+    player.pause()
+    void saveVideoProgress(currentVideo.id, player.currentTime, player.duration, true)
+  }
+
+  function seekVideo(seconds: number): void {
+    const player = videoRef.current
+    const video = selectedVideoRef.current
+    if (!player || !video) return
+
+    const duration = Number.isFinite(player.duration) && player.duration > 0
+        ? player.duration
+        : video.durationSec
+    const upperBound = duration ? Math.max(0, duration - 0.2) : Number.MAX_SAFE_INTEGER
+    player.currentTime = Math.max(0, Math.min(upperBound, player.currentTime + seconds))
+    void saveVideoProgress(video.id, player.currentTime, duration ?? null, true)
+  }
+
+  function handleVideoDoubleClick(event: React.MouseEvent<HTMLVideoElement>): void {
+    const rect = event.currentTarget.getBoundingClientRect()
+    const isRightSide = event.clientX - rect.left >= rect.width / 2
+    seekVideo(isRightSide ? 10 : -10)
+  }
+
+  function changeVolume(delta: number): void {
+    const player = videoRef.current
+    if (!player) return
+
+    player.volume = Math.max(0, Math.min(1, player.volume + delta))
+    player.muted = player.volume === 0
+  }
+
+  function toggleMute(): void {
+    const player = videoRef.current
+    if (!player) return
+    if (player.volume === 0) {
+      player.volume = 0.6
+      player.muted = false
+    } else {
+      player.muted = !player.muted
+    }
+  }
+
+  function changePlaybackRate(rate: number): void {
+    const player = videoRef.current
+    setPlaybackRate(rate)
+    playerSettingsRef.current = { ...playerSettingsRef.current, rate }
+    savePlayerSettings(localStorage, playerSettingsRef.current)
+    if (player) player.playbackRate = rate
+  }
+
+  function rememberVolume(player: HTMLVideoElement): void {
+    if (player !== videoRef.current) return
+    playerSettingsRef.current = { ...playerSettingsRef.current, volume: player.volume, muted: player.muted }
+    savePlayerSettings(localStorage, playerSettingsRef.current)
+  }
+
+  function openFullscreen(): void {
+    if (shortsMode) {
+      setShortsFullscreen((current) => !current)
+      return
+    }
+    const player = videoRef.current
+    if (document.fullscreenElement) {void document.exitFullscreen();return}
+    const frame = player?.closest('.screen')
+    if (frame?.requestFullscreen) void frame.requestFullscreen().catch(()=>setError('Полноэкранный режим недоступен.'))
+    else (player as (HTMLVideoElement & { webkitEnterFullscreen?:()=>void }) | null)?.webkitEnterFullscreen?.()
+  }
+
+  async function togglePictureInPicture(): Promise<void> {
+    const player = videoRef.current
+    if (!player) return
+
+    try {
+      if (document.pictureInPictureElement) {
+        await document.exitPictureInPicture()
+      } else if (document.pictureInPictureEnabled && !player.disablePictureInPicture) {
+        await player.requestPictureInPicture()
+      }
+    } catch (err) {
+      setError(getUserErrorMessage(err, 'Picture in Picture недоступен'))
+    }
+  }
+
+  function clearSamples() {
+    watchedSecondsRef.current.clear()
+    playbackSamplesRef.current.clear()
+  }
+
+  return {
+    networkStatus, setNetworkStatus, playerSettingsRef, playbackRate, suppressShortsPauseRef,
+    progressSaveAtRef, pausedByVisibilityRef, saveVideoProgress, clearPlaybackTracking,
+    beginPlaybackTracking, trackPlayback, resetPlaybackAfterSeek, flushCurrentVideo, seekVideo,
+    handleVideoDoubleClick, changeVolume, toggleMute, changePlaybackRate, rememberVolume,
+    openFullscreen, togglePictureInPicture, clearSamples
+  }
+}
+
+export type Playback = ReturnType<typeof usePlayback>

@@ -1,0 +1,91 @@
+input {
+  width: 100%;
+  height: 38px;
+  padding: 0 12px;
+  border: 1px solid rgba(255,255,255,.14);
+  border-radius: 12px;
+  background: rgba(255,255,255,.08);
+  color: #fff;
+  outline: none;
+}
+
+.btn {
+  height: 38px;
+  border: 0;
+  border-radius: 12px;
+  color: #fff;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.btn-primary {
+  background: linear-gradient(135deg, #2563eb, #7c3aed);
+}
+
+.btn-secondary {
+  background: rgba(255,255,255,.12);
+}
+
+.btn-ghost {
+  background: rgba(255,255,255,.06);
+}
+
+.btn:disabled {
+  opacity: .55;
+  cursor: not-allowed;
+}
+
+.empty-state {
+  text-align: center;
+  padding: 24px;
+}
+
+.empty-state img {
+  width: 62px;
+  height: 62px;
+}
+
+.empty-state h2 {
+  margin: 12px 0 6px;
+  font-size: 22px;
+}
+
+.empty-state p {
+  margin: 0;
+  font-size: 13px;
+  color: rgba(255,255,255,.6);
+}
+
+.btn-danger {
+  background: rgba(239, 68, 68, .85);
+}
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(0, 0, 0, 0.65);
+  backdrop-filter: blur(8px);
+}
+
+.users-modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.users-modal-head h2 {
+  margin: 0;
+  font-size: 26px;
+}
+
+.users-modal-head p {
+  margin: 4px 0 0;
+  color: rgba(255, 255, 255, 0.6);
+}

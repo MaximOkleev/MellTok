@@ -1,17 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
-import ts from 'typescript'
+import { loadSource, moduleUrl } from './load-source.mjs'
 
-function moduleUrl(source) {
-  const { outputText } = ts.transpileModule(source, {
-    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 }
-  })
-  return `data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`
-}
-const errorsUrl = moduleUrl(await readFile(new URL('../src/api/errors.ts', import.meta.url), 'utf8'))
-const source = await readFile(new URL('../src/generated/api-client.ts', import.meta.url), 'utf8')
-const { ApiClient } = await import(moduleUrl(source.replace("'../api/errors'", JSON.stringify(errorsUrl))))
+const errorsUrl = await moduleUrl('api/errors.ts')
+const { ApiClient } = await loadSource('generated/api-client.ts', source =>
+  source.replace("'../api/errors'", JSON.stringify(errorsUrl)))
 
 test('a delayed 401 identifies the old request token', async () => {
   const originalFetch = globalThis.fetch

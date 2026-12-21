@@ -1,7 +1,8 @@
 import { ChevronLeft, ChevronRight, Film, Play } from 'lucide-react'
 import type { VideoDto } from '../api/video-api'
 import { apiUrl } from '../api/client'
-import { caption, canShare, CoverStamp } from './Library'
+import { caption, canShare } from '../site/video'
+import { CoverStamp } from '../site/Library'
 import { AppleButton } from '../ui/Appearance'
 
 export type CatalogPage = {page:number; total:number; size:number; issue:string; status:string}

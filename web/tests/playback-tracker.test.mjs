@@ -1,13 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
-import ts from 'typescript'
+import { loadSource } from './load-source.mjs'
 
-const source = await readFile(new URL('../src/api/playback-tracker.ts', import.meta.url), 'utf8')
-const compiled = ts.transpileModule(source, {
-  compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 }
-}).outputText
-const { advancePlayback, minimumWatchSeconds, playbackSample } = await import(`data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`)
+const { advancePlayback, minimumWatchSeconds, playbackSample } = await loadSource('api/playback-tracker.ts')
 
 test('view thresholds cover short medium and long clips', () => {
   assert.deepEqual([2, 10, 45, 120].map(minimumWatchSeconds), [2, 3, 5, 8])

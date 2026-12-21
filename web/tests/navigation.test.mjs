@@ -1,14 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
-import ts from 'typescript'
+import { loadSource } from './load-source.mjs'
 
-const source = await readFile(new URL('../src/site/navigation.ts', import.meta.url), 'utf8')
-const { outputText } = ts.transpileModule(source, {
-  compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 }
-})
-const { readRoute, videoPath, emptyFilters, searchPath, clock } =
-  await import('data:text/javascript;base64,' + Buffer.from(outputText).toString('base64'))
+const { readRoute, videoPath, emptyFilters, searchPath, clock } = await loadSource('site/navigation.ts')
 const route = path => readRoute(new URL(path, 'https://test.invalid'))
 
 test('video and Shorts URLs contain only ID and an optional playback time', () => {

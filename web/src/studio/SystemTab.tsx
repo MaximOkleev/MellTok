@@ -1,0 +1,55 @@
+import { formatStatDuration, formatBytes } from './format'
+import { type StudioModel } from './useStudio'
+
+export function SystemTab({ busy, systemDiagnostics, loadSystemDiagnostics }: StudioModel['system']) {
+  return (
+    <div className="content-tab-panel">
+      <div className="content-section-title">
+        <strong>Состояние системы</strong>
+        <button className="btn btn-secondary" type="button" onClick={() => void loadSystemDiagnostics()} disabled={busy}>Обновить</button>
+      </div>
+      <div className="system-health-grid">
+        {(['backend', 'database', 'importer', 'ollama'] as const).map((name) => (
+            <div key={name} className={`system-health-card status-${systemDiagnostics?.[name].status?.toLowerCase() ?? 'unknown'}`}>
+              <span>{name}</span>
+              <strong>{systemDiagnostics?.[name].status ?? '—'}</strong>
+              <small>{systemDiagnostics?.[name].message || 'Без ошибок'}</small>
+            </div>
+        ))}
+      </div>
+      <div className="content-stats-grid stats-grid-extra">
+        <div><span>Свободно</span><strong>{formatBytes(systemDiagnostics?.storage.usableBytes)}</strong></div>
+        <div><span>Объём диска</span><strong>{formatBytes(systemDiagnostics?.storage.totalBytes)}</strong></div>
+        <div><span>Лимит хранилища</span><strong>{formatBytes(systemDiagnostics?.storage.configuredMaxBytes || systemDiagnostics?.storage.totalBytes)}</strong></div>
+        <div><span>Файлов</span><strong>{systemDiagnostics?.storage.fileCount ?? '—'}</strong></div>
+        <div><span>Видео в БД</span><strong>{systemDiagnostics?.storage.databaseVideoCount ?? '—'}</strong></div>
+        <div><span>Файлы без БД</span><strong>{systemDiagnostics?.storage.orphanFiles ?? '—'}</strong></div>
+        <div><span>Записи без файлов</span><strong>{systemDiagnostics?.storage.missingFiles ?? '—'}</strong></div>
+      </div>
+      <div className="content-hint">{systemDiagnostics?.storage.directory || 'Каталог хранилища ещё не проверен.'}</div>
+
+      <div className="content-section-title">
+        <strong>Наблюдаемость</strong>
+        <span>Prometheus: /actuator/prometheus</span>
+      </div>
+      <div className="content-stats-grid stats-grid-extra">
+        <div><span>Средний импорт</span><strong>{formatStatDuration(systemDiagnostics?.observability.avgImportSeconds)}</strong></div>
+        <div><span>Средний FFmpeg</span><strong>{formatStatDuration(systemDiagnostics?.observability.avgFfmpegSeconds)}</strong></div>
+        <div><span>Средний AI</span><strong>{formatStatDuration(systemDiagnostics?.observability.avgAiSeconds)}</strong></div>
+        <div><span>Прирост диска / день</span><strong>{formatBytes(systemDiagnostics?.observability.diskFillBytesPerDay)}</strong></div>
+        <div><span>Диск закончится</span><strong>{systemDiagnostics?.observability.storageExhaustionDate ?? 'Нет данных'}</strong></div>
+        <div><span>HTTP ошибок</span><strong>{systemDiagnostics?.observability.frequentErrors.reduce((sum, item) => sum + item.total, 0) ?? '—'}</strong></div>
+      </div>
+      <div className="top-stat-box">
+        <strong>Частые ошибки</strong>
+        {(systemDiagnostics?.observability.frequentErrors ?? []).map((item) => (
+            <div key={item.name} className="analytics-row">
+              <span>{item.name}</span>
+              <b>{item.total}</b>
+            </div>
+        ))}
+        {(systemDiagnostics?.observability.frequentErrors ?? []).length === 0 && <p>Пока нет ошибок.</p>}
+      </div>
+    </div>
+  )
+}

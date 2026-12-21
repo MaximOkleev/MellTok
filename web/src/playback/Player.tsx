@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { Check, Expand, Gauge, LoaderCircle, Maximize, Minimize, Pause, PictureInPicture2, Play, RotateCcw, Shrink, SkipForward, Volume1, Volume2, VolumeX } from 'lucide-react'
 import { playbackRates } from '../api/player-settings'
-import { clock } from './navigation'
+import { clock } from '../site/navigation'
 import { AppleButton } from '../ui/Appearance'
 import { PlayLens, useGlass } from '../ui/Glass'
 
