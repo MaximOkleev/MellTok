@@ -1,3 +1,4 @@
+import { rememberRecent } from './preload'
 import React, { useEffect, useRef, useState, type RefObject } from 'react'
 import { type FeedMode } from '../site/navigation'
 import { acknowledgeProgress, enqueueProgress, readProgressQueue, type ProgressQueueItem } from '../api/progress-queue'
@@ -10,8 +11,8 @@ import { type Setter } from '../app/types'
 import { readAuth } from '../api/session'
 import { type NetworkStatus, api } from '../api/request'
 
-function queuedProgress(token = readAuth()?.token): ProgressQueueItem[] {
-  return readProgressQueue(localStorage, token)
+function queuedProgress(sessionKey = readAuth()?.sessionKey): ProgressQueueItem[] {
+  return readProgressQueue(localStorage, sessionKey)
 }
 
 type Options = {
@@ -23,14 +24,14 @@ type Options = {
   setShortsFullscreen: Setter<boolean>
   videoRef: RefObject<HTMLVideoElement | null>
   selectedVideoRef: RefObject<Video | null>
-  authTokenRef: RefObject<string | undefined>
+  sessionKeyRef: RefObject<string | undefined>
   feedModeRef: RefObject<FeedMode>
   shortsModeRef: RefObject<boolean>
 }
 
 export function usePlayback({
   auth, setVideos, setMessage, setError, shortsMode, setShortsFullscreen, videoRef,
-  selectedVideoRef, authTokenRef, feedModeRef, shortsModeRef
+  selectedVideoRef, sessionKeyRef, feedModeRef, shortsModeRef
 }: Options) {
   const [networkStatus, setNetworkStatus] = useState<NetworkStatus>(() => ({
     online: navigator.onLine,
@@ -56,8 +57,8 @@ export function usePlayback({
     clearSamples()
     progressPayloadRef.current.clear()
     progressSaveAtRef.current.clear()
-    if (auth?.token && navigator.onLine) void syncQueuedProgress()
-  }, [auth?.token])
+    if (auth?.sessionKey && navigator.onLine) void syncQueuedProgress()
+  }, [auth?.sessionKey])
 
   useEffect(() => {
     const handleOnline = (): void => {
@@ -87,8 +88,8 @@ export function usePlayback({
     const flushProgress = (): void => {
       const player = videoRef.current
       const video = selectedVideoRef.current
-      const token = authTokenRef.current
-      if (!player || !video || !token || player.currentTime <= 0) return
+      const sessionKey = sessionKeyRef.current
+      if (!player || !video || !sessionKey || player.currentTime <= 0) return
 
       const positionSec = Math.max(0, Math.floor(player.currentTime))
       const durationSec = Number.isFinite(player.duration) && player.duration > 0
@@ -101,7 +102,7 @@ export function usePlayback({
         method: 'POST',
         body: JSON.stringify({ positionSec, durationSec, watchedSec }),
         keepalive: true
-      }, token).catch(() => undefined)
+      }, sessionKey).catch(() => undefined)
     }
 
     const handleVisibilityChange = (): void => {
@@ -130,9 +131,9 @@ export function usePlayback({
   }, [])
 
   async function syncQueuedProgress(): Promise<void> {
-    const token = authTokenRef.current
-    if (!token || progressSyncingRef.current || !navigator.onLine) return
-    const queue = queuedProgress(token)
+    const sessionKey = sessionKeyRef.current
+    if (!sessionKey || progressSyncingRef.current || !navigator.onLine) return
+    const queue = queuedProgress(sessionKey)
     if (queue.length === 0) {
       setNetworkStatus((current) => current.online ? { ...current, retrying: false, message: '' } : current)
       return
@@ -142,17 +143,17 @@ export function usePlayback({
     setNetworkStatus({ online: true, retrying: true, message: 'Повторная попытка...' })
     try {
       for (const item of queue) {
-        if (authTokenRef.current !== token) return
-        const current = queuedProgress(token).find((row) => row.videoId === item.videoId)
+        if (sessionKeyRef.current !== sessionKey) return
+        const current = queuedProgress(sessionKey).find((row) => row.videoId === item.videoId)
         if (current?.revision !== item.revision) continue
         try {
-          await saveVideoProgressRequest(item.videoId, token, item.positionSec, item.durationSec, item.watchedSec ?? null)
+          await saveVideoProgressRequest(item.videoId, sessionKey, item.positionSec, item.durationSec, item.watchedSec ?? null)
         } catch (err) {
           // Deleted/unavailable videos must not block every later queue item.
           if (!isApiError(err) || ![400, 403, 404].includes(err.status)) throw err
         }
-        acknowledgeProgress(localStorage, token, item)
-        if (authTokenRef.current !== token) return
+        acknowledgeProgress(localStorage, sessionKey, item)
+        if (sessionKeyRef.current !== sessionKey) return
       }
       setNetworkStatus({ online: true, retrying: false, message: 'Прогресс синхронизирован' })
       window.setTimeout(() => {
@@ -164,7 +165,7 @@ export function usePlayback({
       setNetworkStatus({ online: navigator.onLine, retrying: false, message: navigator.onLine ? 'Видео временно недоступно' : 'Соединение потеряно' })
     } finally {
       progressSyncingRef.current = false
-      if (authTokenRef.current && authTokenRef.current !== token) void syncQueuedProgress()
+      if (sessionKeyRef.current && sessionKeyRef.current !== sessionKey) void syncQueuedProgress()
     }
   }
 
@@ -174,8 +175,8 @@ export function usePlayback({
       duration: number | null,
       force = false
   ): Promise<void> {
-    const token = authTokenRef.current
-    if (!token || !Number.isFinite(position) || position <= 0) return
+    const sessionKey = sessionKeyRef.current
+    if (!sessionKey || !Number.isFinite(position) || position <= 0) return
 
     const positionSec = Math.max(0, Math.floor(position))
     const durationSec = duration != null && Number.isFinite(duration) && duration > 0
@@ -192,21 +193,21 @@ export function usePlayback({
     if (!force && now - previousSaveAt < 5000) return
     if (force && progressPayloadRef.current.get(videoId) === payloadKey) return
 
-    progressSaveAtRef.current.set(videoId, now)
-    progressPayloadRef.current.set(videoId, payloadKey)
+    rememberRecent(progressSaveAtRef.current, videoId, now)
+    rememberRecent(progressPayloadRef.current, videoId, payloadKey)
 
     const queueItem = { videoId, positionSec, durationSec, watchedSec, updatedAt: now, revision: `${now}-${Math.random()}` }
-    const queued = enqueueProgress(localStorage, token, queueItem)
+    const queued = enqueueProgress(localStorage, sessionKey, queueItem)
     if (!navigator.onLine) {
       setNetworkStatus({ online: false, retrying: false, message: queued ? 'Соединение потеряно. Прогресс сохранён локально.' : 'Не удалось сохранить прогресс: сеть и локальное хранилище недоступны.' })
       return
     }
 
     try {
-      const updated = await saveVideoProgressRequest(videoId, token, positionSec, durationSec, watchedSec)
-      acknowledgeProgress(localStorage, token, queueItem)
-      if (authTokenRef.current !== token) return
-      watchedSecondsRef.current.set(videoId, Math.max(watchedSec, updated.watchedSec ?? 0))
+      const updated = await saveVideoProgressRequest(videoId, sessionKey, positionSec, durationSec, watchedSec)
+      acknowledgeProgress(localStorage, sessionKey, queueItem)
+      if (sessionKeyRef.current !== sessionKey) return
+      rememberRecent(watchedSecondsRef.current, videoId, Math.max(watchedSec, updated.watchedSec ?? 0))
 
       setVideos((current) => {
         if (feedModeRef.current === 'continue' && updated.completed) {
@@ -219,9 +220,9 @@ export function usePlayback({
       })
     } catch (err) {
       if (isApiError(err) && [400, 403, 404].includes(err.status)) {
-        acknowledgeProgress(localStorage, token, queueItem)
+        acknowledgeProgress(localStorage, sessionKey, queueItem)
       }
-      if (authTokenRef.current !== token) return
+      if (sessionKeyRef.current !== sessionKey) return
       progressPayloadRef.current.delete(videoId)
       if (force) {
         setMessage('Продолжить с места остановки можно будет после восстановления сети.')
@@ -236,26 +237,27 @@ export function usePlayback({
   function beginPlaybackTracking(player: HTMLVideoElement): void {
     const video = selectedVideoRef.current
     if (document.visibilityState === 'hidden') return
-    if (!video || !authTokenRef.current) return
+    if (!video || !sessionKeyRef.current) return
     if (!watchedSecondsRef.current.has(video.id)) {
-      watchedSecondsRef.current.set(video.id, video.watchedSec ?? 0)
+      rememberRecent(watchedSecondsRef.current, video.id, video.watchedSec ?? 0)
     }
-    playbackSamplesRef.current.set(video.id, playbackSample(player.currentTime))
+    rememberRecent(playbackSamplesRef.current, video.id, playbackSample(player.currentTime))
   }
 
   function trackPlayback(videoId: number, player: HTMLVideoElement): { before: number; after: number } {
+    if (!sessionKeyRef.current) return { before: 0, after: 0 }
     const previous = playbackSamplesRef.current.get(videoId)
     const advanced = advancePlayback(previous, player.currentTime, performance.now(), player.playbackRate)
-    playbackSamplesRef.current.set(videoId, advanced.sample)
+    rememberRecent(playbackSamplesRef.current, videoId, advanced.sample)
     const baseline = watchedSecondsRef.current.get(videoId) ?? selectedVideoRef.current?.watchedSec ?? 0
     if (advanced.watchedDeltaSec <= 0) return { before: baseline, after: baseline }
     const after = baseline + advanced.watchedDeltaSec
-    watchedSecondsRef.current.set(videoId, after)
+    rememberRecent(watchedSecondsRef.current, videoId, after)
     return { before: baseline, after }
   }
 
   function resetPlaybackAfterSeek(videoId: number, player: HTMLVideoElement): void {
-    playbackSamplesRef.current.set(videoId, playbackSample(player.currentTime))
+    if (sessionKeyRef.current) rememberRecent(playbackSamplesRef.current, videoId, playbackSample(player.currentTime))
   }
 
   function flushCurrentVideo(): void {

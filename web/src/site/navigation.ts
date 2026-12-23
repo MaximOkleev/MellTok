@@ -1,11 +1,11 @@
-export type FeedMode = 'feed' | 'recommended' | 'popular' | 'latest' | 'favorites' | 'history' | 'continue' | 'search'
+export type FeedMode = 'feed' | 'recommended' | 'popular' | 'latest' | 'favorites' | 'history' | 'continue' | 'search' | 'collection'
 export type Filters = { q: string; tag: string; category: string; sort: string }
 export const emptyFilters: Filters = { q: '', tag: '', category: '', sort: 'relevance' }
 export const adminTabs = ['filters','editor','telegram','ai','stats','system','users','reports'] as const
 export type AdminTab = typeof adminTabs[number]
 export const titles: Record<FeedMode,string> = {
   feed:'Для тебя', recommended:'Для тебя', popular:'Популярное', latest:'Новое',
-  favorites:'Избранное', history:'История', continue:'Продолжить', search:'Поиск'
+  collection:'Коллекция', favorites:'Избранное', history:'История', continue:'Продолжить', search:'Поиск'
 }
 export function searchPath(filters: Filters) {
   const params = new URLSearchParams()
@@ -30,12 +30,15 @@ export function readRoute(url: URL) {
   if (path === '/admin' || path.startsWith('/admin/')) {
     return {kind:'admin', tab:adminTabs.find(tab => path === '/admin/' + tab) ?? 'filters'} as const
   }
+  const collection = /^\/collections\/([1-9]\d*)$/.exec(path)
+  if (collection && Number.isSafeInteger(Number(collection[1]))) return {kind:'collection',id:Number(collection[1])} as const
+  if (path === '/collections' || path === '/interests') return {kind:'personal',dialog:path==='/collections'?'collections':'interests'} as const
   if (path === '/settings') return {kind:'settings'} as const
   if (path === '/search') {
     const param = (key: string) => url.searchParams.get(key)?.trim() ?? ''
     const sort = param('sort')
     return {kind:'search', filters:{q:param('q'), category:param('category'), tag:param('tag'),
-      sort:['views','likes','oldest','rating'].includes(sort) ? sort : 'relevance'}} as const
+      sort:['latest','views','likes','oldest','rating'].includes(sort) ? sort : 'relevance'}} as const
   }
   const section = (['popular','latest','continue','favorites','history'] as const).find(item => path === '/' + item)
   if (section) return {kind:'section', section} as const

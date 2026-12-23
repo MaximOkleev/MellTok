@@ -11,7 +11,7 @@ import org.springframework.transaction.annotation.Transactional
 @SpringBootTest
 @Transactional
 class LikeIntegrationTest @Autowired constructor(
-    private val service: VideoService,
+    private val videoInteraction: VideoInteractionService,
     private val videos: VideoRepository,
     private val users: UserRepository,
     private val likes: VideoLikeRepository,
@@ -24,17 +24,17 @@ class LikeIntegrationTest @Autowired constructor(
         val video = videos.saveAndFlush(Video(category = "test-category", tags = "test-tag", likes = 1))
         val id = video.id!!
         likes.save(VideoLike(userId = other.id, videoId = id))
-        val added = service.like(id, user)
+        val added = videoInteraction.like(id, user)
         assertTrue(added.likedByMe)
         assertEquals(2L, added.likes)
-        val removed = service.like(id, user)
+        val removed = videoInteraction.like(id, user)
         assertFalse(removed.likedByMe)
         assertEquals(1L, removed.likes)
         assertFalse(likes.existsByUserIdAndVideoId(user.id, id))
         assertTrue(likes.existsByUserIdAndVideoId(other.id, id))
         assertEquals(0, preferences.findByUserIdAndTypeAndValueIgnoreCase(user.id, PreferenceType.CATEGORY, "test-category")!!.score)
         assertEquals(0, preferences.findByUserIdAndTypeAndValueIgnoreCase(user.id, PreferenceType.TAG, "test-tag")!!.score)
-        val restored = service.like(id, user)
+        val restored = videoInteraction.like(id, user)
         assertTrue(restored.likedByMe)
         assertEquals(2L, restored.likes)
     }

@@ -84,10 +84,10 @@ export function Queue({videos,id,durations,list,auto,toggle,select,scroll,childr
 }
 
 interface DetailsProps {
-  video:VideoDto; mode:FeedMode; admin:boolean; like:()=>void; save:()=>void; share:()=>void
+  collect:()=>void; video:VideoDto; mode:FeedMode; admin:boolean; like:()=>void; save:()=>void; share:()=>void
   filter:(key:'category'|'tag',value:string)=>void; report:()=>void; hide:()=>void; remove:()=>void; edit:()=>void; destroy:()=>void
 }
-export function Details({video:v,mode,admin,like,save,share,filter,report,hide,remove,edit,destroy}:DetailsProps){
+export function Details({collect,video:v,mode,admin,like,save,share,filter,report,hide,remove,edit,destroy}:DetailsProps){
   const [expanded,setExpanded]=useState(false)
   const title=caption(v)
   const long=title.length>124
@@ -102,6 +102,7 @@ export function Details({video:v,mode,admin,like,save,share,filter,report,hide,r
       <div className="reactions">
         <AppleButton aria-label="Лайк" aria-pressed={!!v.likedByMe} onClick={like}><Heart fill={v.likedByMe?'currentColor':'none'}/>{count(v.likes)}</AppleButton>
         <AppleButton aria-label="В избранное" title="В избранное" aria-pressed={!!v.favoriteByMe} onClick={save}><Bookmark fill={v.favoriteByMe?'currentColor':'none'}/><span>{v.favoriteByMe?'В избранном':'В избранное'}</span></AppleButton>
+        <AppleButton aria-label="В коллекцию" title="В коллекцию" onClick={collect}><ListVideo/></AppleButton>
         {canShare(v)&&<AppleButton aria-label="Поделиться" title="Поделиться" onClick={share}><Share2/><span>Поделиться</span></AppleButton>}
         <GlassMenu label="Другие действия" trigger={<Ellipsis/>}>
             <button onClick={hide}><ThumbsDown/>Не интересно</button>

@@ -9,20 +9,13 @@ export type ProgressQueueItem = {
 
 type QueueStorage = Pick<Storage, 'getItem' | 'setItem'>
 
-// This only chooses a local namespace. The backend still authenticates the JWT.
-export function progressQueueKey(token?: string): string | null {
-  try {
-    if (!token) return null
-    const body = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')
-    const { userId } = JSON.parse(atob(body))
-    return Number.isSafeInteger(userId) && userId > 0 ? `melltok_progress_queue:v2:${userId}` : null
-  } catch {
-    return null
-  }
+export function progressQueueKey(sessionKey?: string): string | null {
+  const id = sessionKey?.match(/^(\d+):\d+$/)?.[1]
+  return id && Number.isSafeInteger(Number(id)) && Number(id) > 0 ? `melltok_progress_queue:v2:${id}` : null
 }
 
-export function readProgressQueue(storage: QueueStorage, token?: string): ProgressQueueItem[] {
-  const key = progressQueueKey(token)
+export function readProgressQueue(storage: QueueStorage, sessionKey?: string): ProgressQueueItem[] {
+  const key = progressQueueKey(sessionKey)
   if (!key) return []
   try {
     const items: unknown = JSON.parse(storage.getItem(key) || '[]')
@@ -39,19 +32,19 @@ export function readProgressQueue(storage: QueueStorage, token?: string): Progre
   }
 }
 
-export function enqueueProgress(storage: QueueStorage, token: string, item: ProgressQueueItem): boolean {
-  const key = progressQueueKey(token)
+export function enqueueProgress(storage: QueueStorage, sessionKey: string, item: ProgressQueueItem): boolean {
+  const key = progressQueueKey(sessionKey)
   if (!key) return false
-  const queue = readProgressQueue(storage, token)
+  const queue = readProgressQueue(storage, sessionKey)
   if (queue.some((row) => row.videoId === item.videoId && row.updatedAt > item.updatedAt)) return true
   return writeQueue(storage, key, [...queue.filter((row) => row.videoId !== item.videoId), item].slice(-200))
 }
 
-export function acknowledgeProgress(storage: QueueStorage, token: string, item: ProgressQueueItem): boolean {
-  const key = progressQueueKey(token)
+export function acknowledgeProgress(storage: QueueStorage, sessionKey: string, item: ProgressQueueItem): boolean {
+  const key = progressQueueKey(sessionKey)
   if (!key) return false
   // Re-read: a newer position or a different video may have been queued in flight.
-  const queue = readProgressQueue(storage, token)
+  const queue = readProgressQueue(storage, sessionKey)
   return writeQueue(storage, key, queue.filter((row) =>
     row.videoId !== item.videoId || row.revision !== item.revision
   ))

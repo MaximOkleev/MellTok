@@ -26,6 +26,10 @@ class OpenApiConfig {
         )
         .components(
             Components().addSecuritySchemes(
+                "cookieAuth",
+                SecurityScheme().type(SecurityScheme.Type.APIKEY).`in`(SecurityScheme.In.COOKIE).name("melltok_session")
+                    .description("For unsafe methods send X-MellTok-Request: 1.")
+            ).addSecuritySchemes(
                 "bearerAuth",
                 SecurityScheme()
                     .type(SecurityScheme.Type.HTTP)
@@ -33,6 +37,7 @@ class OpenApiConfig {
                     .bearerFormat("JWT")
             )
         )
+        .addSecurityItem(SecurityRequirement().addList("cookieAuth"))
         .addSecurityItem(SecurityRequirement().addList("bearerAuth"))
 
     @Bean
@@ -45,6 +50,7 @@ class OpenApiConfig {
 
         openApi.paths.orEmpty().forEach { (path, pathItem) ->
             pathItem.readOperations().forEach { operation ->
+                operation.addSecurityItem(SecurityRequirement().addList("cookieAuth"))
                 operation.addSecurityItem(SecurityRequirement().addList("bearerAuth"))
                 val responses = operation.responses
                 responses.addApiResponse("400", ApiResponse().description("Некорректный запрос").content(errorContent))

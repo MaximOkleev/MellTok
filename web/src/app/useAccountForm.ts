@@ -9,7 +9,7 @@ import { saveAuth } from '../api/session'
 type Options = {
   auth: Auth | null
   setAuth: Setter<Auth | null>
-  authTokenRef: RefObject<string | undefined>
+  sessionKeyRef: RefObject<string | undefined>
   busy: boolean
   setBusy: Setter<boolean>
   setMessage: Setter<string>
@@ -22,7 +22,7 @@ type Options = {
 }
 
 export function useAccountForm({
-  auth, setAuth, authTokenRef, busy, setBusy, setMessage, setError, setDialog, searchTimerRef,
+  auth, setAuth, sessionKeyRef, busy, setBusy, setMessage, setError, setDialog, searchTimerRef,
   leaveSection, logout, onSignedIn
 }: Options) {
   const [mode, setMode] = useState<'login' | 'register'>('login')
@@ -58,15 +58,15 @@ export function useAccountForm({
   }
 
   async function deleteMyAccount(): Promise<void> {
-    if (!auth?.token || busy) return
+    if (!auth?.sessionKey || busy) return
     if (!window.confirm('Удалить свой аккаунт навсегда? История, избранное и настройки будут удалены. Отменить это действие нельзя.')) return
-    const token = auth.token
+    const sessionKey = auth.sessionKey
     setBusy(true)
     setError('')
     try {
-      await deleteOwnAccount(token)
-      if (authTokenRef.current !== token) return
-      authTokenRef.current = undefined
+      await deleteOwnAccount(sessionKey)
+      if (sessionKeyRef.current !== sessionKey) return
+      sessionKeyRef.current = undefined
       logout()
       setMessage('Ваш аккаунт удалён.')
     } catch (err) {
@@ -79,7 +79,7 @@ export function useAccountForm({
   }
 
   async function changePassword(): Promise<void> {
-    if (!auth?.token) {
+    if (!auth?.sessionKey) {
       setError('Сначала войдите.')
       return
     }
@@ -89,7 +89,7 @@ export function useAccountForm({
     setMessage('')
 
     try {
-      const nextAuth = await changeUserPassword(auth.token, oldPassword, newPassword)
+      const nextAuth = await changeUserPassword(auth.sessionKey, oldPassword, newPassword)
       setAuth(nextAuth)
       saveAuth(nextAuth)
       setOldPassword('')

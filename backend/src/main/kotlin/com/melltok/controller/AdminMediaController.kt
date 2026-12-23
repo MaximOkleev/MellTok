@@ -1,7 +1,7 @@
 package com.melltok.controller
 
 import com.melltok.service.AdminMediaGrantService
-import com.melltok.service.VideoService
+import com.melltok.service.VideoMediaService
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.tags.Tag
 import org.springframework.core.io.Resource
@@ -18,7 +18,7 @@ import org.springframework.web.bind.annotation.RestController
 @RestController
 @RequestMapping("/api/admin/media")
 class AdminMediaController(
-    private val videoService: VideoService,
+    private val videoMedia: VideoMediaService,
     private val grants: AdminMediaGrantService,
     private val responses: MediaResponseFactory
 ) {
@@ -26,21 +26,21 @@ class AdminMediaController(
     @GetMapping("/{id}/preview")
     fun preview(@PathVariable id: Long, @RequestParam(required = false) grant: String?): ResponseEntity<Resource> {
         grants.requireValid(grant, id)
-        return responses.image(videoService.adminPreview(id), privateContent = true)
+        return responses.image(videoMedia.adminPreview(id), privateContent = true)
     }
 
     @Operation(summary = "Получить административный лист миниатюр", operationId = "getAdminVideoThumbnailSheet")
     @GetMapping("/{id}/thumbnail-sheet")
     fun thumbnailSheet(@PathVariable id: Long, @RequestParam(required = false) grant: String?): ResponseEntity<Resource> {
         grants.requireValid(grant, id)
-        return responses.image(videoService.adminThumbnailSheet(id), privateContent = true)
+        return responses.image(videoMedia.adminThumbnailSheet(id), privateContent = true)
     }
 
     @Operation(summary = "Получить административный видеофайл", operationId = "getAdminVideoFile")
     @GetMapping("/{id}/file", headers = ["!Range"])
     fun file(@PathVariable id: Long, @RequestParam(required = false) grant: String?): ResponseEntity<Resource> {
         grants.requireValid(grant, id)
-        return responses.file(videoService.adminFile(id), privateContent = true)
+        return responses.file(videoMedia.adminFile(id), privateContent = true)
     }
 
     @Operation(summary = "Получить фрагмент административного видеофайла", operationId = "getAdminVideoFileRange")
@@ -51,6 +51,6 @@ class AdminMediaController(
         @RequestHeader(HttpHeaders.RANGE) rangeHeader: String
     ): ResponseEntity<Resource> {
         grants.requireValid(grant, id)
-        return responses.fileRange(videoService.adminFile(id), rangeHeader, privateContent = true)
+        return responses.fileRange(videoMedia.adminFile(id), rangeHeader, privateContent = true)
     }
 }

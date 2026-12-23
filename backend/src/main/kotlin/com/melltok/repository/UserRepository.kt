@@ -7,6 +7,10 @@ import org.springframework.data.repository.query.Param
 import java.time.Instant
 
 interface UserRepository : JpaRepository<User, Long> {
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("select u from User u where u.id = :id")
+    fun lockAccount(@Param("id") id: Long): User?
+
     fun findByUsername(username: String): User?
     fun existsByUsername(username: String): Boolean
     fun countByRole(role: com.melltok.model.UserRole): Long

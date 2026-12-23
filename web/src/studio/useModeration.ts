@@ -21,14 +21,14 @@ type Options = {
   setError: Setter<string>
   adminActive: RefObject<boolean>
   setAdminPreview: Setter<Video | null>
-  authTokenRef: RefObject<string | undefined>
+  sessionKeyRef: RefObject<string | undefined>
   logout: () => void
-  loadStats: (token?: string) => Promise<void>
+  loadStats: (sessionKey?: string) => Promise<void>
 }
 
 export function useModeration({
   auth, setVideos, setSelectedId, setBusy, setMessage, setError, adminActive, setAdminPreview,
-  authTokenRef, logout, loadStats
+  sessionKeyRef, logout, loadStats
 }: Options) {
   const [adminUsers, setAdminUsers] = useState<AdminUser[]>([])
   const [userSearch, setUserSearch] = useState('')
@@ -44,13 +44,13 @@ export function useModeration({
   )
 
   async function loadReports(): Promise<void> {
-    if (!auth?.token || auth.role !== 'ADMIN') return
+    if (!auth?.sessionKey || auth.role !== 'ADMIN') return
 
     setBusy(true)
     setError('')
 
     try {
-      const reports = await getVideoReports(auth.token)
+      const reports = await getVideoReports(auth.sessionKey)
       setAdminReports(Array.isArray(reports) ? reports : [])
     } catch (err) {
       setError(getUserErrorMessage(err, 'Не удалось загрузить жалобы'))
@@ -60,13 +60,13 @@ export function useModeration({
   }
 
   async function closeReport(reportId: number): Promise<void> {
-    if (!auth?.token || auth.role !== 'ADMIN') return
+    if (!auth?.sessionKey || auth.role !== 'ADMIN') return
 
     try {
-      await resolveVideoReport(reportId, auth.token, 'close')
+      await resolveVideoReport(reportId, auth.sessionKey, 'close')
 
       setAdminReports((current) => current.filter((report) => report.id !== reportId))
-      await loadStats(auth.token)
+      await loadStats(auth.sessionKey)
     } catch (err) {
       setError(getUserErrorMessage(err, 'Не удалось закрыть жалобу'))
     }
@@ -79,9 +79,9 @@ export function useModeration({
     setMessage('')
 
     try {
-      if (!auth?.token || auth.role !== 'ADMIN') return
-      const video = await getAdminMediaVideo(auth.token, videoId)
-      if(authTokenRef.current===auth.token && adminActive.current)setAdminPreview(video)
+      if (!auth?.sessionKey || auth.role !== 'ADMIN') return
+      const video = await getAdminMediaVideo(auth.sessionKey, videoId)
+      if(sessionKeyRef.current===auth.sessionKey && adminActive.current)setAdminPreview(video)
     } catch (err) {
       setError(getUserErrorMessage(err, 'Не удалось открыть видео из жалобы'))
     } finally {
@@ -90,23 +90,23 @@ export function useModeration({
   }
 
   async function restoreReportedVideo(report: VideoReport): Promise<void> {
-    if (!auth?.token || auth.role !== 'ADMIN') return
+    if (!auth?.sessionKey || auth.role !== 'ADMIN') return
     const ok = window.confirm(`Вернуть видео #${report.videoId} в публичную ленту и отклонить все открытые жалобы на него?`)
     if (!ok) return
 
     try {
-      await restoreReportedVideoRequest(report.id, auth.token)
+      await restoreReportedVideoRequest(report.id, auth.sessionKey)
       setAdminReports((current) => current.filter((item) => item.videoId !== report.videoId))
       setVideos((current) => current.map((video) => video.id === report.videoId ? { ...video, status: 'ACTIVE' } : video))
       setMessage(`Видео #${report.videoId} возвращено в ленту.`)
-      await loadStats(auth.token)
+      await loadStats(auth.sessionKey)
     } catch (err) {
       setError(getUserErrorMessage(err, 'Не удалось вернуть видео в ленту'))
     }
   }
 
   async function deleteReportedVideo(report: VideoReport): Promise<void> {
-    if (!auth?.token || auth.role !== 'ADMIN') return
+    if (!auth?.sessionKey || auth.role !== 'ADMIN') return
 
     const ok = window.confirm(`Удалить видео #${report.videoId} и закрыть жалобу?`)
     if (!ok) return
@@ -116,14 +116,14 @@ export function useModeration({
     setMessage('')
 
     try {
-      await deleteVideoRequest(auth.token, report.videoId)
+      await deleteVideoRequest(auth.sessionKey, report.videoId)
 
       // Deletion removes all reports for this video on the backend.
       setAdminReports((current) => current.filter((item) => item.videoId !== report.videoId))
       setVideos((current) => current.filter((video) => video.id !== report.videoId))
       setSelectedId((current) => current === report.videoId ? null : current)
 
-      await loadStats(auth.token)
+      await loadStats(auth.sessionKey)
       setMessage('Видео и связанные жалобы удалены.')
     } catch (err) {
       setError(getUserErrorMessage(err, 'Не удалось удалить видео из жалобы'))
@@ -133,13 +133,13 @@ export function useModeration({
   }
 
   async function loadUsers(): Promise<void> {
-    if (!auth?.token || auth.role !== 'ADMIN') return
+    if (!auth?.sessionKey || auth.role !== 'ADMIN') return
 
     setBusy(true)
     setError('')
 
     try {
-      const users = await getAdminUsers(auth.token) as AdminUser[]
+      const users = await getAdminUsers(auth.sessionKey) as AdminUser[]
       setAdminUsers(users)
     } catch (err) {
       setError(getUserErrorMessage(err, 'Не удалось загрузить пользователей'))
@@ -149,10 +149,10 @@ export function useModeration({
   }
 
   async function updateUserRole(userId: number, role: Role): Promise<void> {
-    if (!auth?.token || auth.role !== 'ADMIN') return
+    if (!auth?.sessionKey || auth.role !== 'ADMIN') return
 
     try {
-      const updated = await updateUserRoleRequest(auth.token, userId, role) as AdminUser
+      const updated = await updateUserRoleRequest(auth.sessionKey, userId, role) as AdminUser
       setAdminUsers((current) =>
           current.map((user) => (user.id === updated.id ? updated : user))
       )
@@ -162,23 +162,23 @@ export function useModeration({
   }
 
   async function deleteUser(userId: number): Promise<void> {
-    if (!auth?.token || auth.role !== 'ADMIN') return
+    if (!auth?.sessionKey || auth.role !== 'ADMIN') return
 
     const ok = window.confirm('Удалить пользователя?')
     if (!ok) return
 
     try {
       const deletingSelf = adminUsers.find((user) => user.id === userId)?.username === auth.username
-      await deleteUserRequest(auth.token, userId)
+      await deleteUserRequest(auth.sessionKey, userId)
       if (deletingSelf) {
-        authTokenRef.current = undefined
+        sessionKeyRef.current = undefined
         logout()
         setMessage('Ваш аккаунт удалён.')
         return
       }
 
       setAdminUsers((current) => current.filter((user) => user.id !== userId))
-      await loadStats(auth.token)
+      await loadStats(auth.sessionKey)
     } catch (err) {
       setError(getUserErrorMessage(err, 'Не удалось удалить пользователя'))
     }

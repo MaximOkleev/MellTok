@@ -1,8 +1,9 @@
-import React, { useEffect, useMemo, useRef, type ReactNode, type RefObject } from 'react'
+import React, { useEffect, useRef, type ReactNode, type RefObject } from 'react'
 import {
-  Bookmark, ChevronLeft, ChevronRight, Flag, Heart, Maximize, Minimize, Pause, Play, Share2,
+  ListVideo, Bookmark, ChevronLeft, ChevronRight, Flag, Heart, Maximize, Minimize, Pause, Play, Share2,
   ThumbsDown
 } from 'lucide-react'
+import { useVideoWindow, VideoSlot } from './VideoSlot'
 import { AppleButton } from '../ui/Appearance'
 import { PlayLens, useGlass } from '../ui/Glass'
 import { minimumWatchSeconds } from '../api/playback-tracker'
@@ -18,6 +19,7 @@ type Props = {
   shortsPausedByUser: boolean
   setShortsPausedByUser: Setter<boolean>
   videoRef: RefObject<HTMLVideoElement | null>
+  collect: () => void
   share: () => void
   restoreTime: (player: HTMLVideoElement, id: number) => boolean
   navigate: (path: string, replace?: boolean) => void
@@ -29,7 +31,7 @@ type Props = {
 }
 
 export function Shorts({
-  busy, shortsFullscreen, shortsPausedByUser, setShortsPausedByUser, videoRef, share, restoreTime,
+  busy, shortsFullscreen, shortsPausedByUser, setShortsPausedByUser, videoRef, collect, share, restoreTime,
   navigate, emptyView, playback, actions, pausedByOverlay, feed
 }: Props) {
   const {
@@ -44,59 +46,24 @@ export function Shorts({
   const {
     likeSelected, favoriteSelected, notInterestedSelected, openReport
   } = actions
-  const shortsVideoRefs = useRef<Map<number, HTMLVideoElement>>(new Map())
+  const slots = useVideoWindow(videos, selectedIndex, videoRef)
   const shortsWheelAtRef = useRef(0)
   const shortsTouchStartRef = useRef<number | null>(null)
 
-  const shortsPreloadCount = useMemo(() => {
-    const connection = (navigator as Navigator & {
-      connection?: { saveData?: boolean; effectiveType?: string }
-    }).connection
-    if (connection?.saveData) return 1
-    if (connection?.effectiveType && /(^slow-2g$|^2g$|^3g$)/i.test(connection.effectiveType)) return 1
-    return 2
-  }, [])
-
-  const shortsWindow = useMemo(() => {
-    if (selectedIndex < 0) return []
-    const start = Math.max(0, selectedIndex - 1)
-    const end = Math.min(videos.length, selectedIndex + shortsPreloadCount + 1)
-    return videos.slice(start, end)
-  }, [videos, selectedIndex, shortsPreloadCount])
-
   useEffect(() => {
-    if (!selectedVideo || pausedByOverlay) return
-
-    shortsVideoRefs.current.forEach((player, videoId) => {
-      if (videoId === selectedVideo.id) {
-        player.playbackRate = playbackRate
-        player.volume = playerSettingsRef.current.volume
-        player.muted = playerSettingsRef.current.muted
-        if (document.visibilityState === 'hidden') {
-          player.pause()
-          return
-        }
-        if (shortsPausedByUser) {
-          player.pause()
-        } else {
-          void player.play().then(() => beginPlaybackTracking(player)).catch(error => {
-            if (error.name==='NotAllowedError' && videoRef.current===player) setShortsPausedByUser(true)
-          })
-        }
-      } else {
-        player.pause()
-      }
+    const player = videoRef.current
+    if (!player || !selectedVideo || pausedByOverlay) return
+    player.playbackRate = playbackRate
+    player.volume = playerSettingsRef.current.volume
+    player.muted = playerSettingsRef.current.muted
+    if (document.hidden || shortsPausedByUser) {
+      player.pause()
+      return
+    }
+    void player.play().catch(error => {
+      if (error.name === 'NotAllowedError' && videoRef.current === player) setShortsPausedByUser(true)
     })
   }, [selectedVideo?.id, playbackRate, shortsPausedByUser, pausedByOverlay])
-
-  useEffect(() => {
-
-    shortsWindow.forEach((video) => {
-      if (!video.previewUrl) return
-      const image = new Image()
-      image.src = mediaUrl(video.previewUrl)
-    })
-  }, [shortsWindow])
 
   function handleShortsWheel(event: React.WheelEvent<HTMLDivElement>): void {
     if (Math.abs(event.deltaY) < 28) return
@@ -144,51 +111,42 @@ export function Shorts({
           <>
             {selectedVideo.previewUrl && <img className="shorts-aura" src={mediaUrl(selectedVideo.previewUrl)} alt=""/>}
             <div className="shorts-stack">
-              {shortsWindow.map((video) => {
-                const isActive = video.id === selectedVideo.id
+              {slots.map(({ video, active: isActive, preload }) => {
                 return (
                     <article
                         key={video.id}
                         className={`shorts-item ${isActive ? 'active' : ''}`}
                         aria-hidden={!isActive}
                     >
-                      <video
-                          ref={(node) => {
-                            if (node) shortsVideoRefs.current.set(video.id, node)
-                            else shortsVideoRefs.current.delete(video.id)
-                            if (isActive) videoRef.current = node
-                          }}
-                          src={mediaUrl(video.url)}
+                      <VideoSlot
+                          video={video} active={isActive} player={videoRef} preload={preload}
                           poster={video.previewUrl ? mediaUrl(video.previewUrl) : undefined}
                           className="shorts-video"
-                          controls={isActive}
-                          muted={!isActive || playerSettingsRef.current.muted}
-                          onVolumeChange={(event) => { if (isActive) rememberVolume(event.currentTarget) }}
-                          playsInline
-                          preload={isActive ? 'auto' : 'metadata'}
-                          tabIndex={isActive ? 0 : -1}
-                          onLoadedMetadata={(event) => {
-                            const duration = Number.isFinite(event.currentTarget.duration) ? Math.round(event.currentTarget.duration) : video.durationSec || 0
-                            if(isActive) restoreTime(event.currentTarget, video.id)
-                            event.currentTarget.playbackRate = playbackRate
-                            if (duration > 0) {
-                              setLocalDurations((current) => ({ ...current, [video.id]: duration }))
+                          controls
+                          muted={playerSettingsRef.current.muted}
+                          onVolumeChange={event => rememberVolume(event.currentTarget)}
+                          onReady={node => {
+                            const duration = Number.isFinite(node.duration) ? Math.round(node.duration) : video.durationSec || 0
+                            restoreTime(node, video.id)
+                            node.playbackRate = playbackRate
+                            if (duration > 0 && duration !== video.durationSec) {
+                              setLocalDurations(current => current[video.id] === duration
+                                ? current : { ...current, [video.id]: duration })
                             }
                           }}
                           onPlay={(event) => {
-                            if (!isActive) return
                             if (document.visibilityState === 'hidden') {
                               event.currentTarget.pause()
                               return
                             }
+                            suppressShortsPauseRef.current = false
                             setShortsPausedByUser(false)
                             beginPlaybackTracking(event.currentTarget)
                           }}
                           onSeeking={(event) => {
-                            if (isActive) resetPlaybackAfterSeek(video.id, event.currentTarget)
+                            resetPlaybackAfterSeek(video.id, event.currentTarget)
                           }}
                           onTimeUpdate={(event) => {
-                            if (!isActive) return
                             if (document.visibilityState === 'hidden') return
                             const player = event.currentTarget
                             const duration = Number.isFinite(player.duration) && player.duration > 0
@@ -202,7 +160,6 @@ export function Shorts({
                             }
                           }}
                           onPause={(event) => {
-                            if (!isActive) return
                             trackPlayback(video.id, event.currentTarget)
                             if (suppressShortsPauseRef.current) {
                               suppressShortsPauseRef.current = false
@@ -217,7 +174,6 @@ export function Shorts({
                             }
                           }}
                           onEnded={(event) => {
-                            if (!isActive) return
                             if (document.visibilityState === 'hidden') return
                             trackPlayback(video.id, event.currentTarget)
                             clearPlaybackTracking(video.id)
@@ -253,6 +209,7 @@ export function Shorts({
               <AppleButton type="button" onClick={() => void favoriteSelected()} disabled={!selectedVideo} aria-pressed={!!selectedVideo.favoriteByMe} aria-label="В избранное" title="В избранное">
                 <Bookmark fill={selectedVideo.favoriteByMe?'currentColor':'none'}/><span>{selectedVideo.favoriteByMe ? 'Да' : 'Сохр.'}</span>
               </AppleButton>
+              <AppleButton type="button" onClick={collect} aria-label="В коллекцию"><ListVideo/><span>Подборки</span></AppleButton>
               <AppleButton type="button" onClick={openReport} disabled={!selectedVideo} title="Пожаловаться">
                 <Flag/><span>Жалоба</span>
               </AppleButton>

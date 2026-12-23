@@ -14,36 +14,36 @@ export type VideoReportDto = {
   videoTags?: string | null
 }
 
-export function reportVideo(videoId: number, token: string, reason: string): Promise<{ status?: string }> {
+export function reportVideo(videoId: number, sessionKey: string, reason: string): Promise<{ status?: string }> {
   return apiClient.request<{ status?: string }>('POST', `/api/videos/${videoId}/report`, {
-    token,
+    sessionKey,
     body: { reason }
   })
 }
 
-export function getVideoReports(token: string, status = 'OPEN'): Promise<VideoReportDto[]> {
-  return apiClient.request<VideoReportDto[]>('GET', `/api/admin/reports?status=${encodeURIComponent(status)}`, { token })
+export function getVideoReports(sessionKey: string, status = 'OPEN'): Promise<VideoReportDto[]> {
+  return apiClient.request<VideoReportDto[]>('GET', `/api/admin/reports?status=${encodeURIComponent(status)}`, { sessionKey })
 }
 
 export function resolveVideoReport(
   reportId: number,
-  token: string,
+  sessionKey: string,
   action: 'close' | 'reject' = 'close',
   resolution?: string
 ): Promise<{ status?: string }> {
   return apiClient.request<{ status?: string }>('POST', `/api/admin/reports/${reportId}/${action}`, {
-    token,
+    sessionKey,
     body: resolution ? { resolution } : undefined
   })
 }
 
 export function restoreReportedVideo(
   reportId: number,
-  token: string,
+  sessionKey: string,
   resolution?: string
 ): Promise<{ status?: string; resolvedReports?: number }> {
   return apiClient.request<{ status?: string; resolvedReports?: number }>('POST', `/api/admin/reports/${reportId}/restore`, {
-    token,
+    sessionKey,
     body: resolution ? { resolution } : undefined
   })
 }

@@ -1,0 +1,101 @@
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject, type VideoHTMLAttributes } from 'react'
+import type { VideoDto } from '../api/video-api'
+import { mediaUrl } from '../site/video'
+import { hasHeadroom, preloadMode, releaseVideo, type Connection, type PreloadMode } from './preload'
+
+type PlayerRef = RefObject<HTMLVideoElement | null>
+
+export function useVideoWindow(videos: VideoDto[], index: number, player: PlayerRef) {
+  const active = videos[index]
+  const next = videos[index + 1]
+  const [warm, setWarm] = useState<{ owner: number; id: number; mode: PreloadMode } | null>(null)
+
+  useEffect(() => {
+    const node = player.current
+    if (!active || !next || !node) return
+    const connection = (navigator as Navigator & { connection?: Connection & EventTarget }).connection
+    let timer: number | undefined
+    let started = false
+    const stop = () => {
+      window.clearTimeout(timer)
+      timer = undefined
+      started = false
+      setWarm(null)
+    }
+    const ready = () => player.current === node && !document.hidden && navigator.onLine &&
+      !node.error && !node.seeking && node.readyState >= 3 && hasHeadroom(node)
+    const check = () => {
+      if (started || timer !== undefined || node.paused || !ready()) return
+      const mode = preloadMode(connection, next.durationSec)
+      if (mode === 'none') return
+      // Avoid speculative requests during rapid swipes.
+      timer = window.setTimeout(() => {
+        timer = undefined
+        if (node.paused || !ready()) return
+        started = true
+        setWarm({ owner: active.id, id: next.id, mode })
+      }, 300)
+    }
+    const refresh = () => { stop(); check() }
+    const monitor = () => {
+      if (started && !hasHeadroom(node) && !node.ended) stop()
+      else check()
+    }
+    const events = ['playing', 'canplay', 'progress', 'timeupdate', 'ratechange']
+    const interruptions = ['waiting', 'seeking', 'error', 'emptied']
+    events.forEach(name => node.addEventListener(name, monitor))
+    interruptions.forEach(name => node.addEventListener(name, stop))
+    document.addEventListener('visibilitychange', refresh)
+    window.addEventListener('offline', stop)
+    window.addEventListener('online', check)
+    connection?.addEventListener('change', refresh)
+    refresh()
+    return () => {
+      window.clearTimeout(timer)
+      events.forEach(name => node.removeEventListener(name, monitor))
+      interruptions.forEach(name => node.removeEventListener(name, stop))
+      document.removeEventListener('visibilitychange', refresh)
+      window.removeEventListener('offline', stop)
+      window.removeEventListener('online', check)
+      connection?.removeEventListener('change', refresh)
+    }
+  }, [active?.id, next?.id, next?.durationSec, player])
+
+  if (!active) return []
+  const slots = [{ video: active, active: true, preload: 'auto' as PreloadMode }]
+  if (next && warm?.owner === active.id && warm.id === next.id) {
+    slots.push({ video: next, active: false, preload: warm.mode })
+  }
+  return slots
+}
+
+type SlotProps = VideoHTMLAttributes<HTMLVideoElement> & {
+  video: VideoDto
+  active: boolean
+  player: PlayerRef
+  onReady: (node: HTMLVideoElement) => void
+}
+
+// A slot stays keyed by video ID during promotion. Never reassign its src or
+// call load() on a normal handoff: the browser can play the existing buffer.
+export function VideoSlot({ video, active, player, preload, onReady, ...props }: SlotProps) {
+  const ref = useRef<HTMLVideoElement>(null)
+  useLayoutEffect(() => {
+    const node = ref.current!
+    return () => releaseVideo(node)
+  }, [])
+  useLayoutEffect(() => {
+    const node = ref.current!
+    if (!active) return
+    player.current = node
+    if (node.error) node.load()
+    else if (node.readyState >= 1) onReady(node)
+    return () => {
+      if (player.current === node) player.current = null
+    }
+  }, [active, player])
+
+  return <video {...(active ? props : { hidden: true, muted: true, tabIndex: -1 })}
+    ref={ref} playsInline preload={preload} src={mediaUrl(video.url)}
+    onLoadedMetadata={active ? event => onReady(event.currentTarget) : undefined}/>
+}

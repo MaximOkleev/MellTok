@@ -13,7 +13,7 @@ import { useStudioTools } from './useStudioTools'
 
 type Options = {
   auth: Auth | null
-  authTokenRef: RefObject<string | undefined>
+  sessionKeyRef: RefObject<string | undefined>
   adminActive: RefObject<boolean>
   videos: Video[]
   setVideos: Setter<Video[]>
@@ -34,18 +34,18 @@ type Options = {
 }
 
 export function useStudio({
-  auth, authTokenRef, adminActive, videos, setVideos, selectedVideo, setSelectedId, setDialog,
+  auth, sessionKeyRef, adminActive, videos, setVideos, selectedVideo, setSelectedId, setDialog,
   busy, setBusy, error, setError, setMessage, collectionVersion, resetPagination,
   loadLatestVideos, showUndo, logout, navigate
 }: Options) {
-  async function loadStats(token?: string): Promise<void> {
-    const currentToken = token ?? auth?.token
+  async function loadStats(sessionKey?: string): Promise<void> {
+    const currentSessionKey = sessionKey ?? auth?.sessionKey
     const currentAuth = readAuth()
-    if (!currentToken || currentAuth?.role !== 'ADMIN' || currentAuth.token !== currentToken) return
+    if (!currentSessionKey || currentAuth?.role !== 'ADMIN' || currentAuth.sessionKey !== currentSessionKey) return
 
     try {
-      const nextStats = await getAdminStats<AdminStats>(currentToken)
-      if (readAuth()?.token === currentToken) setStats(nextStats)
+      const nextStats = await getAdminStats<AdminStats>(currentSessionKey)
+      if (readAuth()?.sessionKey === currentSessionKey) setStats(nextStats)
     } catch (err) {
       setError(getUserErrorMessage(err, 'Не удалось загрузить статистику'))
     }
@@ -62,11 +62,11 @@ export function useStudio({
 
   useEffect(() => {
     if (auth?.role === 'ADMIN') {
-      void loadStats(auth.token)
+      void loadStats(auth.sessionKey)
     } else {
       setStats(null)
     }
-  }, [auth?.token, auth?.role])
+  }, [auth?.sessionKey, auth?.role])
 
   useEffect(() => {
     if (!selectedVideo) return
@@ -76,14 +76,14 @@ export function useStudio({
   }, [selectedVideo?.id])
 
   async function saveVideoMeta(): Promise<void> {
-    if (!auth?.token || auth.role !== 'ADMIN' || !selectedVideo) return
+    if (!auth?.sessionKey || auth.role !== 'ADMIN' || !selectedVideo) return
 
     setBusy(true)
     setError('')
     setMessage('')
 
     try {
-      const updated = await updateVideoMetadata(auth.token, selectedVideo.id, {
+      const updated = await updateVideoMetadata(auth.sessionKey, selectedVideo.id, {
         caption: editCaption,
         category: editCategory,
         tags: editTags
@@ -91,7 +91,7 @@ export function useStudio({
       setVideos((current) =>
           current.map((video) => (video.id === updated.id ? { ...video, ...updated } : video))
       )
-      await loadStats(auth.token)
+      await loadStats(auth.sessionKey)
       setMessage('Видео обновлено.')
     } catch (err) {
       setError(getUserErrorMessage(err, 'Не удалось обновить видео'))
@@ -102,11 +102,11 @@ export function useStudio({
 
   const catalog = useCatalog({
     auth, videos, setVideos, setSelectedId, setBusy, setMessage, setError, adminActive, contentTab,
-    authTokenRef, collectionVersion, selectedVideo, resetPagination, loadStats, showUndo, navigate
+    sessionKeyRef, collectionVersion, selectedVideo, resetPagination, loadStats, showUndo, navigate
   })
   const moderation = useModeration({
     auth, setVideos, setSelectedId, setBusy, setMessage, setError, adminActive, setAdminPreview,
-    authTokenRef, logout, loadStats
+    sessionKeyRef, logout, loadStats
   })
   const tools = useStudioTools({
     auth, videos, setVideos, setBusy, setMessage, setError, selectedVideos: catalog.selectedVideos,

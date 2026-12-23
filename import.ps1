@@ -5,7 +5,7 @@ param(
     [ValidateRange(1, 100000)]
     [int]$Limit = 100,
 
-    [string]$ImporterUrl = "http://localhost:8090",
+    [string]$ImporterUrl = "",
 
     [switch]$NoLogs
 )
@@ -48,32 +48,47 @@ function Read-DotEnvValue {
     return $null
 }
 
-$root = Split-Path -Parent $MyInvocation.MyCommand.Path
-$envPath = Join-Path $root ".env"
-$importToken = $env:IMPORT_TOKEN
-
-if ([string]::IsNullOrWhiteSpace($importToken)) {
-    $importToken = Read-DotEnvValue -Path $envPath -Name "IMPORT_TOKEN"
-}
-
-if ([string]::IsNullOrWhiteSpace($importToken)) {
-    throw "IMPORT_TOKEN was not found. Add it to .env or set the IMPORT_TOKEN environment variable."
-}
-
-$endpoint = "$($ImporterUrl.TrimEnd('/'))/import"
 $body = @{
     limit = $Limit
     mode = $Mode
 } | ConvertTo-Json -Compress
 
-Write-Host "Starting Telegram import: mode=$Mode limit=$Limit endpoint=$endpoint"
+if ([string]::IsNullOrWhiteSpace($ImporterUrl)) {
+    # Use the container's own credentials without publishing the importer port.
+    $client = @'
+import os, sys, urllib.request
+request = urllib.request.Request("http://127.0.0.1:8090/import", data=sys.stdin.buffer.read(),
+    headers={"X-Import-Token": os.environ["IMPORT_TOKEN"], "Content-Type": "application/json"})
+with urllib.request.urlopen(request) as response:
+    print(response.read().decode("utf-8"))
+'@
+    $json = $body | docker compose exec -T telegram-importer python -c $client
+    if ($LASTEXITCODE -ne 0) { throw "Telegram import failed." }
+    $result = $json | ConvertFrom-Json
+} else {
+    $root = Split-Path -Parent $MyInvocation.MyCommand.Path
+    $envPath = Join-Path $root ".env"
+    $importToken = $env:IMPORT_TOKEN
 
-$result = Invoke-RestMethod `
-    -Method Post `
-    -Uri $endpoint `
-    -Headers @{ "X-Import-Token" = $importToken } `
-    -ContentType "application/json" `
-    -Body $body
+    if ([string]::IsNullOrWhiteSpace($importToken)) {
+        $importToken = Read-DotEnvValue -Path $envPath -Name "IMPORT_TOKEN"
+    }
+
+    if ([string]::IsNullOrWhiteSpace($importToken)) {
+        throw "IMPORT_TOKEN was not found. Add it to .env or set the IMPORT_TOKEN environment variable."
+    }
+
+    $endpoint = "$($ImporterUrl.TrimEnd('/'))/import"
+    Write-Host "Starting Telegram import: mode=$Mode limit=$Limit endpoint=$endpoint"
+
+    $result = Invoke-RestMethod `
+        -Method Post `
+        -Uri $endpoint `
+        -Headers @{ "X-Import-Token" = $importToken } `
+        -ContentType "application/json" `
+        -Body $body
+
+}
 
 $result | ConvertTo-Json -Depth 10
 

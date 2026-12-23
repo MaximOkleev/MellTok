@@ -119,8 +119,11 @@ class AuthService(
         val payload = verifyJwt(token)
         val userId = payload["userId"]?.toString()?.toLongOrNull()
             ?: throw UnauthorizedException("Bad token")
-        (RequestContextHolder.getRequestAttributes() as? ServletRequestAttributes)
-            ?.request?.setAttribute("userId", userId)
+        val request = (RequestContextHolder.getRequestAttributes() as? ServletRequestAttributes)?.request
+        // A different tab may have replaced the cookie since this page loaded.
+        val expected = request?.getHeader("X-MellTok-User")
+        if (expected != null && expected != userId.toString()) throw UnauthorizedException("Account changed")
+        request?.setAttribute("userId", userId)
 
         val user = userRepository.findById(userId).orElseThrow {
             UnauthorizedException("User no longer exists")
@@ -249,7 +252,7 @@ class AuthService(
                 "exp" to expiresAt
             )
         )
-        return AuthResponse(token, user.username, user.role.name, expiresAt)
+        return AuthResponse(token, user.id, user.username, user.role.name, expiresAt)
     }
 
     private fun legacyHash(password: String): String {

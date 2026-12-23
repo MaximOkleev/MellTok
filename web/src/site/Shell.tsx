@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Bookmark, Car, ChevronDown, ChevronUp, CircleUserRound, Clapperboard, Clock3, CookingPot,
+import { ListVideo, Download, Bookmark, Car, ChevronDown, ChevronUp, CircleUserRound, Clapperboard, Clock3, CookingPot,
   Flame, Gamepad2, History, Home, Keyboard, LayoutGrid, LogOut, MapPin, Menu, MonitorPlay, Music2, Palette, PawPrint,
   Search, Settings, Shield, SlidersHorizontal, Smile, Sofa, Sparkles, Trophy, Users, X } from 'lucide-react'
 import { emptyFilters, searchPath, titles, type FeedMode, type Filters } from './navigation'
@@ -26,11 +26,12 @@ type ShellProps = {
   login: () => void
   logout: () => void
   shortcuts: () => void
+  install: () => void
   appearance: () => void
   children: ReactNode
 }
 
-export function Shell({ auth,mode,filters,setFilters,shorts,canSwitch,navigate,toggleShorts,login,logout,shortcuts,appearance,children }:ShellProps) {
+export function Shell({ auth,mode,filters,setFilters,shorts,canSwitch,navigate,toggleShorts,login,logout,shortcuts,appearance,install,children }:ShellProps) {
   const [drawer,setDrawer] = useState(false)
   const [expanded,setExpanded] = useState(false)
   const [filtersOpen,setFiltersOpen] = useState(false)
@@ -86,7 +87,7 @@ export function Shell({ auth,mode,filters,setFilters,shorts,canSwitch,navigate,t
       <div className="site-search popup-host">
         <form ref={search} className="search-box" role="search" onSubmit={e=>{e.preventDefault();go(searchPath(filters));input.current?.blur()}}>
           <button aria-label="Найти"><Search/></button>
-          <input ref={input} value={filters.q} aria-label="Поиск видео" placeholder="Поиск видео, категорий и тегов"
+          <input ref={input} value={filters.q} aria-label="Поиск видео" placeholder="Поиск по сценам, подписям и тегам"
             role="combobox" aria-autocomplete="list" aria-expanded={suggestions.length>0}
             aria-controls={suggestions.length?'topic-options':undefined}
             aria-activedescendant={suggestions[highlight]?'topic-'+highlight:undefined}
@@ -121,7 +122,7 @@ export function Shell({ auth,mode,filters,setFilters,shorts,canSwitch,navigate,t
             <option value="">Все категории</option>{topics.map(([name])=><option key={name}>{name}</option>)}</select></label>
           <label>Тег<input value={draft.tag} placeholder="Название тега" onChange={e=>setDraft({...draft,tag:e.target.value.replace(/^#/,'')})}/></label>
           <label>Сортировка<select value={draft.sort} onChange={e=>setDraft({...draft,sort:e.target.value})}>
-            <option value="relevance">Сначала новые</option><option value="oldest">Сначала старые</option>
+            <option value="relevance">По релевантности</option><option value="latest">Сначала новые</option><option value="oldest">Сначала старые</option>
             <option value="views">По просмотрам</option><option value="likes">По лайкам</option><option value="rating">По рейтингу</option></select></label>
           <div className="pair"><button type="button" className="soft" onClick={()=>go(searchPath({...emptyFilters,q:filters.q}))}>Сбросить</button>
             <AppleButton className="hot">Применить</AppleButton></div>
@@ -135,6 +136,7 @@ export function Shell({ auth,mode,filters,setFilters,shorts,canSwitch,navigate,t
         {!auth ? <AppleButton className="hot login-trigger" onClick={login}><CircleUserRound/>Войти</AppleButton> :
           <GlassMenu profile label="Меню профиля" trigger={<><b>{auth.username.slice(0,1).toUpperCase()}</b><span>{auth.username}</span><ChevronDown/></>}>
             <strong>{auth.username}</strong>
+            <button onClick={()=>go('/interests')}><SlidersHorizontal/>Мои интересы</button>
             <button onClick={()=>go('/settings')}><Settings/>Настройки</button>
             {auth.role==='ADMIN' && <button onClick={()=>go('/admin')}><Shield/>Контент-центр</button>}
             <button onClick={logout}><LogOut/>Выйти</button>
@@ -149,6 +151,8 @@ export function Shell({ auth,mode,filters,setFilters,shorts,canSwitch,navigate,t
           {nav(sections.slice(0,3))}
           <h3>Библиотека</h3>
           {nav(sections.slice(3))}
+          <button title="Коллекции" aria-current={mode==='collection'?'page':undefined} onClick={()=>go('/collections')}><ListVideo/><span>Коллекции</span></button>
+          <button title="Мои интересы" onClick={()=>go('/interests')}><SlidersHorizontal/><span>Мои интересы</span></button>
           <h3>Темы</h3>
           {topics.slice(0,expanded?undefined:5).map(([name,Icon],index)=>
             <button key={name} title={name} className={'topic tone-'+index} aria-current={filters.category===name?'page':undefined}
@@ -158,6 +162,7 @@ export function Shell({ auth,mode,filters,setFilters,shorts,canSwitch,navigate,t
             {expanded?<ChevronUp/>:<ChevronDown/>}<span>{expanded?'Свернуть':'Все темы'}</span></button>
         </nav>
         <div className="sidebar-end">
+          <button title="Установить MellTok" className="install-link" onClick={()=>{setDrawer(false);install()}}><Download/><span>Установить MellTok</span></button>
           <button title="Оформление" aria-label="Оформление" onClick={()=>{setDrawer(false);appearance()}}><Palette/><span>Оформление</span></button>
           {auth?.role==='ADMIN' && <button onClick={()=>go('/admin')} title="Управление"><Shield/><span>Управление</span></button>}
           <button title="Горячие клавиши" onClick={()=>{setDrawer(false);shortcuts()}}><Keyboard/><span>Горячие клавиши</span></button>

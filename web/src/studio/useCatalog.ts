@@ -23,18 +23,18 @@ type Options = {
   setError: Setter<string>
   adminActive: RefObject<boolean>
   contentTab: AdminTab
-  authTokenRef: RefObject<string | undefined>
+  sessionKeyRef: RefObject<string | undefined>
   collectionVersion: RefObject<number>
   selectedVideo: Video | null
   resetPagination: () => void
-  loadStats: (token?: string) => Promise<void>
+  loadStats: (sessionKey?: string) => Promise<void>
   showUndo: (message: string, onUndo: UndoToast['onUndo'], actionLabel?: string) => void
   navigate: (path: string, replace?: boolean) => void
 }
 
 export function useCatalog({
   auth, videos, setVideos, setSelectedId, setBusy, setMessage, setError, adminActive, contentTab,
-  authTokenRef, collectionVersion, selectedVideo, resetPagination, loadStats, showUndo, navigate
+  sessionKeyRef, collectionVersion, selectedVideo, resetPagination, loadStats, showUndo, navigate
 }: Options) {
   const [catalog,setCatalog] = useState<CatalogPage|null>(null)
 
@@ -53,12 +53,12 @@ export function useCatalog({
   async function loadAdminVideos(issue = adminIssue, status = '', number = 0): Promise<void> {
     resetPagination()
     const version=collectionVersion.current
-    if (!auth?.token || auth.role !== 'ADMIN') return
+    if (!auth?.sessionKey || auth.role !== 'ADMIN') return
     setBusy(true)
     setError('')
     try {
-      const page = await getAdminVideos(auth.token, { issue, status, page: number, size: 50 })
-      if (!adminActive.current || authTokenRef.current!==auth.token || version!==collectionVersion.current) return
+      const page = await getAdminVideos(auth.sessionKey, { issue, status, page: number, size: 50 })
+      if (!adminActive.current || sessionKeyRef.current!==auth.sessionKey || version!==collectionVersion.current) return
       setCatalog({issue,status,page:page.page,size:page.size,total:page.total})
       setBulkFilterCategory('')
       setBulkFilterTag('')
@@ -73,17 +73,17 @@ export function useCatalog({
   }
 
   async function uploadVideo(): Promise<void> {
-    if (!auth?.token || auth.role !== 'ADMIN' || !uploadFile) return
+    if (!auth?.sessionKey || auth.role !== 'ADMIN' || !uploadFile) return
     setBusy(true)
     setError('')
     try {
-      const uploaded = await uploadVideoRequest(auth.token, uploadFile, { caption: uploadCaption }) as Video
+      const uploaded = await uploadVideoRequest(auth.sessionKey, uploadFile, { caption: uploadCaption }) as Video
       setVideos((current) => [uploaded, ...current])
       setSelectedId(uploaded.id)
       setUploadFile(null)
       setUploadCaption('')
       setMessage('Видео загружено.')
-      await loadStats(auth.token)
+      await loadStats(auth.sessionKey)
     } catch (err) {
       setError(getUserErrorMessage(err, 'Не удалось загрузить видео'))
     } finally {
@@ -92,13 +92,13 @@ export function useCatalog({
   }
 
   async function reprocessSelected(): Promise<void> {
-    if (!auth?.token || auth.role !== 'ADMIN' || !selectedVideo) return
+    if (!auth?.sessionKey || auth.role !== 'ADMIN' || !selectedVideo) return
     setBusy(true)
     setError('')
     try {
-      const queued = await reprocessVideo<AiJobResult>(auth.token, selectedVideo.id)
+      const queued = await reprocessVideo<AiJobResult>(auth.sessionKey, selectedVideo.id)
       setMessage(`Повторная обработка поставлена в очередь: ${queued.id.slice(0, 8)}`)
-      const result = await waitForAiJob(auth.token, queued)
+      const result = await waitForAiJob(auth.sessionKey, queued)
       setVideos((current) => current.map((video) => result.videos.find((item) => item.id === video.id) ?? video))
       setMessage('Повторная обработка завершена.')
     } catch (err) {
@@ -125,7 +125,7 @@ export function useCatalog({
     setMessage('')
     try {
       const request = kind === 'category' ? getVideosByCategory : getVideosByTag
-      const items = await request(value, 50, { token: auth?.token })
+      const items = await request(value, 50, { sessionKey: auth?.sessionKey })
       if (!adminActive.current || version !== collectionVersion.current) return
       setVideos(items)
       setSelectedId(items[0]?.id ?? null)
@@ -164,7 +164,7 @@ export function useCatalog({
   }
 
   async function bulkDeleteVideos(): Promise<void> {
-    if (!auth?.token || auth.role !== 'ADMIN' || selectedVideos.length === 0) return
+    if (!auth?.sessionKey || auth.role !== 'ADMIN' || selectedVideos.length === 0) return
 
     const ok = window.confirm(`Удалить выбранные видео: ${selectedVideos.length}?`)
     if (!ok) return
@@ -174,7 +174,7 @@ export function useCatalog({
     setMessage('')
 
     try {
-      await bulkDeleteVideosRequest(auth.token, selectedVideos)
+      await bulkDeleteVideosRequest(auth.sessionKey, selectedVideos)
 
       const deletedIds = new Set(selectedVideos)
       const nextVideos = videos.filter((video) => !deletedIds.has(video.id))
@@ -186,7 +186,7 @@ export function useCatalog({
         return nextVideos[0]?.id ?? null
       })
 
-      await loadStats(auth.token)
+      await loadStats(auth.sessionKey)
       setMessage('Выбранные видео удалены.')
     } catch (err) {
       setError(getUserErrorMessage(err, 'Не удалось удалить выбранные видео'))
@@ -196,7 +196,7 @@ export function useCatalog({
   }
 
   async function bulkUpdateVideos(): Promise<void> {
-    if (!auth?.token || auth.role !== 'ADMIN' || selectedVideos.length === 0) return
+    if (!auth?.sessionKey || auth.role !== 'ADMIN' || selectedVideos.length === 0) return
 
     if (!bulkCategory.trim() && !bulkTag.trim() && !bulkTagRemove.trim() && !bulkStatus) {
       setError('Укажите хотя бы одно массовое изменение.')
@@ -217,7 +217,7 @@ export function useCatalog({
         }))
 
     try {
-      await bulkUpdateVideoMetadata(auth.token, {
+      await bulkUpdateVideoMetadata(auth.sessionKey, {
         ids: selectedVideos,
         category: bulkCategory.trim() || null,
         tagToAdd: bulkTag.trim() || null,
@@ -230,21 +230,21 @@ export function useCatalog({
       setBulkStatus('')
       setSelectedVideos([])
       await loadAdminVideos(catalog?.issue||'',catalog?.status||'',catalog?.page||0)
-      await loadStats(auth.token)
+      await loadStats(auth.sessionKey)
       showUndo('Выбранные видео обновлены', async () => {
-        if (!authTokenRef.current) throw new Error('Сессия истекла.')
+        if (!sessionKeyRef.current) throw new Error('Сессия истекла.')
         await Promise.all(snapshot.map(async (video) => {
-          await updateVideoMetadata(authTokenRef.current!, video.id, {
+          await updateVideoMetadata(sessionKeyRef.current!, video.id, {
             caption: video.caption,
             category: video.category,
             tags: video.tags
           })
           if (video.status) {
-            await updateVideoStatus(authTokenRef.current!, video.id, video.status)
+            await updateVideoStatus(sessionKeyRef.current!, video.id, video.status)
           }
         }))
         await loadAdminVideos()
-        await loadStats(authTokenRef.current)
+        await loadStats(sessionKeyRef.current)
         setMessage('Массовое изменение отменено.')
       })
     } catch (err) {
@@ -255,7 +255,7 @@ export function useCatalog({
   }
 
   async function deleteSelectedVideo(): Promise<void> {
-    if (!auth?.token || auth.role !== 'ADMIN' || !selectedVideo) return
+    if (!auth?.sessionKey || auth.role !== 'ADMIN' || !selectedVideo) return
 
     const ok = window.confirm('Удалить это видео из базы и с диска?')
     if (!ok) return
@@ -265,13 +265,13 @@ export function useCatalog({
     setMessage('')
 
     try {
-      await deleteVideoRequest(auth.token, selectedVideo.id)
+      await deleteVideoRequest(auth.sessionKey, selectedVideo.id)
 
       const nextVideos = videos.filter((video) => video.id !== selectedVideo.id)
       setVideos(nextVideos)
       setSelectedVideos((current) => current.filter((id) => id !== selectedVideo.id))
       setSelectedId(nextVideos[0]?.id ?? null)
-      await loadStats(auth.token)
+      await loadStats(auth.sessionKey)
       setMessage('Видео удалено.')
     } catch (err) {
       setError(getUserErrorMessage(err, 'Не удалось удалить видео'))

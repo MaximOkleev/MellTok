@@ -34,7 +34,7 @@ function shouldRetryRequest(method: string, init: ApiInit): boolean {
   return method === 'GET' || method === 'HEAD'
 }
 
-export async function api(path: string, init: ApiInit = {}, token?: string): Promise<Response> {
+export async function api(path: string, init: ApiInit = {}, sessionKey?: string): Promise<Response> {
   const headers = new Headers(init.headers)
   const method = (init.method || 'GET').toUpperCase()
   const retries = init.retries ?? (shouldRetryRequest(method, init) ? 2 : 0)
@@ -43,18 +43,22 @@ export async function api(path: string, init: ApiInit = {}, token?: string): Pro
     headers.set('Content-Type', 'application/json')
   }
 
-  if (token) headers.set('Authorization', `Bearer ${token}`)
+  if (sessionKey) headers.set('X-MellTok-User', sessionKey.split(':')[0])
+  if (method !== 'GET' && method !== 'HEAD') headers.set('X-MellTok-Request', '1')
 
   for (let attempt = 0; attempt <= retries; attempt++) {
     try {
       if (!navigator.onLine) throw new TypeError('offline')
-      const response = await fetch(apiUrl(path), { ...init, headers })
+      const response = await fetch(apiUrl(path), { ...init, headers, credentials: sessionKey ? 'include' : 'omit' })
       if (attempt < retries && isRetryableStatus(response.status)) {
         emitNetworkStatus({ online: true, retrying: true, message: 'Повторная попытка...' })
         await sleep(Math.min(5000, 500 * 2 ** attempt))
         continue
       }
       emitNetworkStatus({ online: true, retrying: false, message: '' })
+      if (response.status === 401 && sessionKey) {
+        window.dispatchEvent(new CustomEvent('melltok:auth-expired', { detail: { sessionKey } }))
+      }
       return response
     } catch (err) {
       if ((err as Error).name === 'AbortError') throw err

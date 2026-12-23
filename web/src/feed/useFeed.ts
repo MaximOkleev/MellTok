@@ -2,18 +2,49 @@ import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { emptyFilters, searchPath, titles, type Filters, type FeedMode } from '../site/navigation'
 import { getUserErrorMessage } from '../api/errors'
 import { getRecommendationPage } from '../api/recommendation-api'
+import { collectionPage } from '../api/personal'
 import { searchVideos } from '../api/search-api'
 import { nextFeedBatch } from '../api/shorts-pagination'
 import {
-  getFavoriteVideos, type VideoDto as Video, getContinueWatchingVideos, getLatestVideos,
-  getPopularVideos, getVideoFeed, getWatchHistory
+  getLibraryPage, type LibrarySection, type VideoDto as Video, getLatestVideos,
+  getPopularVideos, getVideoFeed
 } from '../api/video-api'
 import { type AuthResponse as Auth } from '../api/auth-api'
 import { type Setter, type FeedCursor, type VideoCollectionSource } from '../app/types'
 
+type PageOptions = { sessionKey?: string; signal: AbortSignal }
+
+function librarySource(section: LibrarySection): VideoCollectionSource {
+  return async options => {
+    const { items, nextCursor } = await getLibraryPage(section, options)
+    return { items, cursor: nextCursor ? { kind: 'library', section, page: nextCursor } : null }
+  }
+}
+
+async function loadNextBatch(cursor: FeedCursor, knownIds: Set<number>, options: PageOptions) {
+  if (cursor.kind === 'library') {
+    const batch = await nextFeedBatch<Video, string>(cursor.page, knownIds, async page => {
+      const { items, nextCursor } = await getLibraryPage(cursor.section, options, page)
+      return { items, page, nextPage: nextCursor ?? undefined, hasMore: !!nextCursor }
+    }, options.signal)
+    return { items: batch.items, cursor: batch.hasMore ? { ...cursor, page: batch.nextPage } : null }
+  }
+  const batch = await nextFeedBatch<Video>(cursor.page, knownIds, async page => {
+    if (cursor.kind === 'collection') {
+      const {items,nextCursor}=await collectionPage(cursor.id,options,page)
+      return {items,page,nextPage:nextCursor??undefined,hasMore:!!nextCursor}
+    }
+    if (cursor.kind === 'recommended') return getRecommendationPage(options, cursor.sessionId, page)
+    if (cursor.kind === 'search') return searchVideos({ ...cursor.filters, page }, options)
+    const items = await getLatestVideos(20, options, page || undefined)
+    return { items, page, nextPage: items[items.length - 1]?.id, hasMore: items.length === 20 }
+  }, options.signal)
+  return { items: batch.items, cursor: batch.hasMore ? { ...cursor, page: batch.nextPage } : null }
+}
+
 type Options = {
   auth: Auth | null
-  authTokenRef: RefObject<string | undefined>
+  sessionKeyRef: RefObject<string | undefined>
   busy: boolean
   setBusy: Setter<boolean>
   setMessage: Setter<string>
@@ -31,7 +62,7 @@ type Options = {
 }
 
 export function useFeed({
-  auth, authTokenRef, busy, setBusy, setMessage, setError, shortsMode, shortsModeRef,
+  auth, sessionKeyRef, busy, setBusy, setMessage, setError, shortsMode, shortsModeRef,
   setShortsFullscreen, setShortsPausedByUser, videoRef, navigate, beforeLoad, onReset,
   onCollectionLoaded, onLatest
 }: Options) {
@@ -114,7 +145,7 @@ export function useFeed({
       source: VideoCollectionSource,
       nextMode: FeedMode,
       emptyMessage: string,
-      tokenOverride?: string | null
+      sessionOverride?: string | null
   ): Promise<void> {
     beforeLoad()
     resetPagination()
@@ -123,13 +154,13 @@ export function useFeed({
     feedAbortRef.current = controller
     setLoadingFeed(true)
     setMissing(false)
-    const token = tokenOverride === null ? undefined : tokenOverride ?? authTokenRef.current
+    const sessionKey = sessionOverride === null ? undefined : sessionOverride ?? sessionKeyRef.current
     setBusy(true)
     setError('')
     setMessage('')
     try {
-      const data = await source({ token, signal: controller.signal })
-      if (controller.signal.aborted || token !== authTokenRef.current) return
+      const data = await source({ sessionKey, signal: controller.signal })
+      if (controller.signal.aborted || sessionKey !== sessionKeyRef.current) return
       const nextVideos = Array.isArray(data) ? data : data.items
       impressionRef.current = null
       if (listRef.current) listRef.current.scrollTop = 0
@@ -144,7 +175,7 @@ export function useFeed({
       }
       if (!nextVideos.length) setMessage(emptyMessage)
     } catch (err) {
-      if (!controller.signal.aborted && token === authTokenRef.current) {
+      if (!controller.signal.aborted && sessionKey === sessionKeyRef.current) {
         setError(getUserErrorMessage(err, 'Не удалось загрузить видео'))
       }
     } finally {
@@ -160,20 +191,15 @@ export function useFeed({
     if (!cursor || moreRequestRef.current || busy || feedAbortRef.current) return
     const controller = new AbortController()
     moreRequestRef.current = controller
-    const token = authTokenRef.current
-    const options = { token, signal: controller.signal }
+    const sessionKey = sessionKeyRef.current
+    const options = { sessionKey, signal: controller.signal }
     setLoadingMore(true)
     setLoadMoreError('')
     try {
       const knownIds = new Set(queueRef.current.map(({ id }) => id))
-      const batch = await nextFeedBatch<Video>(cursor.page, knownIds, async (page) => {
-        if (cursor.kind === 'recommended') return getRecommendationPage(options, cursor.sessionId, page)
-        if (cursor.kind === 'search') return searchVideos({ ...cursor.filters, page }, options)
-        const items = await getLatestVideos(20, options, page || undefined)
-        return { items, page, nextPage: items[items.length - 1]?.id, hasMore: items.length === 20 }
-      }, controller.signal)
-      if (moreRequestRef.current !== controller || authTokenRef.current !== token) return
-      setCursor(batch.hasMore ? { ...cursor, page: batch.nextPage } : null)
+      const batch = await loadNextBatch(cursor, knownIds, options)
+      if (moreRequestRef.current !== controller || sessionKeyRef.current !== sessionKey) return
+      setCursor(batch.cursor)
       setVideos((current) => {
         const ids = new Set(current.map(({ id }) => id))
         return [...current, ...batch.items.filter(({ id }) => !ids.has(id))]
@@ -186,7 +212,7 @@ export function useFeed({
       }
       advanceFromRef.current = null
     } catch (err) {
-      if (!controller.signal.aborted && authTokenRef.current === token) {
+      if (!controller.signal.aborted && sessionKeyRef.current === sessionKey) {
         setLoadMoreError(getUserErrorMessage(err, 'Не удалось загрузить следующие видео'))
       }
     } finally {
@@ -197,16 +223,16 @@ export function useFeed({
     }
   }
 
-  async function loadHome(tokenOverride?: string | null): Promise<void> {
-    const token = tokenOverride === null ? undefined : tokenOverride ?? authTokenRef.current
-    if (token) {
+  async function loadHome(sessionOverride?: string | null): Promise<void> {
+    const sessionKey = sessionOverride === null ? undefined : sessionOverride ?? sessionKeyRef.current
+    if (sessionKey) {
       await loadVideoCollection(async (options) => {
         const data = await getRecommendationPage(options)
         return {
           items: data.items,
           cursor: data.hasMore ? { kind: 'recommended', sessionId: data.sessionId, page: data.page + 1 } : null
         }
-      }, 'recommended', 'Новых рекомендаций пока нет. Попробуйте «Популярное» или «История».', token)
+      }, 'recommended', 'Новых рекомендаций пока нет. Попробуйте «Популярное» или «История».', sessionKey)
     } else {
       await loadVideoCollection(async (options) => {
         const items = await getVideoFeed(20, options)
@@ -253,13 +279,13 @@ export function useFeed({
   }
 
   async function loadFavorites(): Promise<void> {
-    if (!auth?.token) {
+    if (!auth?.sessionKey) {
       setError('Избранное доступно только после входа.')
       return
     }
 
     await loadVideoCollection(
-        (options) => getFavoriteVideos(50, options),
+        librarySource('favorites'),
         'favorites',
         'В избранном пока ничего нет.'
     )
@@ -274,26 +300,26 @@ export function useFeed({
   }
 
   async function loadHistory(): Promise<void> {
-    if (!auth?.token) {
+    if (!auth?.sessionKey) {
       setError('История доступна только после входа.')
       return
     }
 
     await loadVideoCollection(
-        (options) => getWatchHistory(50, options),
+        librarySource('history'),
         'history',
         'История пока пуста.'
     )
   }
 
   async function loadContinueWatching(): Promise<void> {
-    if (!auth?.token) {
+    if (!auth?.sessionKey) {
       setError('Продолжение просмотра доступно только после входа.')
       return
     }
 
     await loadVideoCollection(
-        (options) => getContinueWatchingVideos(50, options),
+        librarySource('continue'),
         'continue',
         'Нет незавершённых видео.'
     )

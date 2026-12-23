@@ -58,10 +58,10 @@ export function usePlayerKeys({
         if (player.paused) {
           if (shortsMode) setShortsPausedByUser(false)
           void player.play().catch(() => {
-            if (shortsMode) setShortsPausedByUser(true)
+            if (shortsMode && videoRef.current === player) setShortsPausedByUser(true)
           })
         } else {
-          if (shortsMode) setShortsPausedByUser(true)
+          if (shortsMode && videoRef.current === player) setShortsPausedByUser(true)
           player.pause()
         }
       }

@@ -87,3 +87,7 @@ Thumbs.db
 merge-review-*/
 merge-backup-*/
 telegram-importer/.test-deps/
+
+# Local semantic search models and derived vectors
+/storage/search-models/
+/storage/search-index/

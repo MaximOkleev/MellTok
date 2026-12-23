@@ -51,91 +51,19 @@ interface VideoRepository : JpaRepository<Video, Long>, JpaSpecificationExecutor
     @Query("select v from Video v where v.id in :ids order by v.id")
     fun lockAllByIdIn(@Param("ids") ids: Collection<Long>): List<Video>
 
-    @Query(value = "select * from videos where status = 'ACTIVE' and processing_status = 'READY' order by random() limit :limit", nativeQuery = true)
-    fun randomVideos(@Param("limit") limit: Int): List<Video>
-
-    @Query(
-        value = """
-            select * from videos
-            where status = 'ACTIVE' and processing_status = 'READY'
-              and (lower(coalesce(caption, '')) like lower(concat('%', :q, '%'))
-               or lower(coalesce(category, '')) like lower(concat('%', :q, '%'))
-               or lower(coalesce(tags, '')) like lower(concat('%', :q, '%')))
-            order by created_at desc
-            limit :limit
-        """,
-        nativeQuery = true
-    )
-    fun searchVideos(@Param("q") q: String, @Param("limit") limit: Int): List<Video>
-
-    @Query(value = "select * from videos where status = 'ACTIVE' and processing_status = 'READY' order by created_at desc limit :limit", nativeQuery = true)
-    fun latestVideos(@Param("limit") limit: Int): List<Video>
-
-    @Query(value = "select * from videos where status = 'ACTIVE' and processing_status = 'READY' and id < :afterId order by id desc limit :limit", nativeQuery = true)
-    fun latestVideosAfter(@Param("afterId") afterId: Long, @Param("limit") limit: Int): List<Video>
-
-    @Query(
-        value = """
-        select * from videos
-        where status = 'ACTIVE' and processing_status = 'READY'
-          and lower(coalesce(category, '')) = lower(:category)
-        order by created_at desc
-        limit :limit
-        """,
-        nativeQuery = true
-    )
-    fun videosByCategory(@Param("category") category: String, @Param("limit") limit: Int): List<Video>
-
-    @Query(
-        value = """
-        select * from videos
-        where status = 'ACTIVE' and processing_status = 'READY'
-          and lower(coalesce(tags, '')) like lower(concat('%', :tag, '%'))
-        order by created_at desc
-        limit :limit
-        """,
-        nativeQuery = true
-    )
-    fun videosByTag(@Param("tag") tag: String, @Param("limit") limit: Int): List<Video>
-
-    @Query(value = "select * from videos where id in (:ids) and status <> 'DELETED' order by created_at desc limit :limit", nativeQuery = true)
-    fun videosByIds(@Param("ids") ids: Collection<Long>, @Param("limit") limit: Int): List<Video>
-
-    @Query(
-        value = """
+    @Query(value = """
         select v.* from videos v
+        left join (select video_id, count(*) as n from video_likes group by video_id) l on l.video_id = v.id
+        left join (select video_id, count(*) as n from video_favorites group by video_id) f on f.video_id = v.id
+        left join (select video_id, count(*) as n from video_reports where status = 'OPEN' group by video_id) r on r.video_id = v.id
         where v.status = 'ACTIVE' and v.processing_status = 'READY'
-        order by (
-            v.views
-            + (select count(*) from video_likes l where l.video_id = v.id) * 3
-            + (select count(*) from video_favorites f where f.video_id = v.id) * 5
-            - (select count(*) from video_reports r where r.video_id = v.id and r.status = 'OPEN') * 10
-        ) desc, v.created_at desc
+          and not exists (select 1 from hidden_videos h where h.user_id = :userId and h.video_id = v.id)
+          and not exists (select 1 from video_reports x where x.user_id = :userId and x.video_id = v.id and x.status = 'OPEN')
+        order by (v.views + coalesce(l.n, 0) * 3 + coalesce(f.n, 0) * 5 - coalesce(r.n, 0) * 10) desc,
+                 v.created_at desc, v.id desc
         limit :limit
-        """,
-        nativeQuery = true
-    )
-    fun popularVideos(@Param("limit") limit: Int): List<Video>
-
-    @Query(
-        value = """
-        select v.* from videos v
-        where v.status = 'ACTIVE' and v.processing_status = 'READY'
-          and lower(coalesce(v.category, '')) in (:categories)
-        order by (
-            v.views
-            + (select count(*) from video_likes l where l.video_id = v.id) * 3
-            + (select count(*) from video_favorites f where f.video_id = v.id) * 5
-            - (select count(*) from video_reports r where r.video_id = v.id and r.status = 'OPEN') * 10
-        ) desc, v.created_at desc
-        limit :limit
-        """,
-        nativeQuery = true
-    )
-    fun popularVideosByCategories(
-        @Param("categories") categories: Collection<String>,
-        @Param("limit") limit: Int
-    ): List<Video>
+    """, nativeQuery = true)
+    fun popularVideos(@Param("userId") userId: Long, @Param("limit") limit: Int): List<Video>
 
     @Query(value = "select * from videos where status <> 'DELETED' order by views desc, created_at desc limit :limit", nativeQuery = true)
     fun topByViews(@Param("limit") limit: Int): List<Video>
@@ -143,24 +71,32 @@ interface VideoRepository : JpaRepository<Video, Long>, JpaSpecificationExecutor
     @Query(value = "select * from videos where status <> 'DELETED' order by likes desc, created_at desc limit :limit", nativeQuery = true)
     fun topByLikes(@Param("limit") limit: Int): List<Video>
 
-    @Query(
-        value = """
-        select v.* from videos v where v.status <> 'DELETED'
-        order by (
-            v.views
-            + (select count(*) from video_likes l where l.video_id = v.id) * 3
-            + (select count(*) from video_favorites f where f.video_id = v.id) * 5
-            - (select count(*) from video_reports r where r.video_id = v.id and r.status = 'OPEN') * 10
-        ) desc, v.created_at desc limit :limit
-        """,
-        nativeQuery = true
-    )
+    @Query(value = """
+        select v.* from videos v
+        left join (select video_id, count(*) as n from video_likes group by video_id) l on l.video_id = v.id
+        left join (select video_id, count(*) as n from video_favorites group by video_id) f on f.video_id = v.id
+        left join (select video_id, count(*) as n from video_reports where status = 'OPEN' group by video_id) r on r.video_id = v.id
+        where v.status <> 'DELETED'
+        order by (v.views + coalesce(l.n, 0) * 3 + coalesce(f.n, 0) * 5 - coalesce(r.n, 0) * 10) desc,
+                 v.created_at desc, v.id desc
+        limit :limit
+    """, nativeQuery = true)
     fun topByRating(@Param("limit") limit: Int): List<Video>
 
-    @Query(value = "select v.* from videos v where v.status <> 'DELETED' order by (select count(*) from video_favorites f where f.video_id = v.id) desc, v.created_at desc limit :limit", nativeQuery = true)
+    @Query(value = """
+        select v.* from videos v
+        left join (select video_id, count(*) as n from video_favorites group by video_id) f on f.video_id = v.id
+        where v.status <> 'DELETED'
+        order by coalesce(f.n, 0) desc, v.created_at desc, v.id desc limit :limit
+    """, nativeQuery = true)
     fun topByFavorites(@Param("limit") limit: Int): List<Video>
 
-    @Query(value = "select v.* from videos v where v.status <> 'DELETED' and (select count(*) from video_reports r where r.video_id = v.id and r.status = 'OPEN') > 0 order by (select count(*) from video_reports r where r.video_id = v.id and r.status = 'OPEN') desc, v.created_at desc limit :limit", nativeQuery = true)
+    @Query(value = """
+        select v.* from videos v
+        join (select video_id, count(*) as n from video_reports where status = 'OPEN' group by video_id) r on r.video_id = v.id
+        where v.status <> 'DELETED'
+        order by r.n desc, v.created_at desc, v.id desc limit :limit
+    """, nativeQuery = true)
     fun controversialVideos(@Param("limit") limit: Int): List<Video>
 
     @Query(

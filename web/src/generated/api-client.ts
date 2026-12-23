@@ -3,6 +3,15 @@
 // Run: pnpm generate:api
 import { apiErrorFromResponse } from '../api/errors'
 
+export interface InterestInput {
+  "interests": Array<string>
+}
+
+export interface CollectionInput {
+  "name": string
+  "videoId"?: number
+}
+
 export interface ImportVideoRequest {
   "telegramMessageId"?: number
   "storedFileName": string
@@ -92,7 +101,7 @@ export interface RegisterRequest {
 }
 
 export interface AuthResponse {
-  "token": string
+  "id": number
   "username": string
   "role": "USER" | "ADMIN"
   "expiresAt": number
@@ -183,6 +192,24 @@ export interface VideoPageDto {
   "totalPages": number
   "first": boolean
   "last": boolean
+}
+
+export interface LibraryPage {
+  "items": Array<VideoDto>
+  "nextCursor"?: string
+}
+
+export interface CollectionDto {
+  "id": number
+  "name": string
+  "count": number
+  "included": boolean
+}
+
+export interface CollectionPage {
+  "name": string
+  "items": Array<VideoDto>
+  "nextCursor"?: number
 }
 
 export interface CurrentUserDto {
@@ -409,7 +436,7 @@ export interface AdminVideoReportDto {
 }
 
 export type RequestOptions = {
-  token?: string
+  sessionKey?: string
   signal?: AbortSignal
   headers?: HeadersInit
   body?: unknown
@@ -440,10 +467,12 @@ export class ApiClient {
     if (options.body !== undefined && !(options.body instanceof FormData) && !headers.has('Content-Type')) {
       headers.set('Content-Type', 'application/json')
     }
-    if (options.token) headers.set('Authorization', `Bearer ${options.token}`)
+    if (options.sessionKey) headers.set('X-MellTok-User', options.sessionKey.split(':')[0])
+    if (method !== 'GET' && method !== 'HEAD') headers.set('X-MellTok-Request', '1')
 
     const response = await fetch(`${this.baseUrl}${path}`, {
       method,
+      credentials: options.sessionKey || path.startsWith('/api/auth/') ? 'include' : 'omit',
       headers,
       signal: options.signal,
       body: options.body === undefined
@@ -455,11 +484,39 @@ export class ApiClient {
 
     if (!response.ok) {
       const error = await apiErrorFromResponse(response)
-      if (error.status === 401 && options.token) window.dispatchEvent(new CustomEvent('melltok:auth-expired', { detail: { error, token: options.token } }))
+      if (error.status === 401 && options.sessionKey) window.dispatchEvent(new CustomEvent('melltok:auth-expired', { detail: { error, sessionKey: options.sessionKey } }))
       throw error
     }
     if (response.status === 204) return undefined as T
     return response.json() as Promise<T>
+  }
+
+  async getInterests(args: Record<string, never> = {} as Record<string, never>, options: RequestOptions = {}): Promise<Array<string>> {
+    return this.request<Array<string>>("GET", buildUrl("/api/me/interests", {}), { ...options })
+  }
+
+  async setInterests(args: { body: InterestInput } = {} as { body: InterestInput }, options: RequestOptions = {}): Promise<Array<string>> {
+    return this.request<Array<string>>("PUT", buildUrl("/api/me/interests", {}), { ...options, body: args.body })
+  }
+
+  async getCollection(args: { path: { "id": number }; query?: { "before"?: number } } = {} as { path: { "id": number }; query?: { "before"?: number } }, options: RequestOptions = {}): Promise<CollectionPage> {
+    return this.request<CollectionPage>("GET", buildUrl("/api/me/collections/{id}", args), { ...options })
+  }
+
+  async renameCollection(args: { path: { "id": number }; body: CollectionInput } = {} as { path: { "id": number }; body: CollectionInput }, options: RequestOptions = {}): Promise<number> {
+    return this.request<number>("PUT", buildUrl("/api/me/collections/{id}", args), { ...options, body: args.body })
+  }
+
+  async deleteCollection(args: { path: { "id": number } } = {} as { path: { "id": number } }, options: RequestOptions = {}): Promise<void> {
+    return this.request<void>("DELETE", buildUrl("/api/me/collections/{id}", args), { ...options })
+  }
+
+  async addToCollection(args: { path: { "id": number; "videoId": number } } = {} as { path: { "id": number; "videoId": number } }, options: RequestOptions = {}): Promise<void> {
+    return this.request<void>("PUT", buildUrl("/api/me/collections/{id}/videos/{videoId}", args), { ...options })
+  }
+
+  async removeFromCollection(args: { path: { "id": number; "videoId": number } } = {} as { path: { "id": number; "videoId": number } }, options: RequestOptions = {}): Promise<void> {
+    return this.request<void>("DELETE", buildUrl("/api/me/collections/{id}/videos/{videoId}", args), { ...options })
   }
 
   async importVideo(args: { body: ImportVideoRequest } = {} as { body: ImportVideoRequest }, options: RequestOptions = {}): Promise<ImportVideoResponse> {
@@ -506,12 +563,24 @@ export class ApiClient {
     return this.request<RecommendationPageDto>("POST", buildUrl("/api/videos/recommended/page", args), { ...options })
   }
 
+  async listCollections(args: { query?: { "videoId"?: number } } = {} as { query?: { "videoId"?: number } }, options: RequestOptions = {}): Promise<Array<CollectionDto>> {
+    return this.request<Array<CollectionDto>>("GET", buildUrl("/api/me/collections", args), { ...options })
+  }
+
+  async createCollection(args: { body: CollectionInput } = {} as { body: CollectionInput }, options: RequestOptions = {}): Promise<number> {
+    return this.request<number>("POST", buildUrl("/api/me/collections", {}), { ...options, body: args.body })
+  }
+
   async register(args: { body: RegisterRequest } = {} as { body: RegisterRequest }, options: RequestOptions = {}): Promise<AuthResponse> {
     return this.request<AuthResponse>("POST", buildUrl("/api/auth/register", {}), { ...options, body: args.body })
   }
 
   async saveOnboardingInterests(args: { body: OnboardingRequest } = {} as { body: OnboardingRequest }, options: RequestOptions = {}): Promise<Record<string, Record<string, unknown>>> {
     return this.request<Record<string, Record<string, unknown>>>("POST", buildUrl("/api/auth/onboarding", {}), { ...options, body: args.body })
+  }
+
+  async logout(args: Record<string, never> = {} as Record<string, never>, options: RequestOptions = {}): Promise<void> {
+    return this.request<void>("POST", buildUrl("/api/auth/logout", {}), { ...options })
   }
 
   async login(args: { body: LoginRequest } = {} as { body: LoginRequest }, options: RequestOptions = {}): Promise<AuthResponse> {
@@ -608,6 +677,10 @@ export class ApiClient {
 
   async getPopularVideos(args: { query?: { "limit"?: number } } = {} as { query?: { "limit"?: number } }, options: RequestOptions = {}): Promise<Array<VideoDto>> {
     return this.request<Array<VideoDto>>("GET", buildUrl("/api/videos/popular", args), { ...options })
+  }
+
+  async getLibraryPage(args: { path: { "section": string }; query?: { "limit"?: number; "cursor"?: string } } = {} as { path: { "section": string }; query?: { "limit"?: number; "cursor"?: string } }, options: RequestOptions = {}): Promise<LibraryPage> {
+    return this.request<LibraryPage>("GET", buildUrl("/api/videos/library/{section}", args), { ...options })
   }
 
   async getLatestVideos(args: { query?: { "limit"?: number; "afterId"?: number } } = {} as { query?: { "limit"?: number; "afterId"?: number } }, options: RequestOptions = {}): Promise<Array<VideoDto>> {

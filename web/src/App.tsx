@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState, lazy, Suspense } from 'react'
 import { ArrowRight, ChevronLeft, ChevronRight, RotateCw, X } from 'lucide-react'
+import { Collections, Interests } from './dialogs/Personal'
+import { InstallDialog } from './dialogs/Install'
+import { collectionPage } from './api/personal'
 import { Shell } from './site/Shell'
 import { Queue, Details } from './site/Library'
 import { emptyFilters, readRoute, searchPath, titles, videoPath } from './site/navigation'
@@ -7,7 +10,7 @@ import { AppleButton } from './ui/Appearance'
 import { AmbientLight, useGlass } from './ui/Glass'
 import { getRecommendationPage } from './api/recommendation-api'
 import { type VideoDto as Video, getVideoFeed, getVideoById } from './api/video-api'
-import { type AuthResponse as Auth } from './api/auth-api'
+import { logoutUser, type AuthResponse as Auth } from './api/auth-api'
 import { type DialogMode, type LoginIntent, type SavedPage } from './app/types'
 import { readAuth, saveAuth } from './api/session'
 import { ShareDialog } from './dialogs/Dialog'
@@ -34,6 +37,7 @@ export function App() {
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
+  const [collectionName,setCollectionName] = useState('')
   const [dialog,setDialog] = useState<DialogMode | null>(null)
   const [cinema,setCinema] = useState(false)
   const [shareTime,setShareTime] = useState(0)
@@ -49,14 +53,14 @@ export function App() {
   const [shortsPausedByUser, setShortsPausedByUser] = useState(false)
   const [showOnboarding, setShowOnboarding] = useState(false)
   const videoRef = useRef<HTMLVideoElement | null>(null)
-  const authTokenRef = useRef<string | undefined>(auth?.token)
+  const sessionKeyRef = useRef<string | undefined>(auth?.sessionKey)
   const shortsModeRef = useRef(false)
 
-  authTokenRef.current = auth?.token
+  sessionKeyRef.current = auth?.sessionKey
 
   const { undoToast, setUndoToast, showUndo, runUndo } = useUndo({ setMessage, setError })
   const feed = useFeed({
-    auth, authTokenRef, busy, setBusy, setMessage, setError, shortsMode, shortsModeRef,
+    auth, sessionKeyRef, busy, setBusy, setMessage, setError, shortsMode, shortsModeRef,
     setShortsFullscreen, setShortsPausedByUser, videoRef, navigate,
     beforeLoad: () => playback.flushCurrentVideo(),
     onReset: () => { setCatalog(null); setUndoToast(null) },
@@ -74,15 +78,15 @@ export function App() {
   } = feed
   const playback = usePlayback({
     auth, setVideos, setMessage, setError, shortsMode, setShortsFullscreen, videoRef,
-    selectedVideoRef, authTokenRef, feedModeRef, shortsModeRef
+    selectedVideoRef, sessionKeyRef, feedModeRef, shortsModeRef
   })
   const { networkStatus, setNetworkStatus, flushCurrentVideo } = playback
   const { form, askLogin, closeDialog } = useAccountForm({
-    auth, setAuth, authTokenRef, busy, setBusy, setMessage, setError, setDialog, searchTimerRef,
+    auth, setAuth, sessionKeyRef, busy, setBusy, setMessage, setError, setDialog, searchTimerRef,
     leaveSection, logout, onSignedIn
   })
   const studio = useStudio({
-    auth, authTokenRef, adminActive, videos, setVideos, selectedVideo, setSelectedId, setDialog,
+    auth, sessionKeyRef, adminActive, videos, setVideos, selectedVideo, setSelectedId, setDialog,
     busy, setBusy, error, setError, setMessage, collectionVersion, resetPagination,
     loadLatestVideos, showUndo, logout, navigate
   })
@@ -93,7 +97,7 @@ export function App() {
   } = studio
   const actions = useVideoActions({
     auth, videos, setVideos, selectedId, setSelectedId, feedMode, setMessage, setError,
-    setSelectedVideos, authTokenRef, collectionVersion, selectedVideo, selectVideo, loadStats,
+    setSelectedVideos, sessionKeyRef, collectionVersion, selectedVideo, selectVideo, loadStats,
     showUndo, askLogin
   })
   const { showReportDialog, setShowReportDialog, likeSelected, favoriteSelected, notInterestedSelected,
@@ -101,9 +105,9 @@ export function App() {
 
   useEffect(() => {
     const handleAuthExpired = (event: Event) => {
-      const token = (event as CustomEvent<{ token?: string }>).detail?.token
-      if (!token || token !== authTokenRef.current || token !== readAuth()?.token) return
-      authTokenRef.current = undefined
+      const sessionKey = (event as CustomEvent<{ sessionKey?: string }>).detail?.sessionKey
+      if (!sessionKey || sessionKey !== sessionKeyRef.current) return
+      sessionKeyRef.current = undefined
       saveAuth(null)
       setAuth(null)
       clearPersonalFeed()
@@ -165,7 +169,7 @@ export function App() {
     flushCurrentVideo()
     selectedVideoRef.current = null
     clearPersonalFeed()
-    authTokenRef.current = nextAuth.token
+    sessionKeyRef.current = nextAuth.sessionKey
     setAuth(nextAuth)
     saveAuth(nextAuth)
     const video=selectedVideo
@@ -177,20 +181,29 @@ export function App() {
       const time=videoRef.current?.currentTime || 0
       pendingAction.current={id:video.id,intent}
       window.history.replaceState(null,'',videoPath(video.id,shortsMode))
-      await openVideo(video.id,shortsMode,time,nextAuth.token)
-    } else await loadHome(nextAuth.token)
+      await openVideo(video.id,shortsMode,time,nextAuth.sessionKey)
+    } else await loadHome(nextAuth.sessionKey)
     if (register) setShowOnboarding(true)
   }
 
-  function logout(): void {
-    flushCurrentVideo()
+  async function logout(): Promise<void> {
+    const deleted = !sessionKeyRef.current
+    if (!deleted) flushCurrentVideo()
+    try {
+      await logoutUser()
+    } catch {
+      if (!deleted) {
+        setError('Не удалось выйти из аккаунта. Проверьте соединение и повторите попытку.')
+        return
+      }
+    }
 
-    authTokenRef.current = undefined
+    sessionKeyRef.current = undefined
     saveAuth(null)
     setAuth(null)
     clearPersonalFeed()
     playback.clearSamples()
-    setMessage('Сессия очищена.')
+    if (!deleted) setMessage('Сессия очищена.')
     setError('')
     void loadHome(null)
   }
@@ -201,6 +214,7 @@ export function App() {
     pendingAction.current=null
     if(pending.intent==='favorite' && !selectedVideo.favoriteByMe)void favoriteSelected()
     if(pending.intent==='like' && !selectedVideo.likedByMe)void likeSelected()
+    if(pending.intent==='collect')setDialog('collect')
     if(pending.intent==='report')setShowReportDialog(true)
     if(pending.intent==='hide')setMessage('Теперь можно скрыть ролик в меню дополнительных действий.')
   },[auth,loadingFeed,dialog,selectedVideo?.id])
@@ -218,7 +232,7 @@ export function App() {
     const saved=savedPages.current
     const current=readRoute(new URL(location.href))
     const savedFilters = current.kind==='search' ? current.filters : feedMode==='search' ? filters : emptyFilters
-    saved.set(key,{path,token:auth?.token,mode:feedMode,filters:savedFilters,videos,id:selectedVideo.id,
+    saved.set(key,{path,sessionKey:auth?.sessionKey,mode:feedMode,filters:savedFilters,videos,id:selectedVideo.id,
       shorts:shortsMode,cursor,time:videoRef.current?.currentTime || 0,scroll:listRef.current?.scrollTop || 0,top:window.scrollY})
     if(saved.size>12) saved.delete(saved.keys().next().value!)
     window.history.replaceState({...window.history.state,key},'',path)
@@ -259,7 +273,7 @@ export function App() {
     if(!shorts) window.scrollTo(0,0)
   }
 
-  async function openVideo(id:number, shorts:boolean, time:number|null, token=authTokenRef.current) {
+  async function openVideo(id:number, shorts:boolean, time:number|null, sessionKey=sessionKeyRef.current) {
     setShortsMode(shorts)
     setShortsPausedByUser(false)
     pendingTime.current=time==null?null:{id,time,play:shorts}
@@ -277,7 +291,7 @@ export function App() {
       }
       // A failure in the surrounding feed must not prevent a direct link from opening.
       try {
-        if(token){
+        if(sessionKey){
           const page=await getRecommendationPage(options)
           return {items:[video,...page.items.filter(v=>v.id!==id)],cursor:page.hasMore
               ? {kind:'recommended',sessionId:page.sessionId,page:1} : null}
@@ -288,7 +302,7 @@ export function App() {
         if(options.signal.aborted)throw err
         return [video]
       }
-    },token?'recommended':'feed','Видео недоступно.',token)
+    },sessionKey?'recommended':'feed','Видео недоступно.',sessionKey)
   }
 
   function leaveSection(){
@@ -299,9 +313,9 @@ export function App() {
   function navigate(path:string, replace=false) {
     window.clearTimeout(searchTimerRef.current)
     const route=readRoute(new URL(path,location.origin))
-    const restricted=route.kind==='admin'||route.kind==='settings'||(route.kind==='section'&&['history','favorites','continue'].includes(route.section))
-    if(restricted&&!authTokenRef.current){askLogin('section',path);return}
-    const overlay=route.kind==='admin'||route.kind==='settings'
+    const restricted=route.kind==='personal'||route.kind==='collection'||route.kind==='admin'||route.kind==='settings'||(route.kind==='section'&&['history','favorites','continue'].includes(route.section))
+    if(restricted&&!sessionKeyRef.current){askLogin('section',path);return}
+    const overlay=route.kind==='personal'||route.kind==='admin'||route.kind==='settings'
     if(!replace && path!==location.pathname+location.search && !(adminActive.current && route.kind==='admin')) {
       rememberPage()
       window.history.pushState(overlay?{overlay:true}:null,'',path)
@@ -314,7 +328,7 @@ export function App() {
     window.clearTimeout(searchTimerRef.current)
     const route=readRoute(new URL(location.href))
     const saved=savedPages.current.get(window.history.state?.key)
-    const token=authTokenRef.current
+    const sessionKey=sessionKeyRef.current
     const isAdmin=readAuth()?.role==='ADMIN'
     const wasAdmin=adminActive.current
     adminActive.current=route.kind==='admin' && isAdmin
@@ -331,7 +345,7 @@ export function App() {
       setSelectedId(null)
       setSelectedVideos([])
     }
-    if(saved && saved.token===token && saved.path===location.pathname+location.search && !wasAdmin) {
+    if(saved && saved.mode!=='collection' && saved.sessionKey===sessionKey && saved.path===location.pathname+location.search && !wasAdmin) {
       flushCurrentVideo()
       resetPagination()
       feedAbortRef.current?.abort()
@@ -370,7 +384,12 @@ export function App() {
       if(route.tab==='users') void loadUsers()
       return
     }
-    if(route.kind==='settings' && token) {
+    if(route.kind==='personal' && sessionKey){
+      if(wasAdmin || !queueRef.current.length)void loadHome()
+      setDialog(route.dialog)
+      return
+    }
+    if(route.kind==='settings' && sessionKey) {
       if(wasAdmin || !queueRef.current.length)void loadHome()
       setDialog('settings')
       return
@@ -381,11 +400,20 @@ export function App() {
     }
     setShortsMode(false)
     pendingTime.current=null
+    if(route.kind==='collection' && sessionKey){
+      setCollectionName('')
+      void loadVideoCollection(async options=>{
+        const page=await collectionPage(route.id,options)
+        if(!options.signal.aborted && sessionKey===sessionKeyRef.current)setCollectionName(page.name)
+        return {items:page.items,cursor:page.nextCursor?{kind:'collection',id:route.id,page:page.nextCursor}:null}
+      },'collection','В коллекции пока нет доступных видео.')
+      return
+    }
     if(route.kind==='search') {applyFilters(route.filters);void loadFeed(route.filters);return}
     if(route.kind==='section'){
       if(route.section==='latest'){void loadLatestVideos();return}
       if(route.section==='popular'){void loadPopular();return}
-      if(token) {
+      if(sessionKey) {
         if(route.section==='favorites')void loadFavorites()
         if(route.section==='history')void loadHistory()
         if(route.section==='continue')void loadContinueWatching()
@@ -395,7 +423,7 @@ export function App() {
     if(route.kind!=='home') {
       const path=location.pathname+location.search
       window.history.replaceState(null,'','/')
-      if(!token && route.kind!=='unknown')askLogin('section',path)
+      if(!sessionKey && route.kind!=='unknown')askLogin('section',path)
     }
     void loadHome()
   }
@@ -422,6 +450,7 @@ export function App() {
     return ()=>window.clearTimeout(id)
   },[message,error])
 
+  const collect=()=>auth?setDialog('collect'):askLogin('collect')
   const goBack=()=>{if(selectedIndex>0)jumpTo(videos[selectedIndex-1],shortsMode,true,true)}
   const goForward=()=>moveSelection(1)
   const switchMode=()=>{if(selectedVideo)jumpTo(selectedVideo,!shortsMode);else setShortsMode(false)}
@@ -431,7 +460,7 @@ export function App() {
     <div className="empty-art"><img src="/mell.svg" alt=""/></div>
     <h2>{loadingFeed?'Загружаем видео…':missing?'Видео недоступно':error?'Не удалось загрузить видео':
       feedMode==='search'?'Ничего не найдено':feedMode==='favorites'?'В избранном пока пусто':
-      feedMode==='history'?'История пуста':feedMode==='continue'?'Нет незавершённых видео':feedMode==='recommended'?'Вы посмотрели все рекомендации':'Здесь появятся видео'}</h2>
+      feedMode==='collection'?'В коллекции пока нет доступных видео':feedMode==='history'?'История пуста':feedMode==='continue'?'Нет незавершённых видео':feedMode==='recommended'?'Вы посмотрели все рекомендации':'Здесь появятся видео'}</h2>
     {!loadingFeed&&<><p>{missing?'Возможно, ролик удалён или скрыт.':error || (feedMode==='search'?'Попробуйте другой запрос или сбросьте фильтры.':
         feedMode==='favorites'?'Сохраняйте понравившиеся ролики с помощью закладки.':
         feedMode==='feed'?'Загляните сюда чуть позже.':'Выберите другую подборку для просмотра.')}</p>
@@ -446,12 +475,13 @@ export function App() {
       {!studioOpen && <AmbientLight poster={selectedVideo?.previewUrl ? mediaUrl(selectedVideo.previewUrl) : undefined}/>}
       {!studioOpen && <Shell auth={auth} mode={feedMode} filters={filters} setFilters={editSearch}
         shorts={shortsMode} canSwitch={!!selectedVideo} toggleShorts={switchMode} navigate={navigate}
-        login={()=>askLogin()} logout={logout} shortcuts={()=>setDialog('shortcuts')} appearance={()=>setDialog('appearance')}>
+        install={()=>setDialog('install')} login={()=>askLogin()} logout={logout} shortcuts={()=>setDialog('shortcuts')} appearance={()=>setDialog('appearance')}>
         <main className={'watch-area'+(cinema&&!shortsMode?' theater':'')+(shortsMode?' is-shorts':'')}>
           <div className="now">
             <div className="section-head">
-              <h2>{shortsMode?'Shorts':missing?'Видео':pageTitle}</h2>
-              {feedMode==='search' ? <button className="reset-link" onClick={()=>navigate('/')}>Сбросить <X/></button> :
+              <h2>{shortsMode?'Shorts':missing?'Видео':feedMode==='collection'?collectionName||pageTitle:pageTitle}</h2>
+              {feedMode==='collection' ? <button className="reset-link" onClick={()=>navigate('/collections')}>Коллекции</button> :
+              feedMode==='search' ? <button className="reset-link" onClick={()=>navigate('/')}>Сбросить <X/></button> :
                 <AppleButton className="refresh" title="Обновить ленту" aria-label="Обновить ленту" onClick={()=>navigate(feedMode==='recommended'||feedMode==='feed'?'/':'/'+feedMode)} disabled={busy}><RotateCw/></AppleButton>}
               {!shortsMode && selectedVideo && <div className="stepper" ref={stepper}>
                 <span>{selectedIndex+1} <i>/</i> {videos.length}</span>
@@ -460,18 +490,18 @@ export function App() {
               </div>}
             </div>
             {shortsMode ? (
-              <Shorts
+              <Shorts collect={collect}
                 busy={busy} shortsFullscreen={shortsFullscreen} shortsPausedByUser={shortsPausedByUser}
                 setShortsPausedByUser={setShortsPausedByUser} videoRef={videoRef} share={share} restoreTime={restoreTime}
                 navigate={navigate} emptyView={emptyView} playback={playback} actions={actions}
                 pausedByOverlay={!!dialog || showReportDialog || studioOpen} feed={feed}
               />
             ) : selectedVideo ? <>
-              <WatchVideo key={selectedVideo.id}
+              <WatchVideo
                 cinema={cinema} setCinema={setCinema} autoNext={autoNext} videoRef={videoRef} restoreTime={restoreTime}
                 goForward={goForward} playback={playback} feed={feed}
               />
-              <Details key={'details'+selectedVideo.id} video={selectedVideo} mode={feedMode} admin={auth?.role==='ADMIN'}
+              <Details collect={collect} key={'details'+selectedVideo.id} video={selectedVideo} mode={feedMode} admin={auth?.role==='ADMIN'}
                 like={()=>void likeSelected()} save={()=>void favoriteSelected()} share={share} hide={()=>void notInterestedSelected()}
                 remove={()=>void removeSelectedFromHistory()} report={openReport} destroy={()=>void deleteSelectedVideo()}
                 edit={()=>setDialog('edit')} filter={(key,value)=>navigate(searchPath({...emptyFilters,[key]:value}))}/>
@@ -498,6 +528,17 @@ export function App() {
         auth={auth} busy={busy} message={message} error={error} setError={setError} dialog={dialog}
         autoNext={autoNext} setAutoNext={setAutoNext} closeDialog={closeDialog} form={form}
       />
+      {dialog==='install' && <InstallDialog close={closeDialog}/>}
+      {dialog==='interests' && auth && <Interests key={auth.sessionKey} sessionKey={auth.sessionKey}
+        close={leaveSection} saved={()=>{if(sessionKeyRef.current===auth.sessionKey)navigate('/',true)}}/>}
+      {(dialog==='collections'||dialog==='collect') && auth &&
+        <Collections key={auth.sessionKey} sessionKey={auth.sessionKey}
+          videoId={dialog==='collect'?selectedVideo?.id:undefined}
+          close={dialog==='collections'?leaveSection:closeDialog} open={id=>navigate('/collections/'+id,true)}
+          changed={(id,name)=>{
+            if(sessionKeyRef.current!==auth.sessionKey)return
+            if(location.pathname==='/collections/'+id)navigate(name?location.pathname:'/',true)
+          }}/>}
       {dialog==='share' && selectedVideo && <ShareDialog id={selectedVideo.id} seconds={shareTime} close={closeDialog}/>}
       <VideoDialogs
         studio={studio} dialog={dialog} auth={auth} busy={busy} error={error} message={message}

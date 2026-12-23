@@ -49,20 +49,17 @@ export function getLatestVideos(limit = 50, options: ApiRequestOptions = {}, aft
   return apiClient.request<VideoDto[]>('GET', `/api/videos/latest?${params}`, options)
 }
 
-export function recordImpression(videoId: number, surface: string, token?: string): Promise<void> {
-  return apiClient.recordImpression({ path: { id: videoId }, query: { surface } }, { token })
+export function recordImpression(videoId: number, surface: string, sessionKey?: string): Promise<void> {
+  return apiClient.recordImpression({ path: { id: videoId }, query: { surface } }, { sessionKey })
 }
 
-export function getFavoriteVideos(limit = 50, options: ApiRequestOptions = {}): Promise<VideoDto[]> {
-  return apiClient.request<VideoDto[]>('GET', `/api/videos/favorites?limit=${limit}`, options)
-}
+export type LibrarySection = 'favorites' | 'history' | 'continue'
 
-export function getWatchHistory(limit = 50, options: ApiRequestOptions = {}): Promise<VideoDto[]> {
-  return apiClient.request<VideoDto[]>('GET', `/api/videos/history?limit=${limit}`, options)
-}
-
-export function getContinueWatchingVideos(limit = 50, options: ApiRequestOptions = {}): Promise<VideoDto[]> {
-  return apiClient.request<VideoDto[]>('GET', `/api/videos/continue-watching?limit=${limit}`, options)
+export function getLibraryPage(section: LibrarySection, options: ApiRequestOptions, cursor?: string) {
+  const params = new URLSearchParams({ limit: '20' })
+  if (cursor) params.set('cursor', cursor)
+  return apiClient.request<{ items: VideoDto[]; nextCursor?: string | null }>(
+    'GET', `/api/videos/library/${section}?${params}`, options)
 }
 
 export function getVideosByCategory(category: string, limit = 50, options: ApiRequestOptions = {}): Promise<VideoDto[]> {
@@ -75,17 +72,17 @@ export function getVideosByTag(tag: string, limit = 50, options: ApiRequestOptio
   return apiClient.request<VideoDto[]>('GET', `/api/videos/tag?${params}`, options)
 }
 
-export function toggleVideoLike(videoId: number, token: string): Promise<VideoDto> {
-  return apiClient.request<VideoDto>('POST', `/api/videos/${videoId}/like`, { token })
+export function toggleVideoLike(videoId: number, sessionKey: string): Promise<VideoDto> {
+  return apiClient.request<VideoDto>('POST', `/api/videos/${videoId}/like`, { sessionKey })
 }
 
-export function toggleVideoFavorite(videoId: number, token: string): Promise<VideoDto> {
-  return apiClient.request<VideoDto>('POST', `/api/videos/${videoId}/favorite`, { token })
+export function toggleVideoFavorite(videoId: number, sessionKey: string): Promise<VideoDto> {
+  return apiClient.request<VideoDto>('POST', `/api/videos/${videoId}/favorite`, { sessionKey })
 }
 
 export function saveVideoProgress(
   videoId: number,
-  token: string,
+  sessionKey: string,
   positionSec: number,
   durationSec: number | null,
   watchedSec: number | null,
@@ -93,15 +90,15 @@ export function saveVideoProgress(
 ): Promise<VideoDto> {
   return apiClient.request<VideoDto>('POST', `/api/videos/${videoId}/progress`, {
     ...options,
-    token,
+    sessionKey,
     body: { positionSec, durationSec, watchedSec }
   })
 }
 
-export function recordVideoView(videoId: number, token: string): Promise<VideoDto> {
-  return apiClient.request<VideoDto>('POST', `/api/videos/${videoId}/view`, { token })
+export function recordVideoView(videoId: number, sessionKey: string): Promise<VideoDto> {
+  return apiClient.request<VideoDto>('POST', `/api/videos/${videoId}/view`, { sessionKey })
 }
 
-export function removeVideoFromHistory(videoId: number, token: string): Promise<{ status?: string }> {
-  return apiClient.request<{ status?: string }>('DELETE', `/api/videos/${videoId}/history`, { token })
+export function removeVideoFromHistory(videoId: number, sessionKey: string): Promise<{ status?: string }> {
+  return apiClient.request<{ status?: string }>('DELETE', `/api/videos/${videoId}/history`, { sessionKey })
 }

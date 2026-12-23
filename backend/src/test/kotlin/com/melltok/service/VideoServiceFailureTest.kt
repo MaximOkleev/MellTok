@@ -7,7 +7,6 @@ import com.melltok.exception.ValidationException
 import com.melltok.model.User
 import com.melltok.model.Video
 import com.melltok.repository.*
-import io.micrometer.core.instrument.simple.SimpleMeterRegistry
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -25,16 +24,31 @@ class VideoServiceFailureTest {
     private val mapper = mock<VideoMapperService>()
     private val user = User(id = 1, username = "tester", passwordHash = "test")
 
-    private fun service() = VideoService(
-        videos = videos, likes = mock(), views = mock(), viewEvents = mock(),
-        progress = mock(), favorites = mock(), reports = mock(), hidden = mock(),
-        impressions = mock(), deliveries = mock(), searchEvents = mock(), mapper = mapper,
-        preferences = mock(), quality = mock(), abuse = mock(),
-        files = VideoFileService(directory.toString(), 0), ai = mock(),
-        registry = SimpleMeterRegistry(), quarantineReportThreshold = 5
+    private fun service() = VideoManagementService(
+        videos = videos,
+        likes = mock(),
+        views = mock(),
+        viewEvents = mock(),
+        progress = mock(),
+        favorites = mock(),
+        reports = mock(),
+        hidden = mock(),
+        impressions = mock(),
+        mapper = mapper,
+        files = VideoFileService(directory.toString(), 0)
     )
 
-    private fun upload(service: VideoService, category: String? = null) = service.upload(
+    private fun playback() = WatchProgressService(
+        videos = videos,
+        views = mock(),
+        viewEvents = mock(),
+        progress = mock(),
+        mapper = mapper,
+        preferences = mock(),
+        abuse = mock()
+    )
+
+    private fun upload(service: VideoManagementService, category: String? = null) = service.upload(
         MockMultipartFile("file", "clip.mp4", "video/mp4", byteArrayOf(1, 2, 3)),
         null, category, null, user
     )
@@ -120,7 +134,7 @@ class VideoServiceFailureTest {
     fun `client duration cannot override known server duration`() {
         whenever(videos.findById(1)).thenReturn(Optional.of(Video(id = 1, durationSec = 60)))
         assertThrows(ValidationException::class.java) {
-            service().saveProgress(1, user, VideoProgressRequest(positionSec = 100, durationSec = 1000))
+            playback().saveProgress(1, user, VideoProgressRequest(positionSec = 100, durationSec = 1000))
         }
     }
 }

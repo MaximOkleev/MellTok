@@ -6,7 +6,7 @@ import com.melltok.dto.ImportVideoResponse
 import com.melltok.exception.ForbiddenException
 import com.melltok.model.ImportRun
 import com.melltok.repository.ImportRunRepository
-import com.melltok.service.VideoService
+import com.melltok.service.VideoManagementService
 import io.micrometer.core.instrument.MeterRegistry
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.tags.Tag
@@ -21,7 +21,7 @@ import java.util.concurrent.TimeUnit
 @RestController
 @RequestMapping("/internal")
 class InternalImportController(
-    private val videoService: VideoService,
+    private val videoManagement: VideoManagementService,
     private val importRuns: ImportRunRepository,
     private val registry: MeterRegistry,
     @Value("\${importer.token}") private val importToken: String
@@ -35,7 +35,7 @@ class InternalImportController(
         verify(token)
         val started = System.nanoTime()
         return try {
-            videoService.importVideo(request)
+            videoManagement.importVideo(request)
         } finally {
             registry.timer("import_video_seconds").record(System.nanoTime() - started, TimeUnit.NANOSECONDS)
         }

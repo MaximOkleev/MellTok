@@ -1,4 +1,6 @@
+import { rememberRecent } from './preload'
 import React, { useState, type RefObject } from 'react'
+import { useVideoWindow, VideoSlot } from './VideoSlot'
 import { Player } from './Player'
 import { minimumWatchSeconds } from '../api/playback-tracker'
 import { type Setter } from '../app/types'
@@ -26,61 +28,49 @@ export function WatchVideo({ cinema, setCinema, autoNext, videoRef, restoreTime,
     beginPlaybackTracking, trackPlayback, resetPlaybackAfterSeek, handleVideoDoubleClick,
     toggleMute, changePlaybackRate, rememberVolume, openFullscreen, togglePictureInPicture
   } = playback
-  const [videoError, setVideoError] = useState('')
+  const [failedId, setFailedId] = useState<number | null>(null)
+  const slots = useVideoWindow(feed.videos, feed.selectedIndex, videoRef)
   if (!selectedVideo) return null
 
   return (
-    <Player player={videoRef}
+    <Player player={videoRef} videoId={selectedVideo.id}
       poster={selectedVideo.previewUrl ? mediaUrl(selectedVideo.previewUrl) : undefined}
       sheet={selectedVideo.thumbnailSheetUrl ? mediaUrl(selectedVideo.thumbnailSheetUrl) : undefined}
       columns={selectedVideo.thumbnailSheetColumns} seconds={selectedVideo.durationSec}
-      cinema={cinema} onCinema={()=>setCinema(!cinema)} error={videoError} speed={playbackRate}
+      cinema={cinema} onCinema={()=>setCinema(!cinema)} error={failedId === selectedVideo.id ? 'Видео временно недоступно' : ''} speed={playbackRate}
       onMute={toggleMute} onSpeed={changePlaybackRate} hasNext={hasNext} next={goForward}
       onPiP={()=>void togglePictureInPicture()} onFullscreen={openFullscreen}>
-          <video
-              ref={videoRef}
-              src={mediaUrl(selectedVideo.url)}
+      {slots.map(slot => (
+          <VideoSlot key={slot.video.id} {...slot} player={videoRef}
+              muted={playerSettingsRef.current.muted}
               className="preview-video"
               poster={selectedVideo.previewUrl ? mediaUrl(selectedVideo.previewUrl) : undefined}
               aria-label={caption(selectedVideo)}
-              playsInline
-              preload="metadata"
               onDoubleClick={handleVideoDoubleClick}
               onVolumeChange={(event) => rememberVolume(event.currentTarget)}
-              onLoadStart={() => {
-                setVideoError('')
-              }}
-              onCanPlay={event=>restoreTime(event.currentTarget,selectedVideo.id)}
-              onError={() => {
-                setVideoError('Видео временно недоступно')
-              }}
-              onLoadedMetadata={(event: React.SyntheticEvent<HTMLVideoElement>) => {
-                const duration = Number.isFinite(event.currentTarget.duration) ? Math.round(event.currentTarget.duration) : selectedVideo.durationSec || 0
-                event.currentTarget.playbackRate = playbackRate
-                event.currentTarget.volume = playerSettingsRef.current.volume
-                event.currentTarget.muted = playerSettingsRef.current.muted
-
-                if (duration > 0) {
-                  setLocalDurations((current) => ({
-                    ...current,
-                    [selectedVideo.id]: duration
-                  }))
-
-                  setVideos((current) =>
-                      current.map((video) =>
-                          video.id === selectedVideo.id
-                              ? { ...video, durationSec: video.durationSec ?? duration }
-                              : video
-                      )
-                  )
-
-                  const resumeAt = selectedVideo.progressSec ?? 0
-                  if (!restoreTime(event.currentTarget, selectedVideo.id) && resumeAt >= 5 && resumeAt < duration * 0.9 && duration - resumeAt > 5) {
-                    event.currentTarget.currentTime = Math.min(resumeAt, duration - 1)
+              onLoadStart={() => setFailedId(null)}
+              onCanPlay={event => restoreTime(event.currentTarget, selectedVideo.id)}
+              onError={() => setFailedId(selectedVideo.id)}
+              onReady={node => {
+                setFailedId(null)
+                const duration = Number.isFinite(node.duration) ? Math.round(node.duration) : selectedVideo.durationSec || 0
+                node.playbackRate = playbackRate
+                node.volume = playerSettingsRef.current.volume
+                node.muted = playerSettingsRef.current.muted
+                if (duration <= 0) return
+                if (selectedVideo.durationSec !== duration) {
+                  setLocalDurations(current => current[selectedVideo.id] === duration
+                    ? current : { ...current, [selectedVideo.id]: duration })
+                  if (!selectedVideo.durationSec) {
+                    setVideos(current => current.map(video => video.id === selectedVideo.id
+                      ? { ...video, durationSec: duration } : video))
                   }
-
-                  progressSaveAtRef.current.set(selectedVideo.id, Date.now())
                 }
+                const resumeAt = selectedVideo.progressSec ?? 0
+                if (!restoreTime(node, selectedVideo.id) && resumeAt >= 5 && resumeAt < duration * 0.9 && duration - resumeAt > 5) {
+                  node.currentTime = Math.min(resumeAt, duration - 1)
+                }
+                rememberRecent(progressSaveAtRef.current, selectedVideo.id, Date.now())
               }}
               onPlay={(event: React.SyntheticEvent<HTMLVideoElement>) => {
                 if (document.visibilityState === 'hidden') {
@@ -108,13 +98,10 @@ export function WatchVideo({ cinema, setCinema, autoNext, videoRef, restoreTime,
 
                   if (duration && duration > 0) {
                     const progressPercent = Math.min(100, Math.floor((position / duration) * 100))
-                    setVideos((current) =>
-                        current.map((video) =>
-                            video.id === selectedVideo.id && video.progressPercent !== progressPercent
-                                ? { ...video, progressSec: Math.floor(position), progressPercent }
-                                : video
-                        )
-                    )
+                    if (progressPercent !== selectedVideo.progressPercent) {
+                      setVideos(current => current.map(video => video.id === selectedVideo.id
+                        ? { ...video, progressSec: Math.floor(position), progressPercent } : video))
+                    }
                   }
                 }
               }}
@@ -140,18 +127,13 @@ export function WatchVideo({ cinema, setCinema, autoNext, videoRef, restoreTime,
                     event.currentTarget.duration,
                     true
                 )
-                if (autoNext) {
-                  const endedPlayer = event.currentTarget
-                  const endedId = selectedVideo.id
-                  window.setTimeout(() => {
-                    if (selectedVideoRef.current?.id === endedId && videoRef.current === endedPlayer &&
-                        endedPlayer.ended && document.visibilityState === 'visible') {
-                      moveSelection(1)
-                    }
-                  }, 150)
+                if (autoNext && selectedVideoRef.current?.id === selectedVideo.id &&
+                    videoRef.current === event.currentTarget && event.currentTarget.ended) {
+                  moveSelection(1)
                 }
               }}
           />
+      ))}
     </Player>
   )
 }

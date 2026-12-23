@@ -25,19 +25,29 @@ function mockStorage(t) {
 test('signing out clears the account and keeps player preferences', t => {
   const data = mockStorage(t)
   data.set('melltok_auto_next', 'false')
-  const account = { username: 'test', role: 'USER', token: 'fixture' }
+  const account = { username: 'test', role: 'USER', sessionKey: 'fixture' }
   saveAuth(account)
+  assert.equal(data.has('melltok_auth'), false)
   assert.deepEqual(readAuth(), account)
   saveAuth(null)
   assert.equal(readAuth(), null)
   assert.equal(data.get('melltok_auto_next'), 'false')
 })
 
-test('expired accounts are removed and invalid JSON falls back to guest mode', t => {
+test('expired accounts are removed and storage cannot establish a session', t => {
   const data = mockStorage(t)
-  saveAuth({ username: 'test', role: 'USER', token: 'fixture', expiresAt: 1 })
+  saveAuth({ username: 'test', role: 'USER', sessionKey: 'fixture', expiresAt: 1 })
   assert.equal(readAuth(), null)
   assert.equal(data.has('melltok_auth'), false)
   data.set('melltok_auth', '{')
   assert.equal(readAuth(), null)
+})
+
+test('migration removes both legacy credentials without copying them', async t => {
+  const { migrateBrowserStorage } = await loadSource('api/browser-storage.ts')
+  const data = mockStorage(t)
+  data.set('tgfeed_auth', 'old')
+  data.set('melltok_auth', 'new')
+  migrateBrowserStorage(localStorage)
+  assert.equal(data.size, 0)
 })

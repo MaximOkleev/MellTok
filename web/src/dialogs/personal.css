@@ -1,0 +1,16 @@
+.personal-form,.personal-list {display:grid;gap:12px;min-width:0}
+.personal-list {gap:0;max-height:40dvh;overflow:auto}
+.personal-list>div,.personal-row,.interest-options,.interest-options button {display:flex;align-items:center;gap:8px}
+.personal-list>div {border-top:1px solid var(--line);padding:4px 0}
+.personal-row {flex:1;min-width:0;min-height:44px;text-align:left;font-weight:650}
+.personal-row span {flex:1;overflow-wrap:anywhere}
+.personal-row small {color:var(--muted)}
+.personal-row:hover,.personal-row[aria-pressed=true] {color:var(--accent)}
+.personal-list svg,.interest-options svg {width:18px;height:18px;flex-shrink:0}
+.interest-options {flex-wrap:wrap}
+.interest-options button {padding:10px 14px;border:1px solid var(--line);border-radius:24px;font-size:14px;min-height:42px}
+.interest-options button[aria-pressed=true] {border-color:var(--accent);background:#ff477620}
+.site-dialog .pair {display:flex;gap:10px}
+.site-dialog .pair>* {flex:1}
+.site-dialog [role=status]:empty {display:none}
+@media (display-mode:standalone) {.sidebar .install-link {display:none}}

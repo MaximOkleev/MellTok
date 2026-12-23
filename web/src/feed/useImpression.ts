@@ -30,7 +30,7 @@ export function useImpression({ videoRef, feed, auth, shortsMode, disabled }: Op
         if (document.hidden || videoRef.current !== player || player.error) return
         sent = true
         impressionRef.current = impressionKey
-        void recordImpression(id, feedMode, auth?.token).catch(() => undefined)
+        void recordImpression(id, feedMode, auth?.sessionKey).catch(() => undefined)
       }, 1000)
     }
     const observer = new IntersectionObserver(([entry]) => {
@@ -46,5 +46,5 @@ export function useImpression({ videoRef, feed, auth, shortsMode, disabled }: Op
       player.removeEventListener('loadeddata', schedule)
       document.removeEventListener('visibilitychange', schedule)
     }
-  }, [id, feedMode, auth?.token, auth?.username, shortsMode, disabled, videoRef, impressionRef])
+  }, [id, feedMode, auth?.sessionKey, auth?.username, shortsMode, disabled, videoRef, impressionRef])
 }

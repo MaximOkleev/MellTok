@@ -6,7 +6,7 @@ import { type Setter } from '../app/types'
 import { readError, api } from '../api/request'
 import { smartTitle, mediaUrl } from '../site/video'
 
-const onboardingInterests = ['Мемы', 'Игры', 'Животные', 'Музыка', 'Спорт', 'Еда', 'Транспорт', 'Путешествия', 'Люди', 'Места', 'Быт', 'Другое']
+export const onboardingInterests = ['Мемы', 'Игры', 'Животные', 'Музыка', 'Спорт', 'Еда', 'Транспорт', 'Путешествия', 'Люди', 'Места', 'Быт', 'Другое']
 
 type Props = {
   auth: Auth | null
@@ -18,7 +18,7 @@ type Props = {
   setError: Setter<string>
   setLocalDurations: Setter<Record<number, number>>
   setShowOnboarding: Setter<boolean>
-  loadHome: (tokenOverride?: string | null) => Promise<void>
+  loadHome: (sessionOverride?: string | null) => Promise<void>
 }
 
 export function Onboarding({
@@ -41,14 +41,14 @@ export function Onboarding({
   }
 
   async function submitOnboardingInterests(): Promise<void> {
-    if (!auth?.token || selectedInterests.length < 3) return
+    if (!auth?.sessionKey || selectedInterests.length < 3) return
 
     setBusy(true)
     setError('')
     setMessage('')
 
     try {
-      await saveOnboardingInterests(auth.token, selectedInterests)
+      await saveOnboardingInterests(auth.sessionKey, selectedInterests)
 
       setOnboardingStep('cards')
       setOnboardingCardIndex(0)
@@ -64,12 +64,12 @@ export function Onboarding({
     setShowOnboarding(false)
     setOnboardingStep('topics')
     setOnboardingCardIndex(0)
-    if (auth?.token) await loadHome()
+    if (auth?.sessionKey) await loadHome()
     setMessage('Готово. Персональная лента уже подстроилась под первые сигналы.')
   }
 
   async function rateOnboardingVideo(action: 'like' | 'dislike' | 'skip'): Promise<void> {
-    if (!auth?.token || !onboardingVideo) {
+    if (!auth?.sessionKey || !onboardingVideo) {
       await finishOnboarding()
       return
     }
@@ -79,10 +79,10 @@ export function Onboarding({
 
     try {
       if (action === 'like') {
-        const updated = await toggleVideoLike(onboardingVideo.id, auth.token)
+        const updated = await toggleVideoLike(onboardingVideo.id, auth.sessionKey)
         setVideos((current) => current.map((video) => video.id === updated.id ? { ...video, ...updated } : video))
       } else if (action === 'dislike') {
-        const response = await api(`/api/videos/${onboardingVideo.id}/not-interested`, { method: 'POST' }, auth.token)
+        const response = await api(`/api/videos/${onboardingVideo.id}/not-interested`, { method: 'POST' }, auth.sessionKey)
         if (!response.ok) throw new Error(await readError(response))
       }
 

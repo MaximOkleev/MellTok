@@ -9,8 +9,6 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-melltok}
       POSTGRES_USER: ${POSTGRES_USER:-melltok}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
-    ports:
-      - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -35,14 +33,14 @@ services:
       JWT_SECRET: ${JWT_SECRET:?Set a random JWT_SECRET of at least 32 characters}
       IMPORT_TOKEN: ${IMPORT_TOKEN:?Set a random IMPORT_TOKEN of at least 24 characters}
       IMPORTER_URL: http://telegram-importer:8090
+      SEARCH_VISION_URL: http://video-search:8091
       VIDEO_DIR: /videos
+      APP_COOKIE_SECURE: "${COOKIE_SECURE:-false}"
       FRONTEND_ORIGIN: "${FRONTEND_ORIGIN:-http://localhost:5173,http://127.0.0.1:5173}"
       ADMIN_USERNAME: ${ADMIN_USERNAME:-}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       MAX_STORAGE_BYTES: ${MAX_STORAGE_BYTES:-0}
       MAX_UPLOAD_SIZE: ${MAX_UPLOAD_SIZE:-500MB}
-    ports:
-      - "8080:8080"
     volumes:
       - ./storage/videos:/videos
     healthcheck:
@@ -51,6 +49,25 @@ services:
       timeout: 5s
       retries: 20
       start_period: 30s
+
+  video-search:
+    build: ./video-search
+    image: melltok-video-search
+    restart: unless-stopped
+    environment:
+      IMPORT_TOKEN: ${IMPORT_TOKEN:?Set a random IMPORT_TOKEN of at least 24 characters}
+    volumes:
+      - ./storage/videos:/videos:ro
+      - ./storage/search-models:/models
+      - ./storage/search-index:/index
+    cpus: 4
+    mem_limit: 3g
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8091/health',timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 120s
 
   telegram-importer:
     build:
@@ -78,8 +95,6 @@ services:
       AUTO_IMPORT_INTERVAL_SECONDS: ${AUTO_IMPORT_INTERVAL_SECONDS:-3600}
       OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-moondream}
-    ports:
-      - "8090:8090"
     volumes:
       - ./storage/videos:/videos
       - ./telegram-importer/sessions:/app/sessions
@@ -100,9 +115,10 @@ services:
       backend:
         condition: service_healthy
     ports:
-      - "5173:80"
+      - "127.0.0.1:5173:80"
 
   prometheus:
+    profiles: [monitoring]
     image: prom/prometheus:v2.55.1
     container_name: melltok-prometheus
     restart: unless-stopped
@@ -112,13 +128,12 @@ services:
     command:
       - "--config.file=/etc/prometheus/prometheus.yml"
       - "--storage.tsdb.retention.time=30d"
-    ports:
-      - "9090:9090"
     volumes:
       - ./ops/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus_data:/prometheus
 
   grafana:
+    profiles: [monitoring]
     image: grafana/grafana:11.3.1
     container_name: melltok-grafana
     restart: unless-stopped
@@ -126,9 +141,13 @@ services:
       - prometheus
     environment:
       GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
-      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
-    ports:
-      - "3000:3000"
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-}
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        test -n "$$GF_SECURITY_ADMIN_PASSWORD" || { echo "Set GRAFANA_ADMIN_PASSWORD"; exit 1; }
+        exec /run.sh
     volumes:
       - grafana_data:/var/lib/grafana
 

@@ -5,21 +5,23 @@ import com.melltok.service.AuthService
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.tags.Tag
 import jakarta.validation.Valid
+import jakarta.servlet.http.HttpServletResponse
+import com.melltok.config.SessionCookies
 import org.springframework.web.bind.annotation.*
 
 @Tag(name = "Authentication")
 @RestController
 @RequestMapping("/api/auth")
-class AuthController(private val authService: AuthService) {
+class AuthController(private val authService: AuthService, private val sessions: SessionCookies) {
     @Operation(summary = "Зарегистрировать пользователя", operationId = "register")
     @PostMapping("/register")
-    fun register(@Valid @RequestBody request: RegisterRequest): AuthResponse =
-        authService.register(request.username, request.password)
+    fun register(@Valid @RequestBody request: RegisterRequest, response: HttpServletResponse): AuthResponse =
+        authService.register(request.username, request.password).also { sessions.issue(response, it) }
 
     @Operation(summary = "Войти в аккаунт", operationId = "login")
     @PostMapping("/login")
-    fun login(@Valid @RequestBody request: LoginRequest): AuthResponse =
-        authService.login(request.username, request.password)
+    fun login(@Valid @RequestBody request: LoginRequest, response: HttpServletResponse): AuthResponse =
+        authService.login(request.username, request.password).also { sessions.issue(response, it) }
 
     @Operation(summary = "Получить текущего пользователя", operationId = "getCurrentUser")
     @GetMapping("/me")
@@ -29,16 +31,26 @@ class AuthController(private val authService: AuthService) {
     @Operation(summary = "Удалить свой аккаунт", operationId = "deleteOwnAccount")
     @DeleteMapping("/me")
     @ResponseStatus(org.springframework.http.HttpStatus.NO_CONTENT)
-    fun deleteOwnAccount(@RequestHeader("Authorization", required = false) authorization: String?) {
+    fun deleteOwnAccount(response: HttpServletResponse, @RequestHeader("Authorization", required = false) authorization: String?) {
         authService.deleteOwnAccount(authorization)
+        sessions.clear(response)
+    }
+
+    @Operation(summary = "Выйти из аккаунта", operationId = "logout")
+    @PostMapping("/logout")
+    @ResponseStatus(org.springframework.http.HttpStatus.NO_CONTENT)
+    fun logout(response: HttpServletResponse) {
+        sessions.clear(response)
     }
 
     @Operation(summary = "Сменить пароль", operationId = "changePassword")
     @PostMapping("/change-password")
     fun changePassword(
+        response: HttpServletResponse,
         @RequestHeader("Authorization", required = false) authorization: String?,
         @Valid @RequestBody request: ChangePasswordRequest
     ): AuthResponse = authService.changePassword(authorization, request.oldPassword, request.newPassword)
+        .also { sessions.issue(response, it) }
 
     @Operation(summary = "Сохранить стартовые интересы пользователя", operationId = "saveOnboardingInterests")
     @PostMapping("/onboarding")

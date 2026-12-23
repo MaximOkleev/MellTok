@@ -18,7 +18,7 @@ type Options = {
   setError: Setter<string>
   selectedVideos: number[]
   selectedVideo: Video | null
-  loadStats: (token?: string) => Promise<void>
+  loadStats: (sessionKey?: string) => Promise<void>
   loadLatestVideos: () => Promise<void>
 }
 
@@ -34,7 +34,7 @@ export function useStudioTools({
   const [telegramStatusText, setTelegramStatusText] = useState('')
 
   async function checkTelegramImporter(): Promise<void> {
-    if (!auth?.token || auth.role !== 'ADMIN') {
+    if (!auth?.sessionKey || auth.role !== 'ADMIN') {
       setError('Telegram-статус доступен только администратору.')
       return
     }
@@ -45,7 +45,7 @@ export function useStudioTools({
     setTelegramStatusText('Проверяю importer...')
 
     try {
-      const result = await getTelegramImporterHealth(auth.token) as TelegramImportResult
+      const result = await getTelegramImporterHealth(auth.sessionKey) as TelegramImportResult
       setTelegramStatus(result)
       setTelegramStatusText(result.chatConfigured ? 'Importer работает, чат настроен.' : 'Importer работает, но чат не настроен.')
     } catch (err) {
@@ -58,7 +58,7 @@ export function useStudioTools({
   }
 
   async function importTelegram(limit = 20, mode: 'incremental' | 'full' = 'incremental'): Promise<void> {
-    if (!auth?.token || auth.role !== 'ADMIN') {
+    if (!auth?.sessionKey || auth.role !== 'ADMIN') {
       setError('Импорт доступен только администратору.')
       return
     }
@@ -69,7 +69,7 @@ export function useStudioTools({
     setTelegramStatusText(`Запускаю импорт: ${mode}, limit=${limit}...`)
 
     try {
-      const result = await runTelegramImport(auth.token, { limit, mode }) as TelegramImportResult
+      const result = await runTelegramImport(auth.sessionKey, { limit, mode }) as TelegramImportResult
       setTelegramStatus(result)
       if (result.status === 'busy') {
         setTelegramStatusText('Импорт уже выполняется. Дождитесь окончания текущей загрузки.')
@@ -77,7 +77,7 @@ export function useStudioTools({
       }
 
       await loadLatestVideos()
-      await loadStats(auth.token)
+      await loadStats(auth.sessionKey)
 
       const summary = `Импорт завершён: скачано ${result.downloaded ?? 0}, добавлено ${result.registered ?? 0}, пропущено ${result.skipped ?? 0}, ошибок ${result.errors ?? 0}`
       setTelegramStatusText(summary)
@@ -92,7 +92,7 @@ export function useStudioTools({
   }
 
   async function runAiAnalyze(ids: number[]): Promise<void> {
-    if (!auth?.token || auth.role !== 'ADMIN') {
+    if (!auth?.sessionKey || auth.role !== 'ADMIN') {
       setError('AI-анализ доступен только администратору.')
       return
     }
@@ -111,9 +111,9 @@ export function useStudioTools({
     setAiLastUpdated(0)
 
     try {
-      const queued = await analyzeVideosWithAi<AiJobResult>(auth.token, uniqueIds)
+      const queued = await analyzeVideosWithAi<AiJobResult>(auth.sessionKey, uniqueIds)
       setAiStatus(`Задание ${queued.id.slice(0, 8)} поставлено в очередь...`)
-      const result = await waitForAiJob(auth.token, queued)
+      const result = await waitForAiJob(auth.sessionKey, queued)
       const updatedVideos = Array.isArray(result.videos) ? result.videos : []
 
       if (updatedVideos.length > 0) {
@@ -132,7 +132,7 @@ export function useStudioTools({
       setAiLastUpdated(updatedCount)
       setAiStatus(`Готово. Обновлено видео: ${updatedCount}`)
       setMessage(`AI-анализ завершён. Обновлено: ${updatedCount}`)
-      await loadStats(auth.token)
+      await loadStats(auth.sessionKey)
     } catch (err) {
       const text = getUserErrorMessage(err, 'AI-анализ не удался')
       setAiStatus(text)
@@ -157,11 +157,11 @@ export function useStudioTools({
   }
 
   async function loadSystemDiagnostics(): Promise<void> {
-    if (!auth?.token || auth.role !== 'ADMIN') return
+    if (!auth?.sessionKey || auth.role !== 'ADMIN') return
     setBusy(true)
     setError('')
     try {
-      setSystemDiagnostics(await getSystemDiagnostics<SystemDiagnostics>(auth.token))
+      setSystemDiagnostics(await getSystemDiagnostics<SystemDiagnostics>(auth.sessionKey))
     } catch (err) {
       setError(getUserErrorMessage(err, 'Не удалось загрузить диагностику'))
     } finally {

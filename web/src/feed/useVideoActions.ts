@@ -19,18 +19,18 @@ type Options = {
   setMessage: Setter<string>
   setError: Setter<string>
   setSelectedVideos: Setter<number[]>
-  authTokenRef: RefObject<string | undefined>
+  sessionKeyRef: RefObject<string | undefined>
   collectionVersion: RefObject<number>
   selectedVideo: Video | null
   selectVideo: (videoId: number) => void
-  loadStats: (token?: string) => Promise<void>
+  loadStats: (sessionKey?: string) => Promise<void>
   showUndo: (message: string, onUndo: UndoToast['onUndo'], actionLabel?: string) => void
   askLogin: (intent?: LoginIntent, path?: string) => void
 }
 
 export function useVideoActions({
   auth, videos, setVideos, selectedId, setSelectedId, feedMode, setMessage, setError,
-  setSelectedVideos, authTokenRef, collectionVersion, selectedVideo, selectVideo, loadStats,
+  setSelectedVideos, sessionKeyRef, collectionVersion, selectedVideo, selectVideo, loadStats,
   showUndo, askLogin
 }: Options) {
   const [showReportDialog, setShowReportDialog] = useState(false)
@@ -44,7 +44,7 @@ export function useVideoActions({
   async function likeSelected(): Promise<void> {
     if (!selectedVideo) return
 
-    if (!auth?.token) {
+    if (!auth?.sessionKey) {
       askLogin('like')
       return
     }
@@ -64,7 +64,7 @@ export function useVideoActions({
     )
 
     try {
-      const updated = await toggleVideoLike(id, auth.token)
+      const updated = await toggleVideoLike(id, auth.sessionKey)
       setVideos((current) =>
           current.map((video) => (video.id === id ? { ...video, ...updated } : video))
       )
@@ -81,7 +81,7 @@ export function useVideoActions({
   async function favoriteSelected(): Promise<void> {
     if (!selectedVideo) return
 
-    if (!auth?.token) {
+    if (!auth?.sessionKey) {
       askLogin('favorite')
       return
     }
@@ -101,14 +101,14 @@ export function useVideoActions({
     )
 
     try {
-      const updated = await toggleVideoFavorite(id, auth.token)
+      const updated = await toggleVideoFavorite(id, auth.sessionKey)
       setVideos((current) =>
           current.map((video) => (video.id === id ? { ...video, ...updated } : video))
       )
       if (!nextFavorite) {
         showUndo('Видео удалено из избранного', async () => {
-          if (!authTokenRef.current) throw new Error('Сессия истекла.')
-          const restored = await toggleVideoFavorite(id, authTokenRef.current)
+          if (!sessionKeyRef.current) throw new Error('Сессия истекла.')
+          const restored = await toggleVideoFavorite(id, sessionKeyRef.current)
           setVideos((current) =>
               current.some((video) => video.id === id)
                   ? current.map((video) => video.id === id ? { ...video, ...restored } : video)
@@ -120,7 +120,7 @@ export function useVideoActions({
       } else if (previousVideo.favoriteByMe !== updated.favoriteByMe) {
         setMessage('Видео добавлено в избранное.')
       }
-      await loadStats(auth.token)
+      await loadStats(auth.sessionKey)
     } catch (err) {
       setVideos((current) =>
           current.map((video) => video.id === id ? previousVideo : video)
@@ -134,7 +134,7 @@ export function useVideoActions({
   async function notInterestedSelected(): Promise<void> {
     if (!selectedVideo) return
 
-    if (!auth?.token) {
+    if (!auth?.sessionKey) {
       askLogin('hide')
       return
     }
@@ -144,7 +144,7 @@ export function useVideoActions({
     const actionKey = `hide:${id}`
     if (optimisticActionIdsRef.current.has(actionKey)) return
     const version = collectionVersion.current
-    const isCurrent = () => version === collectionVersion.current && authTokenRef.current === auth.token
+    const isCurrent = () => version === collectionVersion.current && sessionKeyRef.current === auth.sessionKey
     const nextVideos = videos.filter((video) => video.id !== id)
     const removedIndex = videos.findIndex((video) => video.id === id)
     const nextVideo = nextVideos[Math.min(removedIndex, nextVideos.length - 1)]
@@ -164,14 +164,14 @@ export function useVideoActions({
     try {
       const response = await api(`/api/videos/${id}/not-interested`, {
         method: 'POST'
-      }, auth.token)
+      }, auth.sessionKey)
 
       if (!response.ok) throw new Error(await readError(response))
 
       if (!isCurrent()) return
       showUndo('Видео скрыто как неинтересное', async () => {
         if (!isCurrent()) return
-        const undoResponse = await api(`/api/videos/${id}/not-interested`, { method: 'DELETE' }, auth.token)
+        const undoResponse = await api(`/api/videos/${id}/not-interested`, { method: 'DELETE' }, auth.sessionKey)
         if (!undoResponse.ok) throw new Error(await readError(undoResponse))
         if (!isCurrent()) return
         restore()
@@ -187,7 +187,7 @@ export function useVideoActions({
   }
 
   async function removeSelectedFromHistory(): Promise<void> {
-    if (!selectedVideo || !auth?.token) return
+    if (!selectedVideo || !auth?.sessionKey) return
     if (feedMode !== 'history' && feedMode !== 'continue') return
 
     const removedVideo = selectedVideo
@@ -205,7 +205,7 @@ export function useVideoActions({
     setSelectedVideos((current) => current.filter((videoId) => videoId !== id))
     setSelectedId(nextVideos[0]?.id ?? null)
     try {
-      await removeVideoFromHistory(id, auth.token)
+      await removeVideoFromHistory(id, auth.sessionKey)
       if (version !== collectionVersion.current) return
 
       showUndo('Видео удалено из истории', () => {
@@ -226,7 +226,7 @@ export function useVideoActions({
   async function reportSelected(reasonFromDialog?: string): Promise<void> {
     if (!selectedVideo) return
 
-    if (!auth?.token) {
+    if (!auth?.sessionKey) {
       setError('Чтобы отправить жалобу, войдите или зарегистрируйтесь.')
       return
     }
@@ -234,15 +234,15 @@ export function useVideoActions({
     const reason = (reasonFromDialog ?? reportReason).trim() || 'Другое'
 
     try {
-      await reportVideo(selectedVideo.id, auth.token, reason)
-      if (authTokenRef.current !== auth.token) return
+      await reportVideo(selectedVideo.id, auth.sessionKey, reason)
+      if (sessionKeyRef.current !== auth.sessionKey) return
       setVideos((current) => current.filter(({ id }) => id !== selectedVideo.id))
 
       setShowReportDialog(false)
       setReportCustomReason('')
       setReportReason('Не тот тег')
       setMessage('Жалоба отправлена.')
-      await loadStats(auth.token)
+      await loadStats(auth.sessionKey)
     } catch (err) {
       setError(getUserErrorMessage(err, 'Не удалось отправить жалобу'))
     }

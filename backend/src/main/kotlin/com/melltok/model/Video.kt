@@ -89,5 +89,8 @@ class Video(
     var createdAt: Instant = Instant.now(),
 
     @Column(nullable = false)
-    var updatedAt: Instant = Instant.now()
+    var updatedAt: Instant = Instant.now(),
+
+    @Column(nullable = false, updatable = false)
+    val shuffleKey: Double = kotlin.random.Random.nextDouble()
 )

@@ -1,7 +1,7 @@
 import { ApiClient } from '../generated/api-client'
 
 export type ApiRequestOptions = {
-  token?: string
+  sessionKey?: string
   signal?: AbortSignal
   headers?: HeadersInit
   body?: unknown

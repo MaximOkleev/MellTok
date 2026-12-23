@@ -34,8 +34,10 @@ data class LoginRequest(
 
 @Schema(description = "Ответ успешной авторизации")
 data class AuthResponse(
-    @field:Schema(description = "JWT access token", example = "eyJhbGciOiJIUzI1NiJ9...")
+    @get:com.fasterxml.jackson.annotation.JsonIgnore
+    @field:Schema(hidden = true)
     val token: String,
+    val id: Long,
     @field:Schema(description = "Логин пользователя", example = "demo_user")
     val username: String,
     @field:Schema(description = "Роль пользователя", example = "USER", allowableValues = ["USER", "ADMIN"])

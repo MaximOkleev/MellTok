@@ -14,6 +14,7 @@ import java.time.Duration
 import java.time.Instant
 import kotlin.math.abs
 import kotlin.math.exp
+import kotlin.math.roundToInt
 
 @Service
 class PreferenceService(private val repository: UserPreferenceRepository) {
@@ -35,7 +36,10 @@ class PreferenceService(private val repository: UserPreferenceRepository) {
     fun recommendationWeights(userId: Long, hides: List<HiddenVideo>): Map<Pair<PreferenceType, String>, Double> {
         val now = Instant.now()
         val weights = repository.findAllByUserIdOrderByScoreDesc(userId)
-            .associate { (it.type to it.value.lowercase()) to effectiveWeight(it, now) }.toMutableMap()
+            .associate {
+                val boost = if (!it.selected) 0.0 else if (it.type == PreferenceType.CATEGORY) 6.0 else 3.0
+                (it.type to it.value.lowercase()) to (effectiveWeight(it, now) + boost)
+            }.toMutableMap()
         for (hide in hides) {
             val days = Duration.between(hide.createdAt, now).toMillis().coerceAtLeast(0) / 86_400_000.0
             val penalty = 10.0 * exp(-days / 30.0)
@@ -60,15 +64,25 @@ class PreferenceService(private val repository: UserPreferenceRepository) {
         }
     }
 
+    fun selectedInterests(user: User): List<String> =
+        repository.findAllByUserIdAndType(user.id, PreferenceType.CATEGORY)
+            .filter { it.selected }.map { it.value }.sorted()
+
     @Transactional
     fun seedOnboarding(user: User, interests: List<String>): Int {
-        val cleaned = interests.map { it.trim() }
-            .filter { it.isNotBlank() }
-            .distinctBy { it.lowercase() }
-            .take(12)
-        cleaned.forEach { interest ->
-            adjust(user.id, PreferenceType.CATEGORY, interest, 6, 30.0)
-            adjust(user.id, PreferenceType.TAG, interest, 3, 21.0)
+        val cleaned = interests.map { it.trim().lowercase() }.distinct()
+        if (cleaned.size > 12 || cleaned.any { it.isBlank() || it.length > 50 }) {
+            throw com.melltok.exception.ValidationException("Invalid interests")
+        }
+        val existing = repository.findAllByUserIdOrderByScoreDesc(user.id)
+        val byKey = existing.associateBy { it.type to it.value.lowercase() }
+        existing.filter { it.selected && it.value.lowercase() !in cleaned }.forEach { it.selected = false }
+        for (value in cleaned) {
+            for (type in PreferenceType.entries) {
+                val row = byKey[type to value] ?: UserPreference(userId = user.id, type = type, value = value)
+                row.selected = true
+                repository.save(row)
+            }
         }
         return cleaned.size
     }
@@ -87,10 +101,10 @@ class PreferenceService(private val repository: UserPreferenceRepository) {
             adjustVideo(user.id, video, 4, 2, 45.0)
             progress.rewarded90 = true
         }
-        if (percent < 10 && progress.maxPositionSec in 1..4 && !progress.quickExitPenalized) {
-            adjustVideo(user.id, video, -2, -1, 7.0)
-            progress.quickExitPenalized = true
-        }
+        // A progress heartbeat is not evidence that the viewer left the category.
+        // Only demote this clip, and clear the signal as soon as playback continues.
+        progress.quickExitPenalized = !progress.completed && percent < 10 &&
+            progress.maxPositionSec in 1..4 && (progress.watchedSec ?: progress.maxPositionSec.toDouble()) in 0.1..4.0
     }
 
     @Scheduled(cron = "0 15 3 * * *")
@@ -127,9 +141,10 @@ class PreferenceService(private val repository: UserPreferenceRepository) {
         val clean = value.trim().lowercase()
         val preference = repository.findByUserIdAndTypeAndValueIgnoreCase(userId, type, clean)
             ?: UserPreference(userId = userId, type = type, value = clean)
-        preference.score = (preference.score + delta).coerceIn(-100, 100)
+        val now = Instant.now()
+        preference.score = (effectiveWeight(preference, now).roundToInt() + delta).coerceIn(-100, 100)
         preference.decayPeriodDays = blendedDecayPeriod(preference.decayPeriodDays, decayPeriodDays, delta)
-        preference.updatedAt = Instant.now()
+        preference.updatedAt = now
         repository.save(preference)
     }
 

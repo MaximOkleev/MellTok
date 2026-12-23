@@ -47,3 +47,14 @@ test('does not request the same cursor in a loop', async () => {
   await assert.rejects(nextShortsBatch(4, new Set(), async (page) =>
     ({ page, nextPage: page, items: [], hasMore: true }), new AbortController().signal))
 })
+
+test('library cursors skip repeats without numeric conversion', async () => {
+  const batch = await nextShortsBatch('at|42', new Set([42]), async page =>
+    page === 'at|42'
+      ? { items: [{ id: 42 }], page, nextPage: 'at|21', hasMore: true }
+      : { items: [{ id: 20 }], page, hasMore: false }, new AbortController().signal)
+  assert.deepEqual(batch.items, [{ id: 20 }])
+  assert.equal(batch.hasMore, false)
+  await assert.rejects(nextShortsBatch('at|42', new Set(), async page =>
+    ({ items: [], page, hasMore: true }), new AbortController().signal))
+})

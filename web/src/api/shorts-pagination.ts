@@ -1,9 +1,9 @@
-export async function nextFeedBatch<T extends { id: number }>(
-  page: number,
+export async function nextFeedBatch<T extends { id: number }, P extends string | number = number>(
+  page: P,
   knownIds: Set<number>,
-  fetchPage: (page: number) => Promise<{ items: T[]; page: number; hasMore: boolean; nextPage?: number }>,
+  fetchPage: (page: P) => Promise<{ items: T[]; page: P; hasMore: boolean; nextPage?: P }>,
   signal: AbortSignal
-): Promise<{ items: T[]; nextPage: number; hasMore: boolean }> {
+): Promise<{ items: T[]; nextPage: P; hasMore: boolean }> {
   while (true) {
     signal.throwIfAborted()
     const data = await fetchPage(page)
@@ -14,7 +14,8 @@ export async function nextFeedBatch<T extends { id: number }>(
       seen.add(id)
       return true
     })
-    const next = data.nextPage ?? data.page + 1
+    // Numeric pages advance by one. Opaque library cursors must come from the server.
+    const next = data.nextPage ?? (typeof data.page === 'number' ? (data.page + 1) as P : data.page)
     if (data.hasMore && next === page) throw new Error('Сервер не продвинул очередь видео')
     page = next
     if (items.length || !data.hasMore) return { items, nextPage: page, hasMore: data.hasMore }

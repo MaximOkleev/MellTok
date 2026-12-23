@@ -264,7 +264,7 @@ export function StatisticsTab({
           <span>Жалоба: -10</span>
         </div>
       </div>
-      <button className="btn btn-secondary" type="button" onClick={()=>auth?.token && void loadStats(auth.token)}
+      <button className="btn btn-secondary" type="button" onClick={()=>auth?.sessionKey && void loadStats(auth.sessionKey)}
           disabled={busy}
       >
         Обновить статистику

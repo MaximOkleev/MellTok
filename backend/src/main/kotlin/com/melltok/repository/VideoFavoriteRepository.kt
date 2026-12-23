@@ -10,7 +10,6 @@ interface VideoFavoriteRepository : JpaRepository<VideoFavorite, Long> {
     fun deleteByUserIdAndVideoId(userId: Long, videoId: Long)
     fun deleteAllByUserId(userId: Long)
     fun deleteAllByVideoId(videoId: Long)
-    fun findAllByUserIdOrderByCreatedAtDesc(userId: Long): List<VideoFavorite>
     fun findAllByUserIdAndVideoIdIn(userId: Long, videoIds: Collection<Long>): List<VideoFavorite>
 
     @Query("select count(v) from VideoFavorite v where v.videoId = :videoId")

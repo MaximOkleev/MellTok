@@ -1,0 +1,136 @@
+package com.melltok.service
+
+import com.melltok.dto.*
+import com.melltok.exception.ValidationException
+import com.melltok.model.*
+import com.melltok.repository.*
+import io.micrometer.core.instrument.MeterRegistry
+import jakarta.persistence.criteria.Predicate
+import org.springframework.data.domain.Sort
+import org.springframework.data.jpa.domain.Specification
+import org.springframework.stereotype.Service
+import org.springframework.scheduling.annotation.Scheduled
+import org.springframework.transaction.annotation.Transactional
+import java.time.Instant
+import java.util.UUID
+import java.time.temporal.ChronoUnit
+import java.util.concurrent.TimeUnit
+
+@Service
+class VideoRecommendationService(
+    private val videos: VideoRepository,
+    private val hidden: HiddenVideoRepository,
+    private val likes: VideoLikeRepository,
+    private val progress: VideoProgressRepository,
+    private val deliveries: RecommendationDeliveryRepository,
+    private val mapper: VideoMapperService,
+    private val preferences: PreferenceService,
+    private val quality: VideoQualityService,
+    private val registry: MeterRegistry
+) {
+    // The original endpoint remains available to clients using a short exclusion list.
+    fun recommended(limit: Int, user: User, excludeIds: Set<Long> = emptySet()): List<VideoDto> =
+        mapper.toDtos(rankRecommendations(user, safeLimit(limit, 50), null, excludeIds).first, user)
+
+    @Transactional
+    fun recommendationPage(user: User, sessionId: UUID?, page: Int): RecommendationPageDto {
+        if (page < 0 || (sessionId == null) != (page == 0)) throw ValidationException("Invalid recommendation cursor")
+        val session = sessionId ?: UUID.randomUUID()
+        val limit = 20
+        if (page > 0) {
+            // A response may be lost after commit. Replaying a page must not consume the next one.
+            val issued = deliveries.findByUserIdAndSessionIdAndPageNumberOrderById(user.id, session, page)
+            if (issued.isNotEmpty()) {
+                val items = orderedUserVideos(issued.map { it.videoId }, limit, user)
+                return RecommendationPageDto(items, session, page, issued.first().hasMore)
+            }
+        }
+        val (selected, more) = rankRecommendations(user, limit, session, emptySet())
+        deliveries.saveAll(selected.map { RecommendationDelivery(
+            userId = user.id, sessionId = session, pageNumber = page, videoId = requireNotNull(it.id), hasMore = more
+        ) })
+        return RecommendationPageDto(mapper.toDtos(selected, user), session, page, more)
+    }
+
+    @Scheduled(fixedDelay = 3_600_000)
+    @Transactional
+    fun expireRecommendationDeliveries() {
+        deliveries.expire(Instant.now().minus(1, ChronoUnit.DAYS))
+    }
+
+    private fun rankRecommendations(user: User, limit: Int, session: UUID?, excludeIds: Set<Long>): Pair<List<Video>, Boolean> {
+        val started = System.nanoTime()
+        val weights = preferences.recommendationWeights(user.id, hidden.findAllByUserId(user.id))
+        fun interests(type: PreferenceType, count: Int) = weights.entries
+            .filter { it.key.first == type && it.value > 0.25 }.sortedByDescending { it.value }
+            .take(count).map { it.key.second }
+        val liked = likes.recentLikedVideos(user.id, org.springframework.data.domain.PageRequest.of(0, 20))
+        val skipped = progress.recentSkips(user.id, Instant.now().minus(7, ChronoUnit.DAYS),
+            org.springframework.data.domain.PageRequest.of(0, 100)).toSet()
+        val categories = (interests(PreferenceType.CATEGORY, 5) +
+            liked.mapNotNull { it.category?.trim()?.lowercase() }).filter { it.isNotBlank() }.distinct().take(8)
+        val tags = (interests(PreferenceType.TAG, 6) + liked.flatMap(::videoTags)).distinct().take(12)
+
+        // Apply exclusions before limiting every candidate pool, including the long tail.
+        val eligible = publicSpecification("", null, null).and(searchVisibilityAndRating(user, "latest"))
+            .and { root, query, cb ->
+                requireNotNull(query)
+                val id = root.get<Long>("id")
+                val predicates = mutableListOf<Predicate>()
+                val watched = query.subquery(Long::class.javaObjectType)
+                val view = watched.from(VideoView::class.java)
+                watched.select(view.get("id")).where(cb.equal(view.get<Long>("userId"), user.id), cb.equal(view.get<Long>("videoId"), id))
+                predicates += cb.not(cb.exists(watched))
+                if (session != null) {
+                    val sent = query.subquery(Long::class.javaObjectType)
+                    val row = sent.from(RecommendationDelivery::class.java)
+                    sent.select(row.get("id")).where(cb.equal(row.get<Long>("userId"), user.id),
+                        cb.equal(row.get<UUID>("sessionId"), session), cb.equal(row.get<Long>("videoId"), id))
+                    predicates += cb.not(cb.exists(sent))
+                }
+                if (excludeIds.isNotEmpty()) predicates += cb.not(id.`in`(excludeIds))
+                weights.filterValues { it < -1.0 }.keys.forEach { (type, value) ->
+                    predicates += cb.not(matchesInterest(root, cb, type, value))
+                }
+                cb.and(*predicates.toTypedArray())
+            }
+        val preferred = Specification<Video> { root, _, cb ->
+            val matches = categories.map { matchesInterest(root, cb, PreferenceType.CATEGORY, it) } +
+                tags.map { matchesInterest(root, cb, PreferenceType.TAG, it) }
+            cb.or(*matches.toTypedArray())
+        }
+        val poolSize = limit * 4
+        fun pool(spec: Specification<Video>, size: Int) = videos.findBy<Video, List<Video>>(spec) { it.limit(size).all() }
+        val byRating = searchVisibilityAndRating(null, "rating")
+        val popular = pool(eligible.and(byRating), poolSize)
+        val personal = if (tags.isEmpty() && categories.isEmpty()) emptyList()
+            else pool(eligible.and(preferred).and(byRating), poolSize)
+        val recent = videos.findBy<Video, List<Video>>(eligible) { it.sortBy(Sort.by(Sort.Direction.DESC, "id")).limit(poolSize / 2).all() }
+        val random = videos.sample(eligible, poolSize / 2)
+        val candidates = (personal + popular + recent + random).distinctBy { it.id }
+        val scores = quality.scores(candidates).mapValues { it.value.qualityScore }
+        val picks = RecommendationMixer.mix(limit, candidates, recent, random, weights, liked, skipped, scores)
+        picks.groupingBy { it.source }.eachCount().forEach { (source, count) ->
+            registry.counter("recommendation_selected", "source", source.name.lowercase()).increment(count.toDouble())
+        }
+        registry.timer("recommendation_generation_seconds").record(System.nanoTime() - started, TimeUnit.NANOSECONDS)
+        return picks.map { it.video } to (popular.size > limit)
+    }
+
+    private fun matchesInterest(
+        root: jakarta.persistence.criteria.Root<Video>, cb: jakarta.persistence.criteria.CriteriaBuilder,
+        type: PreferenceType, value: String
+    ): Predicate {
+        if (type == PreferenceType.CATEGORY) return cb.equal(cb.lower(cb.trim(cb.coalesce(root.get("category"), ""))), value)
+        // Stored tags are comma-separated. Delimit both ends to avoid matching substrings.
+        val tags = cb.lower(cb.coalesce(root.get("tags"), ""))
+        val normalized = cb.function("replace", String::class.java, tags, cb.literal(", "), cb.literal(","))
+        return cb.gt(cb.locate(cb.concat(cb.concat(",", normalized), ","), ",$value,"), 0)
+    }
+
+    private fun orderedUserVideos(ids: List<Long>, limit: Int, user: User): List<VideoDto> {
+        val visible = publicSpecification("", null, null).and(searchVisibilityAndRating(user, "latest"))
+        val byId = videos.findAll(visible.and { root, _, _ -> root.get<Long>("id").`in`(ids) }).associateBy { it.id }
+        return mapper.toDtos(ids.mapNotNull(byId::get).take(limit), user)
+    }
+}

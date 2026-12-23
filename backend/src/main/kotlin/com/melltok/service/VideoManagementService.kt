@@ -1,0 +1,253 @@
+package com.melltok.service
+
+import com.melltok.dto.*
+import com.melltok.exception.ConflictException
+import com.melltok.exception.ValidationException
+import com.melltok.model.*
+import com.melltok.repository.*
+import jakarta.persistence.criteria.Predicate
+import org.springframework.data.domain.PageRequest
+import org.springframework.data.domain.Sort
+import org.springframework.data.jpa.domain.Specification
+import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Transactional
+import org.springframework.transaction.support.TransactionSynchronization
+import org.springframework.transaction.support.TransactionSynchronizationManager
+import org.springframework.web.multipart.MultipartFile
+import java.nio.file.Files
+import java.time.Instant
+
+@Service
+class VideoManagementService(
+    private val videos: VideoRepository,
+    private val likes: VideoLikeRepository,
+    private val views: VideoViewRepository,
+    private val viewEvents: VideoViewEventRepository,
+    private val progress: VideoProgressRepository,
+    private val favorites: VideoFavoriteRepository,
+    private val reports: VideoReportRepository,
+    private val hidden: HiddenVideoRepository,
+    private val impressions: VideoImpressionRepository,
+    private val mapper: VideoMapperService,
+    private val files: VideoFileService
+) {
+    @Transactional
+    fun updateMeta(videoId: Long, request: UpdateVideoMetaRequest, user: User): VideoDto {
+        val video = videos.requireVideo(videoId)
+        if (request.caption != null) video.caption = MetadataNormalizer.caption(request.caption)
+        if (request.category != null) {
+            video.category = MetadataNormalizer.category(request.category, strict = true)
+            video.categorySource = MetadataSource.MANUAL
+        }
+        if (request.tags != null) {
+            video.tags = MetadataNormalizer.tags(request.tags)
+            video.tagsSource = MetadataSource.MANUAL
+        }
+        video.updatedAt = Instant.now()
+        return mapper.toDto(videos.save(video), user)
+    }
+
+    @Transactional
+    fun updateStatus(videoId: Long, statusName: String, user: User): VideoDto {
+        val video = videos.requireVideo(videoId)
+        val status = parseStatus(statusName)
+        if (status == VideoStatus.DELETED) throw ValidationException("Use the delete endpoint for permanent deletion")
+        video.status = status
+        video.updatedAt = Instant.now()
+        return mapper.toDto(videos.save(video), user)
+    }
+
+    fun adminVideos(status: String?, issue: String?, page: Int, size: Int, user: User): VideoPageDto {
+        val safePage = page.coerceAtLeast(0)
+        val safeSize = size.coerceIn(1, 100)
+        val spec = adminSpecification(status, issue)
+        val result = videos.findAll(spec, PageRequest.of(safePage, safeSize, Sort.by(Sort.Direction.DESC, "createdAt", "id")))
+        return VideoPageDto(mapper.toDtos(result.content, user), safePage, safeSize, result.totalElements, result.hasNext())
+    }
+
+    @Transactional
+    fun bulkUpdateMeta(
+        videoIds: List<Long>,
+        category: String?,
+        tagToAdd: String?,
+        tagToRemove: String? = null,
+        status: String? = null
+    ): Int {
+        val nextStatus = status?.takeIf { it.isNotBlank() }?.let(::parseStatus)
+        if (nextStatus == VideoStatus.DELETED) {
+            throw ValidationException("Use the delete endpoint for permanent deletion")
+        }
+        val rows = videos.findAllById(videoIds.distinct().take(100))
+        rows.forEach { video ->
+            if (!category.isNullOrBlank()) {
+                video.category = MetadataNormalizer.category(category, strict = true)
+                video.categorySource = MetadataSource.MANUAL
+            }
+            val tags = videoTags(video).toMutableList()
+            MetadataNormalizer.tags(tagToAdd)?.split(", ")?.forEach { if (it !in tags) tags += it }
+            if (!tagToRemove.isNullOrBlank()) tags.removeAll { it.equals(tagToRemove.trim(), true) }
+            if (!tagToAdd.isNullOrBlank() || !tagToRemove.isNullOrBlank()) {
+                video.tags = tags.take(8).joinToString(", ").ifBlank { null }
+                video.tagsSource = MetadataSource.MANUAL
+            }
+            if (nextStatus != null) video.status = nextStatus
+            video.updatedAt = Instant.now()
+        }
+        videos.saveAll(rows)
+        return rows.size
+    }
+
+    @Transactional
+    fun importVideo(request: ImportVideoRequest): ImportVideoResponse {
+        request.telegramMessageId?.let { id ->
+            videos.findByTelegramMessageId(id)?.let { return ImportVideoResponse(false, mapper.toDto(it, null)) }
+        }
+        val path = files.resolveExisting(request.storedFileName)
+        val actualHash = files.sha256(path)
+        if (request.fileHash != null && !request.fileHash.equals(actualHash, true)) {
+            throw ValidationException("File hash does not match stored media")
+        }
+        videos.findByFileHash(actualHash)?.let { existing ->
+            // A retry or a stale DB hash alone must never authorize cleanup.
+            val incoming = listOfNotNull(request.storedFileName, request.previewFileName, request.thumbnailSheetFileName)
+            val original = files.resolveOptional(existing.storedFileName)
+            val verified = original != null && !Files.isSameFile(path, original) &&
+                videos.countMediaReferences(incoming) == 0L && files.sha256(original) == actualHash
+            return ImportVideoResponse(false, mapper.toDto(existing, null), existing.storedFileName.takeIf { verified })
+        }
+
+        val confidence = request.aiConfidence?.coerceIn(0.0, 1.0)
+        val source = if (confidence != null) MetadataSource.AI else MetadataSource.IMPORT
+        val video = videos.save(
+            Video(
+                telegramMessageId = request.telegramMessageId,
+                storedFileName = request.storedFileName,
+                previewFileName = request.previewFileName?.also(files::resolveExisting),
+                thumbnailSheetFileName = request.thumbnailSheetFileName?.also(files::resolveExisting),
+                originalFileName = request.originalFileName,
+                sourceChatId = request.sourceChatId,
+                sourceMessageUrl = request.sourceMessageUrl,
+                sizeBytes = Files.size(path),
+                durationSec = request.durationSec,
+                fileHash = actualHash,
+                caption = MetadataNormalizer.caption(request.caption),
+                category = MetadataNormalizer.category(request.category, confidence),
+                tags = MetadataNormalizer.tags(request.tags),
+                categorySource = source,
+                tagsSource = source,
+                aiConfidence = confidence,
+                processingStatus = VideoProcessingStatus.READY
+            )
+        )
+        return ImportVideoResponse(true, mapper.toDto(video, null))
+    }
+
+    @Transactional
+    fun upload(file: MultipartFile, caption: String?, category: String?, tags: String?, user: User): VideoDto {
+        val cleanCaption = MetadataNormalizer.caption(caption)
+        val cleanCategory = MetadataNormalizer.category(category, strict = !category.isNullOrBlank())
+        val cleanTags = MetadataNormalizer.tags(tags)
+        val (fileName, path) = files.store(file)
+        try {
+            // Also covers commit-time failures, which occur after this method returns.
+            if (TransactionSynchronizationManager.isSynchronizationActive()) {
+                TransactionSynchronizationManager.registerSynchronization(object : TransactionSynchronization {
+                    override fun afterCompletion(status: Int) {
+                        if (status == TransactionSynchronization.STATUS_ROLLED_BACK) Files.deleteIfExists(path)
+                    }
+                })
+            }
+            val hash = files.sha256(path)
+            videos.findByFileHash(hash)?.let {
+                Files.deleteIfExists(path)
+                throw ConflictException("This video file already exists")
+            }
+            val video = videos.save(
+                Video(
+                    storedFileName = fileName,
+                    originalFileName = file.originalFilename?.take(255),
+                    sizeBytes = Files.size(path),
+                    fileHash = hash,
+                    caption = cleanCaption,
+                    category = cleanCategory,
+                    tags = cleanTags,
+                    categorySource = MetadataSource.MANUAL,
+                    tagsSource = MetadataSource.MANUAL,
+                    processingStatus = VideoProcessingStatus.READY
+                )
+            )
+            return mapper.toDto(video, user)
+        } catch (error: Exception) {
+            try {
+                Files.deleteIfExists(path)
+            } catch (cleanupError: Exception) {
+                error.addSuppressed(cleanupError)
+            }
+            throw error
+        }
+    }
+
+    @Transactional
+    fun deleteVideo(videoId: Long) {
+        val video = videos.requireVideo(videoId)
+        val id = requireNotNull(video.id)
+        val staged = files.stageDelete(listOf(video.storedFileName, video.previewFileName, video.thumbnailSheetFileName))
+        registerFileFinalization(staged)
+        video.status = VideoStatus.DELETED
+        videos.save(video)
+        likes.deleteAllByVideoId(id)
+        views.deleteAllByVideoId(id)
+        viewEvents.deleteAllByVideoId(id)
+        favorites.deleteAllByVideoId(id)
+        reports.deleteAllByVideoId(id)
+        progress.deleteAllByVideoId(id)
+        hidden.deleteAllByVideoId(id)
+        impressions.deleteAllByVideoId(id)
+        videos.delete(video)
+    }
+
+    @Transactional
+    fun deleteVideos(videoIds: List<Long>): Int {
+        var deleted = 0
+        videoIds.distinct().take(100).forEach { id ->
+            if (videos.existsById(id)) {
+                deleteVideo(id)
+                deleted++
+            }
+        }
+        return deleted
+    }
+
+    fun reportReasonCounts(videoId: Long): List<AdminStatItemDto> =
+        reports.reasonCounts(videoId, VideoReportStatus.OPEN).map { AdminStatItemDto(it.name, it.total) }
+
+    private fun adminSpecification(status: String?, issue: String?): Specification<Video> = Specification { root, _, cb ->
+        val predicates = mutableListOf<Predicate>(cb.notEqual(root.get<VideoStatus>("status"), VideoStatus.DELETED))
+        status?.takeIf { it.isNotBlank() }?.let { predicates += cb.equal(root.get<VideoStatus>("status"), parseStatus(it)) }
+        when (issue?.lowercase()) {
+            "no_category" -> predicates += cb.or(cb.isNull(root.get<String>("category")), cb.equal(cb.trim(root.get("category")), ""))
+            "no_tags" -> predicates += cb.or(cb.isNull(root.get<String>("tags")), cb.equal(cb.trim(root.get("tags")), ""))
+            "no_preview" -> predicates += cb.isNull(root.get<String>("previewFileName"))
+            "no_duration" -> predicates += cb.isNull(root.get<Int>("durationSec"))
+            "ai_review" -> predicates += cb.or(cb.isNull(root.get<Double>("aiConfidence")), cb.lessThan(root.get("aiConfidence"), 0.45))
+            "failed" -> predicates += cb.equal(root.get<VideoProcessingStatus>("processingStatus"), VideoProcessingStatus.FAILED)
+            "quarantined" -> predicates += cb.equal(root.get<VideoStatus>("status"), VideoStatus.QUARANTINED)
+        }
+        cb.and(*predicates.toTypedArray())
+    }
+
+    private fun registerFileFinalization(staged: StagedFiles) {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            files.commit(staged)
+            return
+        }
+        TransactionSynchronizationManager.registerSynchronization(object : TransactionSynchronization {
+            override fun afterCompletion(status: Int) {
+                if (status == TransactionSynchronization.STATUS_COMMITTED) files.commit(staged) else files.restore(staged)
+            }
+        })
+    }
+
+    private fun parseStatus(value: String): VideoStatus = runCatching { VideoStatus.valueOf(value.uppercase()) }
+        .getOrElse { throw ValidationException("Unknown video status") }
+}

@@ -12,14 +12,20 @@ import org.springframework.transaction.annotation.Transactional
 @SpringBootTest
 @Transactional
 class RecommendationIntegrationTest @Autowired constructor(
-    private val service: VideoService,
+    private val videoInteraction: VideoInteractionService,
+    private val videoLibrary: VideoLibraryService,
+    private val videoQuery: VideoQueryService,
+    private val videoRecommendation: VideoRecommendationService,
+    private val watchProgress: WatchProgressService,
     private val videos: VideoRepository,
     private val users: UserRepository,
     private val hidden: HiddenVideoRepository,
     private val reports: VideoReportRepository,
     private val views: VideoViewRepository,
+    private val progress: VideoProgressRepository,
     private val favorites: VideoFavoriteRepository,
     private val impressions: VideoImpressionRepository,
+    private val storedPreferences: UserPreferenceRepository,
     private val preferences: PreferenceService
 ) {
     private fun user(name: String) = users.save(User(username = name, passwordHash = "unused"))
@@ -38,7 +44,7 @@ class RecommendationIntegrationTest @Autowired constructor(
         reports.save(VideoReport(userId = viewer.id, videoId = videos.save(Video()).id!!, reason = "test"))
         videos.save(Video(status = VideoStatus.QUARANTINED))
         videos.save(Video(processingStatus = VideoProcessingStatus.FAILED))
-        var page = service.recommendationPage(viewer, null, 0)
+        var page = videoRecommendation.recommendationPage(viewer, null, 0)
         val seen = mutableSetOf<Long>()
         repeat(7) { index ->
             assertEquals(index, page.page)
@@ -46,14 +52,14 @@ class RecommendationIntegrationTest @Autowired constructor(
             assertEquals(if (index < 6) 20 else 7, page.items.size)
             assertTrue(page.items.all { seen.add(it.id) })
             if (index == 2) {
-                assertEquals(page.items.map { it.id }, service.recommendationPage(viewer, page.sessionId, index).items.map { it.id })
+                assertEquals(page.items.map { it.id }, videoRecommendation.recommendationPage(viewer, page.sessionId, index).items.map { it.id })
             }
-            if (page.hasMore) page = service.recommendationPage(viewer, page.sessionId, index + 1)
+            if (page.hasMore) page = videoRecommendation.recommendationPage(viewer, page.sessionId, index + 1)
         }
         assertEquals(ids, seen)
-        assertTrue(service.recommendationPage(viewer, page.sessionId, 7).items.isEmpty())
+        assertTrue(videoRecommendation.recommendationPage(viewer, page.sessionId, 7).items.isEmpty())
         assertEquals(previous, impressions.count())
-        service.recordImpression(ids.first(), viewer, "recommended")
+        videoInteraction.recordImpression(ids.first(), viewer, "recommended")
         assertEquals(previous + 1, impressions.count())
     }
 
@@ -63,14 +69,14 @@ class RecommendationIntegrationTest @Autowired constructor(
         val first = videos.save(Video(category = "Игры", tags = "кот"))
         val second = videos.save(Video(category = "Игры", tags = "лес, кот"))
         val other = videos.save(Video(tags = "котик"))
-        service.notInterested(first.id!!, viewer)
-        service.like(second.id!!, viewer)
-        val page = service.recommendationPage(viewer, null, 0)
+        videoInteraction.notInterested(first.id!!, viewer)
+        videoInteraction.like(second.id!!, viewer)
+        val page = videoRecommendation.recommendationPage(viewer, null, 0)
         assertEquals(listOf(other.id), page.items.map { it.id })
-        service.undoNotInterested(first.id!!, viewer)
+        videoInteraction.undoNotInterested(first.id!!, viewer)
         val weights = preferences.recommendationWeights(viewer.id, hidden.findAllByUserId(viewer.id))
         assertTrue(weights.getValue(PreferenceType.CATEGORY to "игры") > 2.9)
-        assertEquals(setOf(first.id, second.id), service.recommended(20, viewer, setOf(other.id!!)).map { it.id }.toSet())
+        assertEquals(setOf(first.id, second.id), videoRecommendation.recommended(20, viewer, setOf(other.id!!)).map { it.id }.toSet())
     }
 
     @Test
@@ -81,9 +87,9 @@ class RecommendationIntegrationTest @Autowired constructor(
         repeat(8) {
             hidden.save(HiddenVideo(userId = viewer.id, videoId = videos.save(Video()).id!!))
         }
-        val result = service.latest(1, viewer).single()
+        val result = videoQuery.latest(1, viewer).single()
         assertEquals(next.id, result.id)
-        assertEquals(first.id, service.latest(1, viewer, result.id).single().id)
+        assertEquals(first.id, videoQuery.latest(1, viewer, result.id).single().id)
     }
 
     @Test
@@ -95,10 +101,84 @@ class RecommendationIntegrationTest @Autowired constructor(
         save(videos.save(Video(status = VideoStatus.QUARANTINED)))
         save(videos.save(Video(processingStatus = VideoProcessingStatus.PROCESSING)))
         save(videos.save(Video(status = VideoStatus.HIDDEN)))
-        assertEquals(clip.id, service.favorites(1, viewer).single().id)
-        assertFalse(service.saveProgress(clip.id!!, viewer, VideoProgressRequest(119, 120, 1.0)).completed)
-        assertEquals(clip.id, service.continueWatching(1, viewer).single().id)
-        assertTrue(service.saveProgress(clip.id!!, viewer, VideoProgressRequest(119, 120, 115.0)).completed)
-        assertTrue(service.continueWatching(1, viewer).isEmpty())
+        assertEquals(clip.id, videoLibrary.favorites(1, viewer).single().id)
+        assertFalse(watchProgress.saveProgress(clip.id!!, viewer, VideoProgressRequest(119, 120, 1.0)).completed)
+        assertEquals(clip.id, videoLibrary.continueWatching(1, viewer).single().id)
+        assertTrue(watchProgress.saveProgress(clip.id!!, viewer, VideoProgressRequest(119, 120, 115.0)).completed)
+        assertTrue(videoLibrary.continueWatching(1, viewer).isEmpty())
+    }
+
+    @Test
+    fun `library cursor survives ties and removal while filtering before limit`() {
+        val viewer = user("library-cursor")
+        val at = java.time.Instant.parse("2026-01-01T12:00:00.123456Z")
+        val ids = (1..7).map { videos.save(Video()).id!! }
+        ids.forEach { id ->
+            favorites.save(VideoFavorite(userId = viewer.id, videoId = id, createdAt = at))
+            views.save(VideoView(userId = viewer.id, videoId = id, createdAt = at))
+            progress.save(VideoProgress(userId = viewer.id, videoId = id, lastOpenedAt = at, positionSec = 5))
+        }
+        hidden.save(HiddenVideo(userId = viewer.id, videoId = ids[6]))
+        reports.save(VideoReport(userId = viewer.id, videoId = ids[5], reason = "skip"))
+        for (section in listOf("favorites", "history", "continue")) {
+            val first = videoLibrary.page(section, 2, null, viewer)
+            assertEquals(ids.slice(3..4).reversed(), first.items.map { it.id })
+            if (section == "favorites") favorites.deleteByUserIdAndVideoId(viewer.id, ids[3])
+            val second = videoLibrary.page(section, 2, requireNotNull(first.nextCursor), viewer)
+            assertEquals(listOf(ids[2], ids[1]), second.items.map { it.id })
+            val last = videoLibrary.page(section, 2, requireNotNull(second.nextCursor), viewer)
+            assertEquals(ids.first(), last.items.single().id)
+            assertNull(last.nextCursor)
+        }
+    }
+
+    @Test
+    fun `random and popular feeds fill past hidden rows and preserve rating weights`() {
+        val viewer = user("rank-filter")
+        val winner = videos.save(Video(shuffleKey = 0.0))
+        val runnerUp = videos.save(Video(views = 4, shuffleKey = 0.0))
+        favorites.save(VideoFavorite(userId = viewer.id, videoId = winner.id!!))
+        repeat(10) {
+            hidden.save(HiddenVideo(userId = viewer.id, videoId = videos.save(Video(views = 99)).id!!))
+        }
+        assertEquals(listOf(winner.id, runnerUp.id), videoQuery.popular(2, viewer).map { it.id })
+        assertEquals(setOf(winner.id, runnerUp.id), videoQuery.feed(10, viewer).map { it.id }.toSet())
+        assertEquals(winner.id, videos.topByFavorites(1).single().id)
+    }
+
+    @Test
+    fun `a short start demotes only that clip and continued playback clears it`() {
+        val viewer = user("short-start")
+        val clip = videos.save(Video(category = "music", durationSec = 60, views = 1000))
+        val other = videos.save(Video(category = "music", durationSec = 60))
+        watchProgress.saveProgress(clip.id!!, viewer, VideoProgressRequest(2, 60, 2.0))
+        assertTrue(progress.findByUserIdAndVideoId(viewer.id, clip.id!!)!!.quickExitPenalized)
+        assertEquals(listOf(other.id, clip.id), videoRecommendation.recommended(2, viewer).map { it.id })
+        watchProgress.saveProgress(clip.id!!, viewer, VideoProgressRequest(32, 60, 32.0))
+        assertFalse(progress.findByUserIdAndVideoId(viewer.id, clip.id!!)!!.quickExitPenalized)
+        assertTrue(preferences.recommendationWeights(viewer.id, emptyList()).getValue(PreferenceType.CATEGORY to "music") > 3.9)
+    }
+
+    @Test
+    fun `a new reaction does not restore expired preferences`() {
+        val viewer = user("old-interest")
+        val clip = videos.save(Video(category = "old"))
+        storedPreferences.save(UserPreference(userId = viewer.id, type = PreferenceType.CATEGORY, value = "old",
+            score = 80, decayPeriodDays = 7.0, updatedAt = java.time.Instant.now().minusSeconds(86400L * 100)))
+        videoInteraction.like(clip.id!!, viewer)
+        val weight = preferences.recommendationWeights(viewer.id, emptyList()).getValue(PreferenceType.CATEGORY to "old")
+        assertTrue(weight in 2.9..3.0)
+    }
+
+    @Test
+    fun `likes of watched clips inform only the viewer's recommendations`() {
+        val viewer = user("like-similarity")
+        val seed = videos.save(Video(tags = "sky, clouds"))
+        val related = videos.save(Video(tags = "Clouds, SKY"))
+        val popular = videos.save(Video(views = 500))
+        views.save(VideoView(userId = viewer.id, videoId = seed.id!!))
+        videoInteraction.like(seed.id!!, viewer)
+        assertEquals(related.id, videoRecommendation.recommended(1, viewer).single().id)
+        assertEquals(popular.id, videoRecommendation.recommended(1, user("cold-user")).single().id)
     }
 }

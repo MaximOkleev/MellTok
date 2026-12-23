@@ -3,7 +3,8 @@ package com.melltok.controller
 import com.melltok.dto.*
 import com.melltok.service.AuthService
 import com.melltok.service.AdminMediaGrantService
-import com.melltok.service.VideoService
+import com.melltok.service.VideoManagementService
+import com.melltok.service.VideoMediaService
 import com.melltok.service.VideoAiJobService
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.tags.Tag
@@ -23,7 +24,8 @@ import org.springframework.web.multipart.MultipartFile
 @RequestMapping("/api/admin/videos")
 class AdminVideoController(
     private val authService: AuthService,
-    private val videoService: VideoService,
+    private val videoManagement: VideoManagementService,
+    private val videoMedia: VideoMediaService,
     private val mediaGrants: AdminMediaGrantService,
     private val aiJobs: VideoAiJobService
 ) {
@@ -35,7 +37,7 @@ class AdminVideoController(
         @RequestParam(required = false) issue: String?,
         @RequestParam(defaultValue = "0") @Min(0) page: Int,
         @RequestParam(defaultValue = "50") @Min(1) @Max(100) size: Int
-    ): VideoPageDto = videoService.adminVideos(status, issue, page, size, authService.requireAdmin(authorization))
+    ): VideoPageDto = videoManagement.adminVideos(status, issue, page, size, authService.requireAdmin(authorization))
 
     @Operation(summary = "Получить краткоживущий доступ к медиа для модерации", operationId = "grantAdminVideoMediaAccess")
     @PostMapping("/{id}/media-access")
@@ -44,7 +46,7 @@ class AdminVideoController(
         @RequestHeader("Authorization", required = false) authorization: String?
     ): VideoDto {
         val user = authService.requireAdmin(authorization)
-        val video = videoService.getAdminVideoById(id, user)
+        val video = videoMedia.getAdminVideoById(id, user)
         val grant = mediaGrants.issue(id)
         val base = "/api/admin/media/$id"
         return video.copy(
@@ -60,7 +62,7 @@ class AdminVideoController(
         @PathVariable id: Long,
         @RequestHeader("Authorization", required = false) authorization: String?,
         @Valid @RequestBody request: UpdateVideoMetaRequest
-    ): VideoDto = videoService.updateMeta(id, request, authService.requireAdmin(authorization))
+    ): VideoDto = videoManagement.updateMeta(id, request, authService.requireAdmin(authorization))
 
     @Operation(summary = "Обновить статус видео", operationId = "updateVideoStatus")
     @PatchMapping("/{id}/status")
@@ -68,7 +70,7 @@ class AdminVideoController(
         @PathVariable id: Long,
         @RequestHeader("Authorization", required = false) authorization: String?,
         @Valid @RequestBody request: UpdateVideoStatusRequest
-    ): VideoDto = videoService.updateStatus(id, request.status, authService.requireAdmin(authorization))
+    ): VideoDto = videoManagement.updateStatus(id, request.status, authService.requireAdmin(authorization))
 
     @Operation(summary = "Загрузить видео вручную", operationId = "uploadVideo")
     @PostMapping(value = ["/upload"], consumes = [MediaType.MULTIPART_FORM_DATA_VALUE])
@@ -78,7 +80,7 @@ class AdminVideoController(
         @RequestParam(required = false) caption: String?,
         @RequestParam(required = false) category: String?,
         @RequestParam(required = false) tags: String?
-    ): VideoDto = videoService.upload(file, caption, category, tags, authService.requireAdmin(authorization))
+    ): VideoDto = videoManagement.upload(file, caption, category, tags, authService.requireAdmin(authorization))
 
     @Operation(summary = "Повторно обработать видео", operationId = "reprocessVideo")
     @PostMapping("/{id}/reprocess")
@@ -101,7 +103,7 @@ class AdminVideoController(
         @RequestHeader("Authorization", required = false) authorization: String?
     ): List<AdminStatItemDto> {
         authService.requireAdmin(authorization)
-        return videoService.reportReasonCounts(id)
+        return videoManagement.reportReasonCounts(id)
     }
 
     @Operation(summary = "Удалить видео", operationId = "deleteVideo")
@@ -111,7 +113,7 @@ class AdminVideoController(
         @RequestHeader("Authorization", required = false) authorization: String?
     ): Map<String, Any> {
         authService.requireAdmin(authorization)
-        videoService.deleteVideo(id)
+        videoManagement.deleteVideo(id)
         return mapOf("status" to "deleted")
     }
 
@@ -122,7 +124,7 @@ class AdminVideoController(
         @Valid @RequestBody request: BulkVideoIdsRequest
     ): Map<String, Any> {
         authService.requireAdmin(authorization)
-        return mapOf("status" to "deleted", "deleted" to videoService.deleteVideos(request.ids))
+        return mapOf("status" to "deleted", "deleted" to videoManagement.deleteVideos(request.ids))
     }
 
     @Operation(summary = "Массово обновить метаданные видео", operationId = "bulkUpdateVideoMetadata")
@@ -132,7 +134,7 @@ class AdminVideoController(
         @Valid @RequestBody request: BulkVideoMetaRequest
     ): Map<String, Any> {
         authService.requireAdmin(authorization)
-        val updated = videoService.bulkUpdateMeta(
+        val updated = videoManagement.bulkUpdateMeta(
             videoIds = request.ids,
             category = request.category,
             tagToAdd = request.tagToAdd,

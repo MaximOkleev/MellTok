@@ -5,6 +5,7 @@ services:
     ports: !reset []
     environment:
       FRONTEND_ORIGIN: https://${MELLTOK_DOMAIN:?Set MELLTOK_DOMAIN to the site hostname}
+      APP_COOKIE_SECURE: "true"
       APP_BASE_URL: https://${MELLTOK_DOMAIN}
       SERVER_FORWARD_HEADERS_STRATEGY: native
   telegram-importer:

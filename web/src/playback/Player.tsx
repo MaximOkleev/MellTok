@@ -6,6 +6,7 @@ import { AppleButton } from '../ui/Appearance'
 import { PlayLens, useGlass } from '../ui/Glass'
 
 type Props = {
+  videoId: number
   player: RefObject<HTMLVideoElement | null>
   poster?: string
   sheet?: string
@@ -74,7 +75,7 @@ function SpeedControl({speed,onSpeed}:Pick<Props,'speed'|'onSpeed'>) {
   </div>
 }
 
-export function Player({player,poster,sheet,columns=10,seconds,cinema,speed,error,hasNext,next,onMute,onSpeed,onCinema,onFullscreen,onPiP,children}:Props) {
+export function Player({videoId,player,poster,sheet,columns=10,seconds,cinema,speed,error,hasNext,next,onMute,onSpeed,onCinema,onFullscreen,onPiP,children}:Props) {
   const [playing,setPlaying]=useState(false)
   const [waiting,setWaiting]=useState(false)
   const [time,setTime]=useState(0)
@@ -85,7 +86,7 @@ export function Player({player,poster,sheet,columns=10,seconds,cinema,speed,erro
   const [hover,setHover]=useState<number|null>(null)
   const timer = useRef<number | undefined>(undefined)
   const click = useRef<number | undefined>(undefined)
-  const deck=useGlass('deck')
+  const deck=useGlass('deck',videoId)
   const scrubber=useGlass('scrubber')
   const slider=useGlass('slider')
   function wake(){
@@ -96,6 +97,8 @@ export function Player({player,poster,sheet,columns=10,seconds,cinema,speed,erro
   useEffect(()=>{
     const v=player.current
     if(!v) return
+    setHover(null)
+    setDuration(seconds || 0)
     const update=()=>{
       setPlaying(!v.paused && !v.ended)
       setTime(v.currentTime)
@@ -122,7 +125,7 @@ export function Player({player,poster,sheet,columns=10,seconds,cinema,speed,erro
       window.clearTimeout(click.current)
       v.removeEventListener('click',handleClick)
     }
-  },[player])
+  },[player,videoId])
 
   function toggle() {
     const v=player.current
@@ -142,7 +145,7 @@ export function Player({player,poster,sheet,columns=10,seconds,cinema,speed,erro
     {error ? <div className="player-problem" role="alert">{error}
       <button className="soft" onClick={()=>{player.current?.load();toggle()}}><RotateCcw/>Повторить</button>
     </div> : <>
-      {!playing && <PlayLens resume={toggle}/>}
+      {!playing && <PlayLens key={videoId} resume={toggle}/>}
       {waiting && <LoaderCircle className="waiting"/>}
       <div ref={deck} className="deck">
         <div ref={scrubber} className="seek-line" onMouseLeave={()=>setHover(null)} onMouseMove={e=>{
