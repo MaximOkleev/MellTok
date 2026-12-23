@@ -32,13 +32,21 @@ class PreferenceService(private val repository: UserPreferenceRepository) {
     fun favorite(user: User, video: Video, added: Boolean) =
         adjustVideo(user.id, video, if (added) 5 else -5, if (added) 2 else -2, if (added) 90.0 else 30.0)
 
+    // The importer assigns these placeholders when classification is unavailable.
+    private fun placeholder(type: PreferenceType, value: String) = when (type) {
+        PreferenceType.CATEGORY -> value == "другое"
+        PreferenceType.TAG -> value == "видео"
+    }
+
     // Keep hides separate from permanent scores so undo preserves intervening likes and edits.
     fun recommendationWeights(userId: Long, hides: List<HiddenVideo>): Map<Pair<PreferenceType, String>, Double> {
         val now = Instant.now()
         val weights = repository.findAllByUserIdOrderByScoreDesc(userId)
             .associate {
                 val boost = if (!it.selected) 0.0 else if (it.type == PreferenceType.CATEGORY) 6.0 else 3.0
-                (it.type to it.value.lowercase()) to (effectiveWeight(it, now) + boost)
+                val value = it.value.trim().lowercase()
+                val weight = effectiveWeight(it, now) + boost
+                (it.type to value) to if (placeholder(it.type, value)) weight.coerceAtLeast(0.0) else weight
             }.toMutableMap()
         for (hide in hides) {
             val days = Duration.between(hide.createdAt, now).toMillis().coerceAtLeast(0) / 86_400_000.0
@@ -46,6 +54,7 @@ class PreferenceService(private val repository: UserPreferenceRepository) {
             fun apply(type: PreferenceType, value: String) {
                 if (value.isBlank()) return
                 val key = type to value.trim().lowercase()
+                if (placeholder(type, key.second)) return
                 weights[key] = (weights[key] ?: 0.0) - penalty
             }
             apply(PreferenceType.CATEGORY, hide.hiddenCategory.orEmpty())

@@ -72,7 +72,8 @@ class RecommendationIntegrationTest @Autowired constructor(
         videoInteraction.notInterested(first.id!!, viewer)
         videoInteraction.like(second.id!!, viewer)
         val page = videoRecommendation.recommendationPage(viewer, null, 0)
-        assertEquals(listOf(other.id), page.items.map { it.id })
+        // The unrelated tag wins. A soft dislike may still fill the last place.
+        assertEquals(listOf(other.id, second.id), page.items.map { it.id })
         videoInteraction.undoNotInterested(first.id!!, viewer)
         val weights = preferences.recommendationWeights(viewer.id, hidden.findAllByUserId(viewer.id))
         assertTrue(weights.getValue(PreferenceType.CATEGORY to "игры") > 2.9)
@@ -180,5 +181,45 @@ class RecommendationIntegrationTest @Autowired constructor(
         videoInteraction.like(seed.id!!, viewer)
         assertEquals(related.id, videoRecommendation.recommended(1, viewer).single().id)
         assertEquals(popular.id, videoRecommendation.recommended(1, user("cold-user")).single().id)
+    }
+
+    @Test
+    fun `hiding one unclassified video leaves a full page and undo restores eligibility`() {
+        val viewer = user("generic-topics")
+        val ids = videos.saveAll((1..25).map { Video(category = "Другое", tags = "видео") }).map { it.id!! }
+        fun page() = videoRecommendation.recommendationPage(viewer, null, 0).items.map { it.id }
+        val before = page()
+        assertEquals(20, before.size)
+        val target = before.first()
+        videoInteraction.notInterested(target, viewer)
+        val after = page()
+        assertEquals(20, after.distinct().size)
+        assertFalse(target in after)
+        assertTrue(preferences.recommendationWeights(viewer.id, hidden.findAllByUserId(viewer.id)).values.none { it < 0 })
+        videoInteraction.undoNotInterested(target, viewer)
+        assertEquals(20, page().size)
+        assertEquals(ids.toSet(), videoRecommendation.recommended(50, viewer).map { it.id }.toSet())
+    }
+
+    @Test
+    fun `soft topic fallback keeps hard exclusions and session boundaries`() {
+        val viewer = user("soft-fallback")
+        fun clip() = videos.save(Video(category = "Игры", tags = "игра, видео")).id!!
+        videoInteraction.notInterested(clip(), viewer)
+        views.save(VideoView(userId = viewer.id, videoId = clip()))
+        reports.save(VideoReport(userId = viewer.id, videoId = clip(), reason = "test"))
+        videos.save(Video(category = "Игры", status = VideoStatus.QUARANTINED))
+        videos.save(Video(category = "Игры", processingStatus = VideoProcessingStatus.FAILED))
+        val eligible = (1..42).map { clip() }
+        val unrelated = videos.save(Video(category = "Спорт", tags = "видео")).id!!
+        val first = videoRecommendation.recommendationPage(viewer, null, 0)
+        assertEquals(unrelated, first.items.first().id)
+        val second = videoRecommendation.recommendationPage(viewer, first.sessionId, 1)
+        val last = videoRecommendation.recommendationPage(viewer, first.sessionId, 2)
+        assertEquals(listOf(20, 20, 3), listOf(first, second, last).map { it.items.size })
+        assertTrue(first.hasMore && second.hasMore && !last.hasMore)
+        assertEquals((eligible + unrelated).toSet(), (first.items + second.items + last.items).map { it.id }.toSet())
+        assertEquals(listOf(eligible.last()), videoRecommendation.recommended(20, viewer,
+            (eligible.dropLast(1) + unrelated).toSet()).map { it.id })
     }
 }

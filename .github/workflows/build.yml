@@ -7,16 +7,12 @@ on:
     branches: [ "main" ]
 
 jobs:
-  backend:
+  services:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: backend
     steps:
       - uses: actions/checkout@v4
-
-      - name: Build backend Docker image
-        run: docker build -t melltok-backend-test .
+      - name: Build and verify backend, importer and video search with PostgreSQL
+        run: python3 scripts/verify-images.py --build
 
   web:
     runs-on: ubuntu-latest
@@ -100,23 +96,3 @@ jobs:
           if [ -f backend-openapi.pid ]; then
             kill "$(cat backend-openapi.pid)" || true
           fi
-
-  importer:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: telegram-importer
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Test importer
-        run: |
-          python -m pip install -r requirements.txt
-          python -m unittest discover -s tests -v
-
-      - name: Build importer Docker image
-        run: docker build -t melltok-importer-test .

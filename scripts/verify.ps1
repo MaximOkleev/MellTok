@@ -23,11 +23,12 @@ try {
         npm run build
         if ($LASTEXITCODE -ne 0) { throw "Web build failed (exit code $LASTEXITCODE)." }
     } finally { Pop-Location }
-    python -m py_compile telegram-importer\common.py telegram-importer\importer.py telegram-importer\server.py telegram-importer\login.py telegram-importer\list_chats.py
-    if ($LASTEXITCODE -ne 0) { throw "Importer syntax check failed (exit code $LASTEXITCODE)." }
-    python -m unittest discover -s telegram-importer/tests -v
-    if ($LASTEXITCODE -ne 0) { throw "Importer tests failed (exit code $LASTEXITCODE)." }
-    Write-Host 'Static verification completed.'
+    $python = if (Test-Path '.\telegram-importer\.venv\Scripts\python.exe') {
+        '.\telegram-importer\.venv\Scripts\python.exe'
+    } else { 'python' }
+    & $python -B scripts/verify-images.py --build
+    if ($LASTEXITCODE -ne 0) { throw "Image verification failed (exit code $LASTEXITCODE)." }
+    Write-Host 'Verification completed.'
 } finally {
     Pop-Location
 }

@@ -1,0 +1,9 @@
+services:
+  backend:
+    image: melltok-backend:verify
+    ports: !reset []
+  telegram-importer:
+    image: melltok-telegram-importer:verify
+    ports: !reset []
+    environment:
+      VERIFY_ISOLATED: "1"

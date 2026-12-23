@@ -72,7 +72,7 @@ class VideoRecommendationService(
         val tags = (interests(PreferenceType.TAG, 6) + liked.flatMap(::videoTags)).distinct().take(12)
 
         // Apply exclusions before limiting every candidate pool, including the long tail.
-        val eligible = publicSpecification("", null, null).and(searchVisibilityAndRating(user, "latest"))
+        val allowed = publicSpecification("", null, null).and(searchVisibilityAndRating(user, "latest"))
             .and { root, query, cb ->
                 requireNotNull(query)
                 val id = root.get<Long>("id")
@@ -89,11 +89,12 @@ class VideoRecommendationService(
                     predicates += cb.not(cb.exists(sent))
                 }
                 if (excludeIds.isNotEmpty()) predicates += cb.not(id.`in`(excludeIds))
-                weights.filterValues { it < -1.0 }.keys.forEach { (type, value) ->
-                    predicates += cb.not(matchesInterest(root, cb, type, value))
-                }
                 cb.and(*predicates.toTypedArray())
             }
+        val disliked = weights.filterValues { it < -1.0 }.keys
+        val eligible = if (disliked.isEmpty()) allowed else allowed.and { root, _, cb ->
+            cb.not(cb.or(*disliked.map { (type, value) -> matchesInterest(root, cb, type, value) }.toTypedArray()))
+        }
         val preferred = Specification<Video> { root, _, cb ->
             val matches = categories.map { matchesInterest(root, cb, PreferenceType.CATEGORY, it) } +
                 tags.map { matchesInterest(root, cb, PreferenceType.TAG, it) }
@@ -113,8 +114,25 @@ class VideoRecommendationService(
         picks.groupingBy { it.source }.eachCount().forEach { (source, count) ->
             registry.counter("recommendation_selected", "source", source.name.lowercase()).increment(count.toDouble())
         }
+        val selected = picks.map { it.video }.toMutableList()
+        var more = popular.size > limit
+        // Only relax topic penalties. Probe one extra row even on an exactly full page.
+        if (!more && disliked.isNotEmpty()) {
+            val ids = selected.mapNotNull { it.id }
+            val remaining = if (ids.isEmpty()) allowed else allowed.and { root, _, cb ->
+                cb.not(root.get<Long>("id").`in`(ids))
+            }
+            val needed = limit - selected.size
+            val fallback = pool(remaining.and(byRating), needed + 1)
+            more = fallback.size > needed
+            selected.addAll(fallback.take(needed))
+            if (selected.size > picks.size) {
+                registry.counter("recommendation_selected", "source", "fallback")
+                    .increment((selected.size - picks.size).toDouble())
+            }
+        }
         registry.timer("recommendation_generation_seconds").record(System.nanoTime() - started, TimeUnit.NANOSECONDS)
-        return picks.map { it.video } to (popular.size > limit)
+        return selected to more
     }
 
     private fun matchesInterest(
