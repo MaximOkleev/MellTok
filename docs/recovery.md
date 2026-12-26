@@ -1,6 +1,6 @@
 # Как восстановить MellTok
 
-Команды выполняйте в PowerShell из корня проекта. Понадобятся Python 3.11 или новее,
+Команды проверены в PowerShell 7 из корня проекта. Понадобятся Python 3.11 или новее,
 Docker Desktop и локальный образ `postgres:16-alpine`. Скрипты используют Python из
 `telegram-importer\.venv`, если он установлен. Для перестроения индекса нужны
 `melltok-video-search:latest` и модели в `storage/search-models`.
@@ -60,6 +60,15 @@ Get-ScheduledTaskInfo -TaskName MellTok-Daily-Backup
 базу и проверяет её данные после повторного экспорта и импорта. `-RebuildIndex`
 заново индексирует кадры без сети. После проверки временные данные удаляются.
 
+Если Windows PowerShell блокирует файлы `.ps1`, можно выполнить те же операции
+напрямую через Python. Менять политику запуска Windows для этого не требуется.
+
+```powershell
+python -B scripts/recovery.py backup --destination backups\manual-python
+python -B scripts/recovery.py restore backups\manual-python --verify-only
+python -B scripts/recovery.py restore backups\manual-python --test-account --rebuild-index
+```
+
 Поддерживаются старые комплекты `database.sql`, `files.tar.gz` и `checksums.txt`.
 Для отдельного дампа укажите комплект с теми же медиа и журналом, а также путь
 `-DatabaseDump`. Нужна сохранённая контрольная сумма в `имя.dump.sha256`, файле
@@ -108,6 +117,11 @@ python scripts/check-media.py
 
 ## Результаты проверки 26 декабря 2026 года
 
+- Запустили задание `MellTok-Daily-Backup` через планировщик Windows. Оно завершилось
+  с кодом 0. Снимок V15 прошёл проверку с тестовым аккаунтом за 8,6 секунды.
+  Из него подготовили комплект для переноса и загрузили его во вторую чистую
+  PostgreSQL. Каталог совпал с рабочим, все 265 записей импорта сохранились,
+  активные сеансы и тестовый аккаунт не перенеслись.
 - Восстановили V13 из `ai10-20261226-153756/postgres.dump` с совпадающими
   файлами и журналом `stage11-v14`. Проверка 250 видео, 500 изображений и
   265 записей импорта заняла 6,8 секунды. Весь прогон с тестовым аккаунтом
