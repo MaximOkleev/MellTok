@@ -11,6 +11,10 @@ interface UserRepository : JpaRepository<User, Long> {
     @Query("select u from User u where u.id = :id")
     fun lockAccount(@Param("id") id: Long): User?
 
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("select u from User u where u.username = :username")
+    fun lockForLogin(@Param("username") username: String): User?
+
     fun findByUsername(username: String): User?
     fun existsByUsername(username: String): Boolean
     fun countByRole(role: com.melltok.model.UserRole): Long

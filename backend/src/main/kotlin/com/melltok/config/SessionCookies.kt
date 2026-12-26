@@ -45,7 +45,13 @@ class SessionCookies(
             response.sendError(HttpServletResponse.SC_FORBIDDEN)
             return
         }
-        if (jwt == null || request.getHeader(HttpHeaders.AUTHORIZATION) != null) {
+        val explicit = request.getHeader(HttpHeaders.AUTHORIZATION)
+        // A logout must never revoke one credential but clear another account's cookie.
+        if (authRoute && jwt != null && explicit != null && explicit != "Bearer $jwt") {
+            response.sendError(HttpServletResponse.SC_UNAUTHORIZED)
+            return
+        }
+        if (jwt == null || explicit != null) {
             chain.doFilter(request, response)
             return
         }

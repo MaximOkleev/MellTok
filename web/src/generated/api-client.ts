@@ -216,6 +216,14 @@ export interface CollectionPage {
   "nextCursor"?: number
 }
 
+export interface SessionDto {
+  "id": string
+  "current": boolean
+  "device": string
+  "createdAt": string
+  "expiresAt": string
+}
+
 export interface CurrentUserDto {
   "id": number
   "username": string
@@ -247,6 +255,11 @@ export interface StorageHealthDto {
   "usableBytes": number
   "totalBytes": number
   "configuredMaxBytes": number
+  "usedBytes": number
+  "reservedBytes": number
+  "minFreeBytes": number
+  "availableBytes": number
+  "pauseReason"?: string
   "fileCount": number
   "databaseVideoCount": number
   "orphanFiles": number
@@ -726,6 +739,10 @@ export class ApiClient {
     return this.request<Array<VideoDto>>("GET", buildUrl("/api/videos/category", args), { ...options })
   }
 
+  async getSessions(args: Record<string, never> = {} as Record<string, never>, options: RequestOptions = {}): Promise<Array<SessionDto>> {
+    return this.request<Array<SessionDto>>("GET", buildUrl("/api/auth/sessions", {}), { ...options })
+  }
+
   async getCurrentUser(args: Record<string, never> = {} as Record<string, never>, options: RequestOptions = {}): Promise<CurrentUserDto> {
     return this.request<CurrentUserDto>("GET", buildUrl("/api/auth/me", {}), { ...options })
   }
@@ -796,6 +813,10 @@ export class ApiClient {
 
   async removeVideoFromHistory(args: { path: { "id": number } } = {} as { path: { "id": number } }, options: RequestOptions = {}): Promise<Record<string, Record<string, unknown>>> {
     return this.request<Record<string, Record<string, unknown>>>("DELETE", buildUrl("/api/videos/{id}/history", args), { ...options })
+  }
+
+  async revokeSession(args: { path: { "id": string } } = {} as { path: { "id": string } }, options: RequestOptions = {}): Promise<void> {
+    return this.request<void>("DELETE", buildUrl("/api/auth/sessions/{id}", args), { ...options })
   }
 
   async deleteUser(args: { path: { "id": number } } = {} as { path: { "id": number } }, options: RequestOptions = {}): Promise<Record<string, string>> {

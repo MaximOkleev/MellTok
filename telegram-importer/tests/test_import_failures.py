@@ -5,7 +5,7 @@ import sys
 import tempfile
 import unittest
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 # Keep module initialization, sessions and SQLite out of the real installation.
 _SANDBOX = tempfile.TemporaryDirectory()
@@ -18,6 +18,48 @@ import common
 import importer
 import server
 import analysis
+import storage
+
+
+class SharedStorageTests(unittest.TestCase):
+    def test_partial_bytes_not_double_counted_and_stale_lease_reclaimed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".trash").mkdir()
+            (root / ".trash" / "old.jpg").write_bytes(b"xyz")
+            with storage.reserve(root, 8, 12, 0) as lease:
+                lease.path.write_bytes(b"123")
+                state = storage.status(root, 12, 0)
+                self.assertEqual((6, 5, 1), (state["usedBytes"], state["reservedBytes"], state["availableBytes"]))
+                with self.assertRaisesRegex(storage.StoragePaused, "quota"), storage.reserve(root, 2, 12, 0):
+                    self.fail("overbooking")
+                os.utime(lease.marker, (1, 1))
+                self.assertEqual(0, storage.status(root, 12, 0)["reservedBytes"])
+                with self.assertRaises(RuntimeError):
+                    lease.publish(root / "too-late.mp4")
+            self.assertEqual([".trash"], [p.name for p in root.iterdir()])
+
+    def test_disk_reserve_even_when_quota_disabled(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(storage.shutil, "disk_usage") as usage:
+            root = Path(tmp)
+            usage.return_value = SimpleNamespace(free=100)
+            with self.assertRaisesRegex(storage.StoragePaused, "disk_reserve"), storage.reserve(root, 11, 0, 90):
+                self.fail("disk reserve consumed")
+            self.assertEqual(10, storage.status(root, 0, 90)["availableBytes"])
+
+    def test_health_reports_pause_and_recovery(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(server, "VIDEO_DIR", Path(tmp)), \
+                patch.object(common, "STATE_DB", Path(tmp) / "state.sqlite3"):
+            with common.db() as conn:
+                common.begin_job(conn, 7, "tg_7.mp4")
+                common.pause_job(conn, 7, 100, "quota")
+            conn.close()
+            client = server.app.test_client()
+            with patch.object(server, "MAX_STORAGE_BYTES", 10):
+                body = client.get("/health").json
+                self.assertEqual((1, 100, "quota"), (body["pausedJobs"], body["requiredBytes"], body["pauseReason"]))
+            with patch.object(server, "MAX_STORAGE_BYTES", 0):
+                self.assertIsNone(client.get("/health").json["pauseReason"])
 
 
 class AnalysisTests(unittest.TestCase):
@@ -113,6 +155,7 @@ class ImportFailureTests(unittest.IsolatedAsyncioTestCase):
         self.conn = common.db()
         self.conn.execute('DELETE FROM imported_messages')
         self.conn.execute('DELETE FROM import_jobs')
+        self.conn.execute('DELETE FROM paused_imports')
         self.conn.commit()
         self.counters = dict(downloaded=0, registered=0, skipped=0, previewed=0)
         self.meta = dict(size=3, original_name='clip.mp4', duration=10)
@@ -138,6 +181,50 @@ class ImportFailureTests(unittest.IsolatedAsyncioTestCase):
 
     async def run_message(self):
         return await importer.process_message(self.conn, self.message, self.counters)
+
+    async def test_preview_quota_failure_releases_only_new_media(self):
+        async def download(file):
+            file.write(b"123")
+        self.message.download_media.side_effect = download
+        (self.root / "preview_123.jpg").write_bytes(b"existing")
+        with patch.object(importer, "make_thumbnail_sheet", side_effect=storage.StoragePaused("quota", 20)):
+            with self.assertRaises(storage.StoragePaused) as error:
+                await self.run_message()
+        self.assertEqual(23, error.exception.required)
+        self.assertEqual(["preview_123.jpg"], [p.name for p in self.root.iterdir()])
+
+    async def test_pause_stops_batch_and_regular_import_resumes_deferred_first(self):
+        async def download(file):
+            file.write(b"123")
+        self.message.download_media.side_effect = download
+        attempted = []
+
+        async def messages(*args, **kwargs):
+            attempted.append(123)
+            yield self.message
+            attempted.append(124)
+            yield SimpleNamespace(id=124)
+
+        telegram = MagicMock()
+        telegram.__aenter__.return_value = telegram
+        telegram.get_entity = AsyncMock(return_value=1)
+        telegram.iter_messages = messages
+        telegram.get_messages = AsyncMock(return_value=[self.message])
+        with patch.object(importer, "client", return_value=telegram), patch.object(importer, "chat_ref", return_value=1):
+            with patch.object(importer, "MAX_STORAGE_BYTES", 2):
+                paused = await importer.run_import(limit=2)
+                self.assertEqual("paused", (await importer.run_import(limit=2))["status"])
+                self.assertEqual(1, telegram.get_entity.await_count)
+            self.assertEqual(("paused", "quota", 3, 0), (paused["status"], paused["pauseReason"],
+                                                        paused["requiredBytes"], paused["errors"]))
+            self.assertEqual([123], attempted)
+            self.assertEqual([123], common.paused_message_ids(self.conn, 10))
+            self.message.download_media.assert_not_called()
+            resumed = await importer.run_import(limit=1)
+            self.assertEqual("done", resumed["status"])
+            self.assertEqual(1, resumed["registered"])
+            self.assertFalse(common.paused_message_ids(self.conn, 10))
+            telegram.get_messages.assert_awaited_once_with(1, ids=[123])
 
     async def test_verified_duplicate_drops_only_new_files_and_keeps_canonical_name(self):
         async def download(file):

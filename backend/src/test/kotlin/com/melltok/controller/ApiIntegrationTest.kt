@@ -13,6 +13,7 @@ import org.springframework.http.MediaType
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.get
 import org.springframework.test.web.servlet.post
+import org.springframework.test.web.servlet.delete
 
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -58,6 +59,63 @@ class ApiIntegrationTest @Autowired constructor(
             header("X-MellTok-Request", "1")
         }.andExpect { status { isNoContent() } }.andReturn().response
         assertEquals(0, logout.getCookie("melltok_session")!!.maxAge)
+        mvc.get("/api/auth/me") { cookie(session) }.andExpect { status { isUnauthorized() } }
+        mvc.get("/api/auth/me") {
+            header("Authorization", "Bearer ${session.value}")
+        }.andExpect { status { isUnauthorized() } }
+    }
+
+    @Test
+    fun `cookie sessions are independent and revocation is scoped to the owner`() {
+        fun signIn(name: String, path: String, agent: String) = requireNotNull(mvc.post("/api/auth/$path") {
+            header("X-MellTok-Request", "1")
+            header("User-Agent", agent)
+            contentType = MediaType.APPLICATION_JSON
+            content = """{"username":"$name","password":"strong-pass-1"}"""
+        }.andExpect { status { isOk() } }.andReturn().response.getCookie("melltok_session"))
+        val first = signIn("multi-user", "register", "Chrome/111 Android private-hint")
+        val second = signIn("multi-user", "login", "Firefox/111 Linux")
+        val other = signIn("third-user", "register", "Unknown")
+        val response = mvc.get("/api/auth/sessions") { cookie(first) }.andExpect {
+            status { isOk() }
+            header { string("Cache-Control", "no-store") }
+        }.andReturn().response.contentAsString
+        assertTrue(first.value != second.value)
+        assertTrue(!response.contains(first.value) && !response.contains(second.value) && !response.contains("private-hint"))
+        val list = objectMapper.readTree(response)
+        assertEquals(2, list.size())
+        val current = list.single { it["current"].asBoolean() }
+        val target = list.single { !it["current"].asBoolean() }["id"].asText()
+        assertTrue(current["device"].asText().contains("Android"))
+        mvc.delete("/api/auth/sessions/$target") { cookie(first) }.andExpect { status { isForbidden() } }
+        mvc.delete("/api/auth/sessions/$target") {
+            cookie(other)
+            header("X-MellTok-Request", "1")
+        }.andExpect { status { isNotFound() } }
+        mvc.delete("/api/auth/sessions/${current["id"].asText()}") {
+            cookie(first)
+            header("X-MellTok-Request", "1")
+        }.andExpect { status { isBadRequest() } }
+        mvc.get("/api/auth/me") { cookie(second) }.andExpect { status { isOk() } }
+        mvc.delete("/api/auth/sessions/$target") {
+            cookie(first)
+            header("X-MellTok-Request", "1")
+        }.andExpect { status { isNoContent() } }
+        mvc.get("/api/auth/me") { cookie(second) }.andExpect { status { isUnauthorized() } }
+        mvc.get("/api/auth/me") { cookie(first) }.andExpect { status { isOk() } }
+        val third = signIn("multi-user", "login", "Chrome/111 Android")
+        mvc.post("/api/auth/logout") {
+            cookie(first)
+            header("X-MellTok-Request", "1")
+            header("X-MellTok-User", "-1")
+        }.andExpect { status { isUnauthorized() } }
+        mvc.get("/api/auth/me") { cookie(first) }.andExpect { status { isOk() } }
+        mvc.post("/api/auth/logout") {
+            cookie(first)
+            header("X-MellTok-Request", "1")
+        }.andExpect { status { isNoContent() } }
+        mvc.get("/api/auth/me") { cookie(first) }.andExpect { status { isUnauthorized() } }
+        mvc.get("/api/auth/me") { cookie(third) }.andExpect { status { isOk() } }
     }
 
     @BeforeEach

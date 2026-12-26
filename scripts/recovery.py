@@ -1,0 +1,462 @@
+"""MellTok backups. Never restore into the running application or start an importer."""
+import argparse
+from contextlib import closing, contextmanager
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import shutil
+import sqlite3
+import subprocess
+import tarfile
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+BACKUPS = ROOT / "backups"
+MEDIA = Path("storage/videos")
+STATE = Path("telegram-importer/data/import_state.sqlite3")
+ARCHIVE = "files.tar.gz"
+DUMP = "database.dump"
+SCHEMA = "SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank DESC LIMIT 1"
+CATALOG = """
+    SELECT row_to_json(v) FROM (
+        SELECT id, stored_file_name AS name, file_hash AS hash, size_bytes AS size,
+               preview_file_name AS preview, thumbnail_sheet_file_name AS sheet,
+               telegram_message_id AS message
+        FROM videos WHERE status <> 'DELETED' ORDER BY id
+    ) v
+"""
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def private(folder):
+    """Protect backup material before writing the first byte."""
+    require(not folder.is_symlink() and not getattr(folder, "is_junction", lambda: False)(), "Unsafe folder")
+    if os.name == "nt":
+        sid = subprocess.check_output(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+                                       "[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value"],
+                                      text=True).strip()
+        require(re.fullmatch(r"S-1-[0-9-]+", sid), "Cannot determine current user")
+        subprocess.run(["icacls.exe", str(folder), "/inheritance:r", "/grant:r",
+                        f"*{sid}:(OI)(CI)F", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F"],
+                       stdout=subprocess.DEVNULL, check=True)
+    else:
+        folder.chmod(0o700)
+
+
+def checksum(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def check_hash(path, digest):
+    require(path.is_file() and not path.is_symlink() and isinstance(digest, str)
+            and re.fullmatch("[a-fA-F0-9]{64}", digest) and checksum(path) == digest.lower(),
+            f"Missing or damaged file: {path.name}")
+
+
+def docker(*args, **kwargs):
+    return subprocess.run(["docker", *args], cwd=ROOT, check=True, **kwargs)
+
+
+def live(command, **kwargs):
+    return docker("compose", "exec", "-T", "postgres", "sh", "-c",
+                  'exec ' + command + ' -U "$POSTGRES_USER" -d "$POSTGRES_DB"', **kwargs)
+
+
+def query(sql, container=None, db="melltok"):
+    options = dict(input=sql.encode(), stdout=subprocess.PIPE)
+    if container:
+        data = docker("exec", "-i", container, "psql", "-XqAt", "-v", "ON_ERROR_STOP=1",
+                      "-U", "postgres", "-d", db, **options)
+    else:
+        data = live("psql -XqAt -v ON_ERROR_STOP=1", **options)
+    return data.stdout.decode("utf8").strip()
+
+
+def catalog(container=None):
+    return [json.loads(row) for row in query(CATALOG, container).splitlines()]
+
+
+def media_name(name):
+    require(isinstance(name, str) and re.fullmatch(r"[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,253}", name)
+            and not name.endswith(".") and not re.fullmatch(r"(?i)(con|aux|prn|nul|com\d|lpt\d)(\..*)?", name),
+            "Unsafe media name")
+    return name
+
+
+def readonly(path):
+    return sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
+
+
+def check_paused(db):
+    paused = {row[0] for row in db.execute("SELECT message_id FROM import_jobs WHERE status='PAUSED'")}
+    queued = set()
+    # Older snapshots predate the pause queue and cannot contain PAUSED jobs.
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='paused_imports'").fetchone():
+        for mid, required, reason in db.execute("SELECT message_id,required_bytes,reason FROM paused_imports"):
+            require(type(required) is int and required > 0 and reason in ("quota", "disk_reserve"),
+                    "Invalid paused import")
+            queued.add(mid)
+    require(paused == queued, "Inconsistent pause queue")
+    return len(paused)
+
+
+def historical_job(media, mid, name, digest, size, messages, live_ids, live_names, live_hashes):
+    # Permanent deletion removes PostgreSQL media but deliberately keeps the
+    # Telegram receipt to avoid importing the same message again.
+    if (messages.get(mid) != name or mid in live_ids or name in live_names or digest in live_hashes
+            or type(size) is not int or size <= 0 or not isinstance(digest, str)
+            or not re.fullmatch("[0-9a-f]{64}", digest)):
+        return False
+    path = media / media_name(name)
+    try:
+        path.lstat()  # A dangling symlink is not evidence of deletion.
+    except FileNotFoundError:
+        return True
+    return False
+
+
+def check_state(path, videos, media, *, legacy=False):
+    with closing(readonly(path)) as db:
+        require(db.execute("PRAGMA integrity_check").fetchone()[0] == "ok", "Damaged SQLite")
+        require(not db.execute("SELECT 1 FROM import_lock WHERE locked=1").fetchone(), "Import is busy")
+        require(not db.execute("SELECT 1 FROM import_jobs WHERE status IN ('DOWNLOADING','PROCESSING')").fetchone(),
+                "Unfinished import. Retry after the import finishes.")
+        paused = check_paused(db)
+        ready = {i: (n, h, s) for i, n, h, s in db.execute(
+            "SELECT message_id,file_name,file_hash,size_bytes FROM import_jobs WHERE status='READY'")}
+        messages = dict(db.execute("SELECT message_id,file_name FROM imported_messages"))
+    known = {(v["name"], v["hash"], v["size"]) for v in videos}
+    by_content = {(digest, size) for _, digest, size in known}
+    live_ids = {v["message"] for v in videos}
+    live_names = {v["name"] for v in videos}
+    live_hashes = {v["hash"] for v in videos}
+    duplicates = historical = 0
+    for mid, row in ready.items():
+        name, digest, size = row
+        require(messages.get(mid) == name, "Inconsistent message and job filenames")
+        if row not in known:
+            if historical_job(media, mid, name, digest, size, messages, live_ids, live_names, live_hashes):
+                historical += 1
+                continue
+            # V11 archives can contain a separate file for a duplicate message.
+            # Accept it only if both that file and its catalog original match.
+            require(legacy and (digest, size) in by_content,
+                    "Import job does not match the catalog")
+            copy = media / media_name(name)
+            check_hash(copy, digest)
+            require(copy.stat().st_size == size, "Duplicate file size mismatch")
+            duplicates += 1
+    if duplicates:
+        print(f"Verified legacy copies: {duplicates}. Preserved without deduplication.")
+    if historical or paused:
+        print(f"Historical READY receipts: {historical}, paused imports: {paused}.")
+    require(messages.keys() == ready.keys(), "Inconsistent import journal")
+    for v in videos:
+        if v["message"] is not None:
+            require(ready.get(v["message"]) == (v["name"], v["hash"], v["size"]), "Missing import mapping")
+    return len(ready)
+
+
+def check_media(root, videos):
+    files = set()
+    for v in videos:
+        path = root / MEDIA / media_name(v["name"])
+        check_hash(path, v["hash"])
+        require(path.stat().st_size == v["size"], "Video size mismatch")
+        files.add(path)
+        for field in ("preview", "sheet"):
+            if v[field]:
+                image = root / MEDIA / media_name(v[field])
+                require(image.is_file() and not image.is_symlink() and image.stat().st_size, "Missing preview")
+                files.add(image)
+    return files
+
+
+def snapshot(folder):
+    videos = catalog()
+    schema = query(SCHEMA)
+    with closing(readonly(ROOT / STATE)) as source:
+        version = source.execute("PRAGMA data_version").fetchone()
+        state = folder / STATE.name
+        with closing(sqlite3.connect(state)) as dest:
+            source.backup(dest)
+            dest.execute("PRAGMA journal_mode=DELETE")
+        ready = check_state(state, videos, ROOT / MEDIA)
+        with (folder / DUMP).open("xb") as f:
+            live("pg_dump -Fc --no-acl --exclude-table-data=public.user_sessions", stdout=f)
+        files = check_media(ROOT, videos)
+        required = sum(path.stat().st_size for path in files) + state.stat().st_size
+        require(shutil.disk_usage(folder).free - required > 5 * 1024**3, "Insufficient free space for backup")
+        with tarfile.open(folder / ARCHIVE, "x:gz", compresslevel=1) as archive:
+            archive.add(state, arcname=STATE.as_posix(), recursive=False)
+            for path in sorted(files):
+                archive.add(path, arcname=path.relative_to(ROOT).as_posix(), recursive=False)
+        # A concurrent import, deletion or preview change invalidates this snapshot.
+        # Ordinary playback and preference changes are covered by pg_dump's MVCC snapshot.
+        require(source.execute("PRAGMA data_version").fetchone() == version and catalog() == videos
+                and query(SCHEMA) == schema, "Catalog changed during backup. Retry when idle.")
+        state.unlink()
+    manifest = dict(format="melltok-1", utc=datetime.now(timezone.utc).isoformat(),
+                    schema=schema, videos=len(videos), jobs=ready,
+                    sha256={name: checksum(folder / name) for name in (ARCHIVE, DUMP)})
+    (folder / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf8")
+    print(f"V{schema}: {len(videos)} videos, {ready} ready imports. Telegram credentials excluded.")
+
+
+def prune(days):
+    # Only rotate complete snapshots produced by this scheduler. Leave manual saves alone.
+    prefix = re.compile(r"auto-\d{8}-\d{6}-[0-9a-f]{8}")
+    candidates = sorted((p for p in BACKUPS.iterdir() if prefix.fullmatch(p.name)
+                         and p.is_dir() and p.resolve().parent == BACKUPS.resolve()
+                         and not p.is_symlink() and p.resolve() == p.absolute()
+                         and {f.name for f in p.iterdir()} == {ARCHIVE, DUMP, "manifest.json"}), reverse=True)
+    if len(candidates) <= 2:
+        return
+    for newer in candidates[:2]:
+        verify(newer)
+    for path in candidates[2:]:
+        marker = path / "manifest.json"
+        if marker.stat().st_mtime < time.time() - days * 86400:
+            if json.loads(marker.read_text(encoding="utf8")).get("format") != "melltok-1":
+                continue
+            for name in (DUMP, ARCHIVE, "manifest.json"):
+                (path / name).unlink()
+            path.rmdir()
+
+
+def backup(destination, retention):
+    BACKUPS.mkdir(mode=0o700, exist_ok=True)
+    label = ("auto-" if retention else "manual-") + time.strftime("%Y%m%d-%H%M%S-") + secrets.token_hex(4)
+    target = destination or BACKUPS / label
+    require(not target.exists(), "Use a new backup folder")
+    with tempfile.TemporaryDirectory(dir=target.parent, prefix=".snapshot-") as tmp:
+        staging = Path(tmp)
+        private(staging)
+        snapshot(staging)
+        staging.rename(target)
+    print("Backup:", target)
+    if retention:
+        prune(retention)
+
+
+def verify(folder, override=None, digest=None):
+    """Validate every input before creating a restore destination or connecting to Docker."""
+    manifest = folder / "manifest.json"
+    archive = folder / ARCHIVE
+    if manifest.exists():
+        metadata = json.loads(manifest.read_text(encoding="utf-8-sig"))
+        require(metadata.get("format") == "melltok-1", "Unsupported backup format")
+        dump = folder / DUMP
+        hashes = metadata["sha256"]
+    else:
+        # Backups made by the original PowerShell scripts used Format-List.
+        dump = folder / "database.sql"
+        checks = folder / "checksums.txt"
+        text = checks.read_text(encoding="utf-8-sig")
+        pairs = re.findall(r"Hash\s*:\s*([\da-fA-F]{64})\s+Path\s*:\s*([^\r\n]+)", text)
+        hashes = {re.split(r"[\\/]", path.strip())[-1]: value for value, path in pairs}
+    for path in (dump, archive):
+        check_hash(path, hashes.get(path.name))
+    if override:
+        require(override.suffix.lower() == ".dump", "Expected a custom PostgreSQL dump")
+        if not digest:
+            sidecar = override.with_suffix(".dump.sha256")
+            if not sidecar.exists() and override.name == "postgres.dump":
+                sidecar = override.parent / "SHA256"
+            digest = sidecar.read_text(encoding="ascii").split()[0]
+        check_hash(override, digest)
+        dump = override
+    if dump.suffix == ".dump":
+        with dump.open("rb") as f:
+            require(f.read(5) == b"PGDMP", "Invalid custom dump header")
+    return dump, archive
+
+
+def unpack(archive, target):
+    """Only materialize regular media and importer state. Never extract session credentials."""
+    left = shutil.disk_usage(target).free - 5 * 1024**3
+    with tarfile.open(archive, "r|gz") as tar:
+        for item in tar:
+            require("\\" not in item.name and not item.name.startswith("/")
+                    and ".." not in item.name.split("/"), "Unsafe archive path")
+            if item.isdir():
+                continue
+            require(item.isfile(), "Archive contains a link or special file")
+            path = Path(item.name)
+            if path.parent == Path("telegram-importer/sessions") or path.name == ".gitkeep":
+                continue
+            if path.parent == MEDIA:
+                media_name(path.name)
+            else:
+                require(path in (STATE, STATE.with_name(STATE.name + "-wal")), "Unexpected archive member")
+            left -= item.size
+            require(left >= 0 and item.size >= 0, "Insufficient restore space")
+            dest = target / path
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            with tar.extractfile(item) as source, dest.open("xb") as file:
+                shutil.copyfileobj(source, file)
+    require((target / STATE).is_file(), "Missing SQLite journal")
+
+
+@contextmanager
+def temporary_postgres():
+    # No ports, host files or access to the project network. No production credentials.
+    name = "melltok-restore-" + secrets.token_hex(8)
+    docker("run", "--pull=never", "--rm", "-d", "--network", "none", "--name", name,
+           "-e", "POSTGRES_DB=melltok", "-e", "POSTGRES_PASSWORD", "postgres:16-alpine",
+           env={**os.environ, "POSTGRES_PASSWORD": secrets.token_hex(32)}, stdout=subprocess.DEVNULL)
+    try:
+        for _ in range(90):
+            probe = subprocess.run(["docker", "exec", name, "pg_isready", "-h", "127.0.0.1",
+                                    "-U", "postgres", "-d", "melltok"], stdout=subprocess.DEVNULL)
+            if probe.returncode == 0:
+                break
+            time.sleep(1)
+        else:
+            raise RuntimeError("Temporary PostgreSQL did not become ready")
+        yield name
+    finally:
+        docker("rm", "-f", "-v", name, stdout=subprocess.DEVNULL)
+
+
+def import_database(dump, container, db="melltok"):
+    args = ("exec", "-i", container)
+    if dump.suffix == ".dump":
+        with dump.open("rb") as stream:
+            docker(*args, "pg_restore", "--single-transaction", "--no-owner", "--no-privileges",
+                   "-U", "postgres", "-d", db, stdin=stream, stderr=subprocess.PIPE)
+    else:
+        text = dump.read_text(encoding="utf-8-sig")
+        # Legacy dumps refer to the original database role, absent on a clean server.
+        text = re.sub(r"(?m)^ALTER [^\n]+ OWNER TO [^;\n]+;\s*$", "", text)
+        docker(*args, "psql", "-Xq", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", db,
+               input=text.encode(), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    if query("SELECT to_regclass('public.user_sessions') IS NOT NULL", container, db) == "t":
+        query("TRUNCATE public.user_sessions", container, db)
+
+
+def test_account(container):
+    """Second round trip, in isolated databases only. Do not contaminate the recovered copy."""
+    account = "restore_" + secrets.token_hex(8)
+    query(f"""
+        BEGIN;
+        INSERT INTO users(username,password_hash,role) VALUES ('{account}', 'disabled', 'USER');
+        INSERT INTO video_collections(user_id,name,name_key)
+            SELECT id,'Check','check' FROM users WHERE username='{account}';
+        INSERT INTO collection_items(collection_id,video_id)
+            SELECT c.id,(SELECT min(id) FROM videos WHERE status='ACTIVE') FROM video_collections c
+            JOIN users u ON u.id=c.user_id WHERE u.username='{account}';
+        INSERT INTO video_progress(user_id,video_id,position_sec,max_position_sec)
+            SELECT id,(SELECT min(id) FROM videos WHERE status='ACTIVE'),7,10 FROM users WHERE username='{account}';
+        INSERT INTO user_preferences(user_id,type,value,score,selected)
+            SELECT id,'CATEGORY','спорт',4,true FROM users WHERE username='{account}';
+        COMMIT;
+    """, container)
+    fixture = docker("exec", container, "pg_dump", "-Fc", "-U", "postgres", "-d", "melltok",
+                     stdout=subprocess.PIPE).stdout
+    query("CREATE DATABASE roundtrip", container)
+    docker("exec", "-i", container, "pg_restore", "--single-transaction", "-U", "postgres",
+           "-d", "roundtrip", input=fixture, stderr=subprocess.PIPE)
+    count = query(f"""
+        SELECT count(*) FROM users u JOIN video_collections c ON c.user_id=u.id
+        JOIN collection_items i ON i.collection_id=c.id
+        JOIN video_progress p ON p.video_id=i.video_id AND p.user_id=u.id
+        JOIN user_preferences f ON f.user_id=u.id
+        WHERE u.username='{account}' AND c.name='Check' AND p.position_sec=7 AND p.max_position_sec=10
+          AND f.type='CATEGORY' AND f.value='спорт' AND f.score=4 AND f.selected
+    """, container, "roundtrip")
+    require(count == "1", "Test account round trip failed")
+    print("Round trip passed: collection item, playback 7/10, selected interest and score.", flush=True)
+
+
+def rebuild(root):
+    target = root / "storage/search-index"
+    target.mkdir()
+    docker("run", "--rm", "--pull=never", "--network", "none", "--cpus=4", "--memory=3g",
+           "-v", f"{root / MEDIA}:/videos:ro", "-v", f"{ROOT / 'storage/search-models'}:/models:ro",
+           "-v", f"{target}:/index", "melltok-video-search", "python", "-B", "-c", """
+import sqlite3
+from encoder import Encoder
+from indexer import Index
+idx = Index(Encoder())
+with sqlite3.connect(idx.db) as db:
+    db.execute('create table clips(name text primary key, stamp text, vectors blob)')
+    idx.sync(db)
+    count = db.execute('select count(*) from clips').fetchone()[0]
+    print('Rebuilt CLIP:', count, '/', idx.total, 'errors:', idx.errors, flush=True)
+    if count != idx.total or idx.errors or db.execute('pragma integrity_check').fetchone()[0] != 'ok':
+        raise SystemExit('Incomplete search index')
+""")
+
+
+def restore(folder, destination=None, override=None, digest=None, verify_only=False,
+            test_user=False, reindex=False):
+    start = time.monotonic()
+    dump, archive = verify(folder, override, digest)
+    print("All input checksums verified.", flush=True)
+    if verify_only:
+        return
+    if destination:
+        require(not destination.exists(), "Use a new recovery directory")
+    parent = destination.parent if destination else BACKUPS
+    parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=parent, prefix=".restore-") as tmp:
+        staging = Path(tmp)
+        private(staging)
+        unpack(archive, staging)
+        with temporary_postgres() as container:
+            import_database(dump, container)
+            version = query(SCHEMA, container)
+            videos = catalog(container)
+            files = check_media(staging, videos)
+            ready = check_state(staging / STATE, videos, staging / MEDIA, legacy=dump.suffix == ".sql")
+            print(f"Restored V{version}: {len(videos)} video hashes, {len(files)-len(videos)} images, "
+                  f"{ready} import jobs in {time.monotonic()-start:.1f}s", flush=True)
+            if destination:
+                with (staging / DUMP).open("xb") as f:
+                    docker("exec", container, "pg_dump", "-Fc", "--no-acl", "-U", "postgres",
+                           "-d", "melltok", stdout=f)
+            if test_user:
+                test_account(container)
+        if reindex:
+            rebuild(staging)
+        if destination:
+            staging.rename(destination)
+            print("Recovered files and clean database.dump:", destination)
+    print(f"Restore verified in {time.monotonic()-start:.1f}s. Live project unchanged.")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="action", required=True)
+    save = commands.add_parser("backup")
+    save.add_argument("--retention", type=int, default=0)
+    recover = commands.add_parser("restore")
+    recover.add_argument("folder", type=Path)
+    recover.add_argument("--dump", type=Path)
+    recover.add_argument("--sha256")
+    recover.add_argument("--verify-only", action="store_true")
+    recover.add_argument("--test-account", action="store_true")
+    recover.add_argument("--rebuild-index", action="store_true")
+    for command in (save, recover):
+        command.add_argument("--destination", type=Path)
+    args = parser.parse_args()
+    try:
+        output = args.destination.absolute() if args.destination else None
+        if args.action == "backup":
+            require(0 <= args.retention <= 3650 and not (args.retention and output), "Invalid retention options")
+            backup(output, args.retention)
+        else:
+            restore(args.folder, output, args.dump, args.sha256, args.verify_only, args.test_account, args.rebuild_index)
+    except (OSError, sqlite3.Error, ValueError, KeyError, tarfile.TarError, subprocess.SubprocessError) as exc:
+        raise SystemExit(f"Stopped: {exc}") from exc

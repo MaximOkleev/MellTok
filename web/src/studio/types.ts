@@ -96,12 +96,20 @@ export type AdminStats = {
   }
 }
 
+export type StorageState = {
+  usedBytes: number
+  reservedBytes: number
+  minFreeBytes: number
+  availableBytes: number
+  pauseReason: 'quota' | 'disk_reserve' | null
+}
+
 export type SystemDiagnostics = {
   backend: { status: string; message?: string | null }
   database: { status: string; message?: string | null }
   importer: { status: string; message?: string | null }
   ollama: { status: string; message?: string | null }
-  storage: {
+  storage: StorageState & {
     directory: string
     usableBytes: number
     totalBytes: number
@@ -130,7 +138,9 @@ export type AiJobResult = {
   videos: Video[]
 }
 
-export type TelegramImportResult = {
+export type TelegramImportResult = Partial<StorageState> & {
+  pausedJobs?: number
+  requiredBytes?: number
   status?: string
   chatConfigured?: boolean
   mode?: string

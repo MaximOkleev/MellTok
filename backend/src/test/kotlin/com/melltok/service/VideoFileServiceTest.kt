@@ -1,6 +1,7 @@
 package com.melltok.service
 
 import com.melltok.exception.ValidationException
+import com.melltok.exception.StorageCapacityException
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -12,12 +13,74 @@ import java.io.IOException
 import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.FileTime
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.FutureTask
 
 class VideoFileServiceTest {
     @TempDir
     lateinit var directory: Path
 
     private fun service(quota: Long = 0) = VideoFileService(directory.toString(), quota)
+
+    @Test
+    fun `partial Telegram writes are charged once and an abandoned lease expires`() {
+        val files = service(12)
+        val part = ".0123456789abcdef0123456789abcdef.part"
+        Files.writeString(directory.resolve(part), "123")
+        val lease = Files.createFile(directory.resolve("$part.reserve-8"))
+        Files.writeString(directory.resolve(".trash/old.jpg"), "xyz")
+        val capacity = files.capacity.status()
+        assertEquals(6L, capacity.usedBytes)
+        assertEquals(5L, capacity.reservedBytes)
+        assertEquals(1L, capacity.availableBytes)
+        val upload = MockMultipartFile("clip", ByteArray(2))
+        assertEquals("quota", assertThrows(StorageCapacityException::class.java) { files.store(upload) }.reason)
+        Files.setLastModifiedTime(lease, FileTime.fromMillis(0))
+        assertEquals(6L, files.capacity.status().availableBytes)
+        assertFalse(Files.exists(lease))
+        files.store(upload)
+    }
+
+    @Test
+    fun `disk reserve blocks writes but existing clips remain readable`() {
+        val files = VideoFileService(directory.toString(), 0, Long.MAX_VALUE)
+        Files.writeString(directory.resolve("clip.mp4"), "still available")
+        assertEquals("disk_reserve", files.capacity.status().pauseReason)
+        assertThrows(StorageCapacityException::class.java) { files.store(MockMultipartFile("new", ByteArray(10))) }
+        assertEquals("still available", Files.readString(files.resolveExisting("clip.mp4")))
+    }
+
+    @Test
+    fun `concurrent uploads cannot both consume the last space`() {
+        val first = service(10)
+        val second = service(10)
+        val acquired = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val task = FutureTask {
+            first.store(object : MockMultipartFile("a", ByteArray(7)) {
+                override fun getInputStream(): InputStream {
+                    acquired.countDown()
+                    check(release.await(10, TimeUnit.SECONDS))
+                    return super.getInputStream()
+                }
+            })
+        }
+        Thread(task).start()
+        try {
+            assertTrue(acquired.await(5, TimeUnit.SECONDS))
+            assertEquals(7L, second.capacity.status().reservedBytes)
+            assertThrows(StorageCapacityException::class.java) {
+                second.store(MockMultipartFile("b", ByteArray(4)))
+            }
+        } finally {
+            release.countDown()
+            task.get(10, TimeUnit.SECONDS)
+        }
+        assertEquals(0L, first.capacity.status().reservedBytes)
+        assertEquals(7L, first.capacity.status().usedBytes)
+    }
 
     @Test
     fun `interrupted upload removes partially copied file`() {

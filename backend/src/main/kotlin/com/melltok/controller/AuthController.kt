@@ -39,9 +39,24 @@ class AuthController(private val authService: AuthService, private val sessions:
     @Operation(summary = "Выйти из аккаунта", operationId = "logout")
     @PostMapping("/logout")
     @ResponseStatus(org.springframework.http.HttpStatus.NO_CONTENT)
-    fun logout(response: HttpServletResponse) {
+    fun logout(response: HttpServletResponse, @RequestHeader("Authorization", required = false) authorization: String?) {
+        authService.logout(authorization)
         sessions.clear(response)
     }
+
+    @Operation(summary = "Активные входы на устройствах", operationId = "getSessions")
+    @GetMapping("/sessions")
+    fun getSessions(
+        @RequestHeader("Authorization", required = false) authorization: String?
+    ): List<SessionDto> = authService.listSessions(authorization)
+
+    @Operation(summary = "Завершить другой вход", operationId = "revokeSession")
+    @DeleteMapping("/sessions/{id}")
+    @ResponseStatus(org.springframework.http.HttpStatus.NO_CONTENT)
+    fun revokeSession(
+        @RequestHeader("Authorization", required = false) authorization: String?,
+        @PathVariable id: String
+    ) = authService.revokeSession(authorization, id)
 
     @Operation(summary = "Сменить пароль", operationId = "changePassword")
     @PostMapping("/change-password")

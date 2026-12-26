@@ -4,7 +4,9 @@ import json
 import sqlite3
 import subprocess
 from collections import Counter
+from contextlib import closing
 from pathlib import Path
+from recovery import check_paused, historical_job
 
 ROOT = Path(__file__).resolve().parents[1]
 MEDIA = ROOT / "storage/videos"
@@ -27,7 +29,7 @@ def postgres():
     \\gexec
     SELECT row_to_json(v) FROM (
       SELECT id, telegram_message_id, stored_file_name, file_hash, size_bytes,
-             preview_file_name, thumbnail_sheet_file_name FROM videos
+             preview_file_name, thumbnail_sheet_file_name FROM videos WHERE status <> 'DELETED'
     ) v;
     COMMIT;
     """
@@ -39,7 +41,7 @@ def postgres():
 
 
 def main():
-    with sqlite3.connect(STATE.as_uri() + "?mode=ro", uri=True) as db:
+    with closing(sqlite3.connect(STATE.as_uri() + "?mode=ro", uri=True)) as db:
         db.row_factory = sqlite3.Row
         if db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
             raise SystemExit("SQLite integrity check failed")
@@ -47,6 +49,10 @@ def main():
             raise SystemExit("Import locked. Check again when idle.")
         jobs = db.execute("SELECT * FROM import_jobs").fetchall()
         messages = dict(db.execute("SELECT message_id, file_name FROM imported_messages"))
+        try:
+            paused = check_paused(db)
+        except ValueError as exc:
+            raise SystemExit(str(exc)) from exc
 
     records = postgres()
     videos = [r for r in records if "id" in r]
@@ -55,6 +61,8 @@ def main():
     errors["foreign_key_violations"] = sum(r["violations"] for r in checks)
     files = {p.name: p for p in MEDIA.iterdir() if p.is_file() and not p.is_symlink()}
     originals = {v["stored_file_name"] for v in videos}
+    live_ids = {v["telegram_message_id"] for v in videos}
+    live_hashes = {v["file_hash"] for v in videos}
     ready = {j["message_id"]: j for j in jobs if j["status"] == "READY"}
     imported = {j["file_name"] for j in ready.values()}
     hashes = {}
@@ -84,11 +92,17 @@ def main():
                 if name not in files or not files[name].stat().st_size:
                     errors[field] += 1
         mid = video["telegram_message_id"]
-        if mid is not None and (mid not in ready or ready[mid]["file_hash"] != video["file_hash"]):
+        if mid is not None and (mid not in ready or ready[mid]["file_hash"] != video["file_hash"]
+                                or ready[mid]["file_name"] != video["stored_file_name"]):
             errors["telegram_mapping"] += 1
 
     canonical = {hashes[n] for n in originals if n in hashes}
+    historical = 0
     for mid, job in ready.items():
+        if historical_job(MEDIA, mid, job["file_name"], job["file_hash"], job["size_bytes"],
+                          messages, live_ids, originals, live_hashes):
+            historical += 1
+            continue
         verify(job["file_name"], job, "importer")
         if job["file_hash"] not in canonical:
             errors["job_without_catalog_hash"] += 1
@@ -108,9 +122,10 @@ def main():
           "bytes:", sum(files[n].stat().st_size for n in copies))
     print("Catalog images:", len(images), "other JPEGs:", len(other_images),
           "matching duplicate jobs by name:", len(other_images & copy_images))
-    print("Non-ready jobs:", len(jobs) - len(ready))
+    incomplete = len(jobs) - len(ready) - paused
+    print("Historical READY receipts:", historical, "paused jobs:", paused, "other non-ready jobs:", incomplete)
     print("Inconsistencies:", dict(+errors))
-    return int(bool(+errors) or len(jobs) != len(ready))
+    return int(bool(+errors) or incomplete != 0)
 
 
 if __name__ == "__main__":

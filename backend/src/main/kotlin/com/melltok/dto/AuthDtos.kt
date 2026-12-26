@@ -44,6 +44,19 @@ data class AuthResponse(
     val role: String,
     @field:Schema(description = "Unix timestamp истечения токена", example = "1784300000")
     val expiresAt: Long
+) {
+    override fun toString() = "AuthResponse(id=$id, role=$role, expiresAt=$expiresAt)"
+}
+
+@Schema(description = "Активный вход пользователя")
+data class SessionDto(
+    val id: String,
+    val current: Boolean,
+    val device: String,
+    @field:Schema(format = "date-time")
+    val createdAt: String,
+    @field:Schema(format = "date-time")
+    val expiresAt: String
 )
 
 @Schema(description = "Текущий пользователь")

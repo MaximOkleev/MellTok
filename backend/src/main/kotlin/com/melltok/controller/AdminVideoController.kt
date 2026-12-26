@@ -45,9 +45,9 @@ class AdminVideoController(
         @PathVariable id: Long,
         @RequestHeader("Authorization", required = false) authorization: String?
     ): VideoDto {
-        val user = authService.requireAdmin(authorization)
-        val video = videoMedia.getAdminVideoById(id, user)
-        val grant = mediaGrants.issue(id)
+        val session = authService.requireAdminSession(authorization)
+        val video = videoMedia.getAdminVideoById(id, session.user)
+        val grant = mediaGrants.issue(id, session.id)
         val base = "/api/admin/media/$id"
         return video.copy(
             url = "$base/file?grant=$grant",

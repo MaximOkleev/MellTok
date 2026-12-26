@@ -2,8 +2,14 @@ services:
   backend:
     image: melltok-backend:verify
     ports: !reset []
+    environment:
+      MAX_STORAGE_BYTES: "1048576"
+      MIN_FREE_STORAGE_BYTES: "1048576"
   telegram-importer:
     image: melltok-telegram-importer:verify
     ports: !reset []
     environment:
       VERIFY_ISOLATED: "1"
+      MAX_STORAGE_BYTES: "1048576"
+      MIN_FREE_STORAGE_BYTES: "1048576"
+      VERIFY_ADMIN_PASSWORD: ${SMOKE_ADMIN_PASSWORD}

@@ -1,5 +1,6 @@
 import { formatStatDuration, formatBytes } from './format'
 import { type StudioModel } from './useStudio'
+import { StorageStatus } from './StorageStatus'
 
 export function SystemTab({ busy, systemDiagnostics, loadSystemDiagnostics }: StudioModel['system']) {
   return (
@@ -17,10 +18,12 @@ export function SystemTab({ busy, systemDiagnostics, loadSystemDiagnostics }: St
             </div>
         ))}
       </div>
+      <div className="content-section-title"><strong>Хранилище</strong></div>
+      <StorageStatus state={systemDiagnostics?.storage} busy={busy}/>
       <div className="content-stats-grid stats-grid-extra">
-        <div><span>Свободно</span><strong>{formatBytes(systemDiagnostics?.storage.usableBytes)}</strong></div>
+        <div><span>Свободно на диске</span><strong>{formatBytes(systemDiagnostics?.storage.usableBytes)}</strong></div>
         <div><span>Объём диска</span><strong>{formatBytes(systemDiagnostics?.storage.totalBytes)}</strong></div>
-        <div><span>Лимит хранилища</span><strong>{formatBytes(systemDiagnostics?.storage.configuredMaxBytes || systemDiagnostics?.storage.totalBytes)}</strong></div>
+        <div><span>Лимит библиотеки</span><strong>{systemDiagnostics?.storage.configuredMaxBytes === 0 ? 'Без лимита' : formatBytes(systemDiagnostics?.storage.configuredMaxBytes)}</strong></div>
         <div><span>Файлов</span><strong>{systemDiagnostics?.storage.fileCount ?? '—'}</strong></div>
         <div><span>Видео в БД</span><strong>{systemDiagnostics?.storage.databaseVideoCount ?? '—'}</strong></div>
         <div><span>Файлы без БД</span><strong>{systemDiagnostics?.storage.orphanFiles ?? '—'}</strong></div>

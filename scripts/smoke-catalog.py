@@ -98,8 +98,94 @@ def check_interests():
     print("Selected topics changed the first two results on PostgreSQL")
 
 
+BASE = "http://backend:8080/api/"
+
+
+def login(username, password, register=False):
+    client = requests.Session()
+    client.headers["X-MellTok-Request"] = "1"
+    response = client.post(BASE + ("auth/register" if register else "auth/login"),
+                           json=dict(username=username, password=password), timeout=15)
+    response.raise_for_status()
+    client.headers["X-MellTok-User"] = str(response.json()["id"])
+    assert "HttpOnly" in response.headers["Set-Cookie"]
+    return client
+
+
+def check_sessions():
+    auth = BASE + "auth/"
+    pw = "Test1!" + secrets.token_hex(12)
+    first, second = login("device", pw, True), login("device", pw)
+    sessions = first.get(auth + "sessions", timeout=10).json()
+    assert len(sessions) == 2 and sum(s["current"] for s in sessions) == 1
+    before = first.cookies.copy()
+    assert first.post(auth + "logout", timeout=10).status_code == 204
+    # The server must reject the old cookie even if the client kept it.
+    assert requests.get(auth + "me", cookies=before, timeout=10).status_code == 401
+    assert second.get(auth + "me", timeout=10).status_code == 200
+    third = login("device", pw)
+    to_close = next(s["id"] for s in second.get(auth + "sessions", timeout=10).json() if not s["current"])
+    assert second.delete(auth + "sessions/" + to_close, timeout=10).status_code == 204
+    assert third.get(auth + "me", timeout=10).status_code == 401
+    fourth = login("device", pw)
+    before = second.cookies.copy()
+    change = second.post(auth + "change-password", timeout=15,
+                         json=dict(oldPassword=pw, newPassword="Test2!" + secrets.token_hex(12)))
+    change.raise_for_status()
+    assert requests.get(auth + "me", cookies=before, timeout=10).status_code == 401
+    assert fourth.get(auth + "me", timeout=10).status_code == 401
+    assert second.get(auth + "me", timeout=10).status_code == 200
+    assert len(second.get(auth + "sessions", timeout=10).json()) == 1
+    print("PostgreSQL: logout, remote revocation, rotation and independent sessions passed")
+
+
+async def check_capacity():
+    import common
+    import importer
+    import storage
+
+    admin = login("smoke-admin", os.environ["VERIFY_ADMIN_PASSWORD"])
+    original = (common.VIDEO_DIR / "tg_501.mp4").read_bytes()
+    quota = common.MAX_STORAGE_BYTES
+    floor = common.MIN_FREE_STORAGE_BYTES
+    assert quota == floor == 1048576
+    available = storage.status(common.VIDEO_DIR, quota, floor)["availableBytes"]
+    assert available > len(original)
+
+    def upload():
+        return admin.post(BASE + "admin/videos/upload", timeout=20,
+                          files={"file": ("sample.mp4", original + b"test", "video/mp4")})
+
+    async def download(file):
+        file.write(original[:512])
+        file.flush()
+        local = storage.status(common.VIDEO_DIR, quota, floor)
+        assert local["reservedBytes"] == available - 512 and local["availableBytes"] == 0
+        # A real multipart upload races with a partially written Telegram download.
+        denied = upload()
+        assert denied.status_code == 507 and denied.json()["code"] == "STORAGE_QUOTA", denied.status_code
+        playable = admin.get(BASE + "videos/1/file", headers={"Range": "bytes=0-63"}, timeout=10)
+        assert playable.status_code == 206 and playable.content == original[:64]
+        file.write(original[512:])
+
+    meta = dict(size=available, original_name="clip.mp4", duration=3)
+    labels = dict(title="Repeat", category="Другое", tags="видео", confidence=0.3)
+    with patch.object(importer, "get_video_meta", return_value=meta), patch.object(
+            importer, "analyze_preview", return_value=labels):
+        await importer.process_message(common.db(), SimpleNamespace(id=503, download_media=download),
+                                       dict(downloaded=0, registered=0, skipped=0, previewed=0))
+    assert storage.status(common.VIDEO_DIR, quota, floor)["reservedBytes"] == 0
+    upload().raise_for_status()
+    assert not list(common.VIDEO_DIR.glob(".*.part*"))
+    print("Shared capacity: partial Telegram write, admin HTTP 507, playback 206, retry passed")
+
+
 if sys.argv[1] == "import":
     asyncio.run(check_import())
+elif sys.argv[1] == "sessions":
+    check_sessions()
+elif sys.argv[1] == "capacity":
+    asyncio.run(check_capacity())
 elif sys.argv[1] == "interests":
     check_interests()
 else:

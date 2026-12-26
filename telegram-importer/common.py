@@ -30,6 +30,7 @@ IMPORT_LIMIT_PER_RUN = env_int("IMPORT_LIMIT_PER_RUN", 500, 1)
 IMPORT_STOP_AFTER_IMPORTED_HITS = env_int("IMPORT_STOP_AFTER_IMPORTED_HITS", 80, 1)
 MAX_VIDEO_SIZE_BYTES = env_int("MAX_VIDEO_SIZE_MB", 500, 1) * 1024 * 1024
 MAX_STORAGE_BYTES = env_int("MAX_STORAGE_BYTES", 0, 0)
+MIN_FREE_STORAGE_BYTES = env_int("MIN_FREE_STORAGE_BYTES", 0, 0)
 AUTO_IMPORT_ENABLED = os.getenv("AUTO_IMPORT_ENABLED", "false").lower() in {"1", "true", "yes"}
 AUTO_IMPORT_INTERVAL_SECONDS = env_int("AUTO_IMPORT_INTERVAL_SECONDS", 3600, 60)
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://host.docker.internal:11434").rstrip("/")
@@ -128,6 +129,11 @@ def db():
             updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         );
         CREATE INDEX IF NOT EXISTS idx_import_jobs_status ON import_jobs(status, updated_at);
+        CREATE TABLE IF NOT EXISTS paused_imports (
+            message_id INTEGER PRIMARY KEY,
+            required_bytes INTEGER NOT NULL,
+            reason TEXT NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS import_lock (
             id INTEGER PRIMARY KEY CHECK (id = 1),
             locked INTEGER NOT NULL DEFAULT 0,
@@ -174,6 +180,8 @@ def update_job(conn, message_id: int, status: str, **values):
             params.append(value)
     params.append(message_id)
     conn.execute(f"UPDATE import_jobs SET {', '.join(fields)} WHERE message_id = ?", params)
+    if status != "PAUSED":
+        conn.execute("DELETE FROM paused_imports WHERE message_id=?", (message_id,))
     if status == "READY":
         row = conn.execute("SELECT file_name FROM import_jobs WHERE message_id = ?", (message_id,)).fetchone()
         conn.execute(
@@ -181,6 +189,22 @@ def update_job(conn, message_id: int, status: str, **values):
             (message_id, row["file_name"]),
         )
     conn.commit()
+
+
+def pause_job(conn, message_id, required, reason):
+    conn.execute("INSERT OR REPLACE INTO paused_imports VALUES (?,?,?)", (message_id, required, reason))
+    update_job(conn, message_id, "PAUSED", last_error=reason)
+
+
+def paused_message_ids(conn, limit):
+    return [int(row[0]) for row in conn.execute(
+        "SELECT message_id FROM paused_imports ORDER BY message_id DESC LIMIT ?", (limit,))]
+
+
+def paused_state(conn):
+    return conn.execute(
+        "SELECT count(*), coalesce((SELECT required_bytes FROM paused_imports "
+        "ORDER BY message_id DESC LIMIT 1),0) FROM paused_imports").fetchone()
 
 
 def failed_message_ids(conn, limit: int = 100) -> list[int]:

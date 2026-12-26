@@ -2,7 +2,27 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { loadSource, moduleUrl } from './load-source.mjs'
 
-const { formatBytes, formatStatDuration, topVideoMeta, videoAnalysisLabel, unknownShare } = await loadSource('studio/format.ts')
+const { formatBytes, formatStatDuration, topVideoMeta, videoAnalysisLabel, unknownShare,
+  storageMessage, canResumeImport } = await loadSource('studio/format.ts')
+const { ApiError, userMessageForApiError } = await loadSource('api/errors.ts')
+
+test('disk reserve and quota pauses are separate from an import failure', () => {
+  assert.match(storageMessage({ pauseReason: 'quota' }), /лимит/)
+  assert.match(storageMessage({ pauseReason: 'disk_reserve' }), /резерв/)
+  assert.equal(storageMessage({ pauseReason: null }), '')
+  assert.equal(canResumeImport({ status: 'paused' }), true)
+  assert.equal(canResumeImport({ status: 'ok', pausedJobs: 1, pauseReason: null }), true)
+  assert.equal(canResumeImport({ pausedJobs: 0 }), false)
+  assert.equal(canResumeImport(null), false)
+  assert.match(videoAnalysisLabel({ aiStatus: 'FAILED', aiError: 'STORAGE_QUOTA' }), /превью.*места/)
+})
+
+test('manual upload capacity errors include a way to retry', () => {
+  const status = code => userMessageForApiError(new ApiError(507, code, 'technical reason'))
+  assert.match(status('STORAGE_QUOTA'), /лимит.*повторите/)
+  assert.match(status('STORAGE_DISK_RESERVE'), /резерв.*повторите/)
+  assert.match(status('unknown'), /Система/)
+})
 const { interestTopics, quickCategories, normalizeInterests } = await loadSource('studio/categories.ts')
 const formatUrl = await moduleUrl('studio/format.ts')
 const { waitForAiJob, analysisResult } = await loadSource('studio/jobs.ts', source => source

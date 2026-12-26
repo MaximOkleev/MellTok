@@ -1,4 +1,5 @@
 import { Dialog } from './Dialog'
+import { Sessions } from './Sessions'
 import { AppearancePicker, AppleButton } from '../ui/Appearance'
 import { GlassSwitch, useGlass } from '../ui/Glass'
 import { type AuthResponse as Auth } from '../api/auth-api'
@@ -47,7 +48,9 @@ export function AccountDialogs({
         <strong>{auth.username}</strong>
         <AppearancePicker/>
         <GlassSwitch label="Автопереход к следующему видео" checked={autoNext} toggle={()=>setAutoNext(!autoNext)}/>
+        <Sessions key={auth.sessionKey} sessionKey={auth.sessionKey} busy={busy}/>
         <h3>Смена пароля</h3>
+        <p>После смены пароля вход сохранится только на этом устройстве.</p>
         <label>Текущий пароль<input value={oldPassword} type="password" autoComplete="current-password" onChange={e=>setOldPassword(e.target.value)}/></label>
         <label>Новый пароль<input value={newPassword} type="password" autoComplete="new-password" onChange={e=>setNewPassword(e.target.value)}/></label>
         {(error||message)&&<p role="status">{error||message}</p>}

@@ -7,7 +7,7 @@ import { videoAnalysisLabel } from './format'
 export function EditorTab({
   videos, busy, selectedVideos, bulkCategory, setBulkCategory, bulkTag, setBulkTag, bulkTagRemove,
   setBulkTagRemove, bulkStatus, setBulkStatus, uploadFile, setUploadFile, uploadCaption,
-  setUploadCaption, selectedVideo, uploadVideo, reprocessSelected, toggleVideoSelection,
+  setUploadCaption, uploadPause, selectedVideo, uploadVideo, reprocessSelected, toggleVideoSelection,
   clearSelectedVideos, selectVisibleVideos, selectCurrentVideo, bulkDeleteVideos,
   bulkUpdateVideos
 }: StudioModel['editor']) {
@@ -61,9 +61,10 @@ export function EditorTab({
               onClick={() => void uploadVideo()}
               disabled={busy || !uploadFile}
           >
-            {busy ? 'Загрузка…' : 'Загрузить'}
+            {busy ? 'Загрузка…' : uploadPause ? 'Повторить загрузку' : 'Загрузить'}
           </button>
         </div>
+        {uploadPause && <p className="storage-pause" role="alert">{uploadPause}</p>}
       </div>
       <div className="bulk-panel bulk-modal-panel">
         <div className="bulk-head">

@@ -88,6 +88,9 @@ class AdminMediaIntegrationTest @Autowired constructor(
             header { string("Referrer-Policy", "no-referrer") }
         }
         mvc.get("/api/admin/media/$id/file?grant=invalid").andExpect { status { isUnauthorized() } }
+        auth.logout(token)
+        mvc.get(fileUrl).andExpect { status { isUnauthorized() } }
+        mvc.get(previewUrl).andExpect { status { isUnauthorized() } }
     }
 
     @Test

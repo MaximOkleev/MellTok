@@ -30,6 +30,8 @@ const GENERIC_BY_STATUS: Record<number, string> = {
 }
 
 const MESSAGE_BY_CODE: Record<string, string> = {
+  STORAGE_QUOTA: 'Не хватает места в библиотеке. Освободите место или увеличьте лимит и повторите загрузку.',
+  STORAGE_DISK_RESERVE: 'На диске должен остаться свободный резерв. Освободите место и повторите загрузку.',
   VALIDATION_ERROR: 'Проверьте введённые данные.',
   UNAUTHORIZED: 'Сессия истекла. Войдите снова.',
   FORBIDDEN: 'У вас нет прав для этого действия.',
@@ -59,6 +61,7 @@ export function isSessionExpiredError(error: unknown): boolean {
 }
 
 export function userMessageForApiError(error: ApiError, fallback = 'Что-то пошло не так. Попробуйте ещё раз.'): string {
+  if (error.status === 507) return MESSAGE_BY_CODE[error.code] ?? 'Не хватает места для загрузки. Проверьте хранилище в разделе «Система».'
   if (error.status >= 500) return GENERIC_BY_STATUS[500]
   if (error.code && MESSAGE_BY_CODE[error.code]) return MESSAGE_BY_CODE[error.code]
   if (GENERIC_BY_STATUS[error.status]) return GENERIC_BY_STATUS[error.status]

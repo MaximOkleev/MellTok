@@ -149,7 +149,7 @@ export function useStudio({
     sessionKeyRef, logout, loadStats
   })
   const tools = useStudioTools({
-    auth, videos, setBusy, setMessage, setError, selectedVideos: catalog.selectedVideos,
+    auth, sessionKeyRef, videos, setBusy, setMessage, setError, selectedVideos: catalog.selectedVideos,
     selectedVideo, loadStats, loadLatestVideos, runAnalysis
   })
 

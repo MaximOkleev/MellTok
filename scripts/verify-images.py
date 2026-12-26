@@ -14,7 +14,8 @@ def main():
     parser.add_argument("--build", action="store_true", help="Build :verify images from source first")
     args = parser.parse_args()
     os.chdir(ROOT)
-    subprocess.run([sys.executable, "-B", "scripts/test_label_catalog.py"], check=True)
+    for test in ("test_label_catalog.py", "test_recovery.py"):
+        subprocess.run([sys.executable, "-B", "scripts/" + test], check=True)
     if args.build:
         revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
         for service in ("backend", "telegram-importer", "video-search"):
@@ -39,7 +40,7 @@ def main():
 
     try:
         compose("up", "-d", "--wait", "--no-build", "backend")
-        for mode in ("import", "feed", "interests"):
+        for mode in ("import", "feed", "interests", "sessions", "capacity"):
             compose("run", "--rm", "--no-deps", "-T", "telegram-importer", "python", "-B", "-", mode,
                     input=(ROOT / "scripts/smoke-catalog.py").read_bytes())
             if mode == "feed":

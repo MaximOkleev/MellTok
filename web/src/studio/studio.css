@@ -382,6 +382,39 @@
   gap: 10px;
 }
 
+.storage-pause {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  background: #e8ab2412;
+  border: 1px solid #e8ab2440;
+  border-radius: 14px;
+  line-height: 1.5;
+  font-size: 14px;
+}
+.storage-pause p { margin: 4px 0 0; }
+.storage-pause > div { flex: 1 1 320px; }
+.storage-metrics, .telegram-result-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  gap: 12px;
+}
+.storage-metrics div, .telegram-result-grid div {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  padding: 14px;
+}
+.storage-metrics span, .telegram-result-grid span { color: var(--muted); font-size: 13px; }
+.studio .storage-metrics strong, .studio .telegram-result-grid strong { font-size: 20px; margin: 6px 0 0; }
+.telegram-actions-grid { display: flex; flex-wrap: wrap; gap: 8px; }
+.telegram-status-error { color: #ff849c; }
+
 .telegram-center-card,
 .ai-center-card {
   display: flex;

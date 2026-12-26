@@ -1,5 +1,17 @@
-import { type TopVideoStat } from './types'
+import type { TelegramImportResult, TopVideoStat } from './types'
 import type { VideoDto } from '../api/video-api'
+
+export function storageMessage(state: TelegramImportResult): string {
+  switch (state.pauseReason) {
+    case 'quota': return 'Загрузка превысит лимит библиотеки. Освободите место или увеличьте лимит.'
+    case 'disk_reserve': return 'Загрузка затронет резерв свободного места на диске. Освободите место на диске.'
+    default: return state.status === 'paused' ? 'Загрузка приостановлена. Проверьте доступное место.' : ''
+  }
+}
+
+export function canResumeImport(state?: TelegramImportResult | null): boolean {
+  return !!state && (state.status === 'paused' || (state.pausedJobs ?? 0) > 0)
+}
 
 const analysisErrors = new Map([
   ['MODEL_UNAVAILABLE', 'Ollama недоступна'],
@@ -8,6 +20,8 @@ const analysisErrors = new Map([
   ['INVALID_RESPONSE', 'Неверный ответ модели'],
   ['FRAMES_UNAVAILABLE', 'Не удалось прочитать кадры'],
   ['CLIP_UNAVAILABLE', 'CLIP недоступен'],
+  ['STORAGE_QUOTA', 'Для превью не хватает места в библиотеке'],
+  ['STORAGE_DISK_RESERVE', 'Для превью нужно освободить место на диске'],
 ])
 
 export function analysisError(code?: string | null) {

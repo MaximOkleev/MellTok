@@ -24,8 +24,7 @@ class SystemDiagnosticsService(
     private val restTemplate: RestTemplate,
     private val registry: MeterRegistry,
     @Value("\${importer.url:http://telegram-importer:8090}") private val importerUrl: String,
-    @Value("\${ollama.url:http://host.docker.internal:11434}") private val ollamaUrl: String,
-    @Value("\${app.max-storage-bytes:0}") private val maxStorageBytes: Long
+    @Value("\${ollama.url:http://host.docker.internal:11434}") private val ollamaUrl: String
 ) {
     fun diagnostics(): SystemDiagnosticsDto {
         val databaseStarted = System.nanoTime()
@@ -57,6 +56,7 @@ class SystemDiagnosticsService(
     )
 
     private fun storage(): StorageHealthDto {
+        val capacity = files.capacity.status()
         val fileStore = Files.getFileStore(files.baseDir)
         registry.gauge("storage_free_bytes", fileStore.usableSpace.toDouble())
         val records = videos.storageRecords()
@@ -67,9 +67,14 @@ class SystemDiagnosticsService(
         }
         return StorageHealthDto(
             directory = files.baseDir.toString(),
-            usableBytes = fileStore.usableSpace,
+            usableBytes = capacity.freeBytes,
             totalBytes = fileStore.totalSpace,
-            configuredMaxBytes = maxStorageBytes,
+            configuredMaxBytes = capacity.quota,
+            usedBytes = capacity.usedBytes,
+            reservedBytes = capacity.reservedBytes,
+            minFreeBytes = capacity.minFreeBytes,
+            availableBytes = capacity.availableBytes,
+            pauseReason = capacity.pauseReason,
             fileCount = physical.size.toLong(),
             databaseVideoCount = records.size.toLong(),
             orphanFiles = (physical - referenced).size.toLong(),
@@ -134,9 +139,7 @@ class SystemDiagnosticsService(
 
     private fun estimateExhaustionDate(storage: StorageHealthDto, bytesPerDay: Long): String? {
         if (bytesPerDay <= 0) return null
-        val limit = storage.configuredMaxBytes.takeIf { it > 0 } ?: storage.totalBytes
-        val used = (limit - storage.usableBytes).coerceAtLeast(0)
-        val remaining = (limit - used).coerceAtLeast(0)
+        val remaining = storage.availableBytes
         if (remaining <= 0) return LocalDate.now(ZoneOffset.UTC).toString()
         val days = (remaining / bytesPerDay).coerceAtLeast(1)
         return LocalDate.now(ZoneOffset.UTC).plusDays(days).toString()

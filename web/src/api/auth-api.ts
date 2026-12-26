@@ -22,8 +22,25 @@ export function currentAccount(): Promise<AuthResponse> {
     .then(account).finally(() => window.clearTimeout(timer))
 }
 
-export function logoutUser(): Promise<void> {
-  return apiClient.request<void>('POST', '/api/auth/logout')
+export type AccountSession = {
+  id: string
+  current: boolean
+  device: string
+  createdAt: string
+  expiresAt: string
+}
+
+export function getSessions(sessionKey: string, signal?: AbortSignal): Promise<AccountSession[]> {
+  return apiClient.request<AccountSession[]>('GET', '/api/auth/sessions', { sessionKey, signal })
+}
+
+export function revokeSession(sessionKey: string, session: AccountSession): Promise<void> {
+  if (session.current || !session.id) throw new Error('Для этого входа выберите «Выйти» в меню профиля.')
+  return apiClient.request<void>('DELETE', '/api/auth/sessions/' + encodeURIComponent(session.id), { sessionKey })
+}
+
+export function logoutUser(sessionKey: string): Promise<void> {
+  return apiClient.request<void>('POST', '/api/auth/logout', { sessionKey })
 }
 
 export function registerUser(username: string, password: string): Promise<AuthResponse> {

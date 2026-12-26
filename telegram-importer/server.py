@@ -1,8 +1,8 @@
 import asyncio
 import hmac
-import shutil
 import threading
 import time
+from contextlib import closing
 
 from flask import Flask, jsonify, request
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
@@ -14,14 +14,18 @@ from common import (
     CHAT_ID,
     IMPORT_LIMIT_PER_RUN,
     IMPORT_TOKEN,
+    MAX_STORAGE_BYTES,
+    MIN_FREE_STORAGE_BYTES,
     STATE_DB,
     VIDEO_DIR,
     db,
+    paused_state,
     logger,
     validate_config,
 )
 from importer import analyze_existing_items, cleanup_temporary_files, run_import
 from analysis import model_health
+from storage import status as storage_status
 
 app = Flask(__name__)
 
@@ -48,20 +52,24 @@ def unexpected(error):
 @app.get("/health")
 def health():
     config_error = None
+    paused = required = 0
     try:
         validate_config(require_telegram=False)
-        with db() as connection:
+        with closing(db()) as connection:
             failed = connection.execute("SELECT count(*) FROM import_jobs WHERE status = 'FAILED'").fetchone()[0]
             processing = connection.execute("SELECT count(*) FROM import_jobs WHERE status IN ('DOWNLOADING', 'PROCESSING')").fetchone()[0]
+            paused, required = paused_state(connection)
     except Exception as exc:
         config_error, failed, processing = str(exc), 0, 0
-    usage = shutil.disk_usage(VIDEO_DIR)
+    capacity = storage_status(VIDEO_DIR, MAX_STORAGE_BYTES, MIN_FREE_STORAGE_BYTES, required)
     return jsonify({
+        **capacity,
         "status": "ok" if config_error is None else "degraded",
         "chatConfigured": bool(CHAT_ID),
         "database": str(STATE_DB),
         "videoDirectory": str(VIDEO_DIR),
-        "freeBytes": usage.free,
+        "pausedJobs": paused,
+        "requiredBytes": required,
         "failedJobs": failed,
         "processingJobs": processing,
         "autoImportEnabled": AUTO_IMPORT_ENABLED,

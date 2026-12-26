@@ -141,6 +141,7 @@ export function App() {
 
   function clearPersonalFeed(): void {
     savedPages.current.clear()
+    setBusy(false)
     pendingAction.current=null
     pendingTime.current=null
     setAdminPreview(null)
@@ -187,15 +188,18 @@ export function App() {
   }
 
   async function logout(): Promise<void> {
-    const deleted = !sessionKeyRef.current
-    if (!deleted) flushCurrentVideo()
-    try {
-      await logoutUser()
-    } catch {
-      if (!deleted) {
+    const key = sessionKeyRef.current
+    // DELETE /me already revoked all sessions and cleared the cookie.
+    if (key) {
+      flushCurrentVideo()
+      try {
+        await logoutUser(key)
+      } catch {
+        if (key !== sessionKeyRef.current) return
         setError('Не удалось выйти из аккаунта. Проверьте соединение и повторите попытку.')
         return
       }
+      if (key !== sessionKeyRef.current) return
     }
 
     sessionKeyRef.current = undefined
@@ -203,7 +207,7 @@ export function App() {
     setAuth(null)
     clearPersonalFeed()
     playback.clearSamples()
-    if (!deleted) setMessage('Сессия очищена.')
+    if (key) setMessage('Сеанс завершён.')
     setError('')
     void loadHome(null)
   }
@@ -379,6 +383,7 @@ export function App() {
       }
       setStudioOpen(true)
       setContentTab(route.tab)
+      if(route.tab==='telegram') void studio.telegram.checkTelegramImporter()
       if(route.tab==='system') void loadSystemDiagnostics()
       if(route.tab==='reports') void loadReports()
       if(route.tab==='users') void loadUsers()

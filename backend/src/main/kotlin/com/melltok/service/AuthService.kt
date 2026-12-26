@@ -5,6 +5,7 @@ import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.melltok.dto.AdminUserDto
 import com.melltok.dto.AuthResponse
 import com.melltok.dto.CurrentUserDto
+import com.melltok.dto.SessionDto
 import com.melltok.exception.ConflictException
 import com.melltok.exception.ForbiddenException
 import com.melltok.exception.NotFoundException
@@ -12,12 +13,15 @@ import com.melltok.exception.UnauthorizedException
 import com.melltok.exception.ValidationException
 import com.melltok.model.User
 import com.melltok.model.UserRole
+import com.melltok.model.UserSession
+import com.melltok.repository.UserSessionRepository
 import com.melltok.repository.UserRepository
 import com.melltok.repository.AdminGuardRepository
 import jakarta.persistence.EntityManager
 import jakarta.persistence.LockModeType
 import jakarta.annotation.PostConstruct
 import org.springframework.beans.factory.annotation.Value
+import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
@@ -27,12 +31,17 @@ import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.time.Instant
 import java.util.Base64
+import java.util.UUID
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
+
+private data class SessionClaims(val userId: Long, val sessionId: UUID, val version: Long)
+data class ActiveSession(val user: User, val id: UUID)
 
 @Service
 class AuthService(
     private val userRepository: UserRepository,
+    private val sessions: UserSessionRepository,
     private val userDataService: UserDataService,
     private val preferenceService: PreferenceService,
     private val adminGuard: AdminGuardRepository,
@@ -92,7 +101,8 @@ class AuthService(
     @Transactional
     fun login(username: String, password: String): AuthResponse {
         validatePasswordBytes(password)
-        val user = userRepository.findByUsername(username.trim())
+        // Login, password changes and revocations serialize on the same account row.
+        val user = userRepository.lockForLogin(username.trim())
             ?: throw UnauthorizedException("Bad username or password")
 
         val matches = when {
@@ -108,7 +118,7 @@ class AuthService(
         return makeAuthResponse(user)
     }
 
-    fun requireUser(authHeader: String?): User {
+    private fun claims(authHeader: String?): SessionClaims {
         val token = authHeader
             ?.takeIf { it.startsWith("Bearer ") }
             ?.removePrefix("Bearer ")
@@ -116,26 +126,67 @@ class AuthService(
             ?.takeIf { it.isNotBlank() }
             ?: throw UnauthorizedException("Missing bearer token")
 
-        val payload = verifyJwt(token)
-        val userId = payload["userId"]?.toString()?.toLongOrNull()
-            ?: throw UnauthorizedException("Bad token")
+        return verifyJwt(token)
+    }
+
+    private fun checkAccount(userId: Long) {
         val request = (RequestContextHolder.getRequestAttributes() as? ServletRequestAttributes)?.request
         // A different tab may have replaced the cookie since this page loaded.
         val expected = request?.getHeader("X-MellTok-User")
         if (expected != null && expected != userId.toString()) throw UnauthorizedException("Account changed")
-        request?.setAttribute("userId", userId)
-
-        val user = userRepository.findById(userId).orElseThrow {
-            UnauthorizedException("User no longer exists")
-        }
-        if (payload["tokenVersion"] != user.tokenVersion) throw UnauthorizedException("Token revoked")
-        return user
     }
 
-    fun requireAdmin(authHeader: String?): User {
-        val user = requireUser(authHeader)
-        if (user.role != UserRole.ADMIN) throw ForbiddenException("Admin role required")
-        return user
+    private fun activeSession(authHeader: String?, lock: Boolean = false): ActiveSession {
+        val jwt = claims(authHeader)
+        checkAccount(jwt.userId)
+        if (lock) userRepository.lockAccount(jwt.userId) ?: throw UnauthorizedException("User no longer exists")
+        val user = sessions.authenticatedUser(jwt.sessionId, jwt.userId, jwt.version, Instant.now())
+            ?: throw UnauthorizedException("Session expired or revoked")
+        (RequestContextHolder.getRequestAttributes() as? ServletRequestAttributes)?.request?.setAttribute("userId", user.id)
+        return ActiveSession(user, jwt.sessionId)
+    }
+
+    fun requireUser(authHeader: String?): User = activeSession(authHeader).user
+
+    fun requireAdminSession(authHeader: String?): ActiveSession {
+        val session = activeSession(authHeader)
+        if (session.user.role != UserRole.ADMIN) throw ForbiddenException("Admin role required")
+        return session
+    }
+
+    fun requireAdmin(authHeader: String?): User = requireAdminSession(authHeader).user
+
+    @Transactional(readOnly = true)
+    fun listSessions(authHeader: String?): List<SessionDto> {
+        val current = activeSession(authHeader)
+        return sessions.findByAccountIdAndExpiresAtAfterOrderByCreatedAtDesc(current.user.id, Instant.now()).map {
+            SessionDto(requireNotNull(it.id).toString(), it.id == current.id, it.device,
+                it.createdAt.toString(), it.expiresAt.toString())
+        }
+    }
+
+    @Transactional
+    fun logout(authHeader: String?) {
+        // Clearing an expired or pre-V15 cookie is safe. A stale tab must not sign out a different account.
+        val jwt = try { claims(authHeader) } catch (_: UnauthorizedException) { return }
+        checkAccount(jwt.userId)
+        userRepository.lockAccount(jwt.userId) ?: return
+        sessions.revoke(jwt.userId, jwt.sessionId)
+    }
+
+    @Transactional
+    fun revokeSession(authHeader: String?, id: String) {
+        val current = activeSession(authHeader, lock = true)
+        val other = runCatching { UUID.fromString(id) }.getOrNull()
+            ?: throw ValidationException("Invalid session id")
+        if (current.id == other) throw ValidationException("Use logout to close the current session")
+        if (sessions.revoke(current.user.id, other) == 0) throw NotFoundException("Session not found")
+    }
+
+    @Scheduled(fixedDelay = 3_600_000L)
+    @Transactional
+    fun expireSessions() {
+        sessions.expire(Instant.now())
     }
 
     fun optionalUser(authHeader: String?): User? = if (authHeader.isNullOrBlank()) null else requireUser(authHeader)
@@ -161,21 +212,18 @@ class AuthService(
     fun changePassword(authHeader: String?, oldPassword: String, newPassword: String): AuthResponse {
         validatePasswordBytes(oldPassword)
         validatePasswordBytes(newPassword)
-        val user = requireUser(authHeader)
-        // Refresh after acquiring the row lock so concurrent password changes cannot
-        // both validate against the old password/version from the persistence context.
-        entityManager.refresh(user, LockModeType.PESSIMISTIC_WRITE)
-        requireUser(authHeader)
+        val user = activeSession(authHeader, lock = true).user
         val oldMatches = if (user.passwordHash.startsWith("$2")) {
             passwordEncoder.matches(oldPassword, user.passwordHash)
         } else {
             constantTimeEquals(user.passwordHash, legacyHash(oldPassword))
         }
-        if (!oldMatches) throw UnauthorizedException("Old password is incorrect")
+        if (!oldMatches) throw ValidationException("Old password is incorrect")
         if (oldPassword == newPassword) throw ValidationException("New password must differ from the old password")
 
         user.passwordHash = passwordEncoder.encode(newPassword)
         user.tokenVersion += 1
+        sessions.revokeAll(user.id)
         userRepository.save(user)
         return makeAuthResponse(user)
     }
@@ -241,13 +289,39 @@ class AuthService(
         createdAt = user.createdAt.toString()
     )
 
+    private fun deviceLabel(): String {
+        // Store only coarse device hints, never raw headers or network addresses.
+        val agent = (RequestContextHolder.getRequestAttributes() as? ServletRequestAttributes)
+            ?.request?.getHeader("User-Agent").orEmpty().take(512)
+        val browser = when {
+            "Edg" in agent -> "Edge"
+            "Firefox" in agent || "FxiOS" in agent -> "Firefox"
+            "OPR/" in agent -> "Opera"
+            "Chrome" in agent || "CriOS" in agent -> "Chrome"
+            "Safari" in agent -> "Safari"
+            else -> null
+        }
+        val platform = when {
+            "Android" in agent -> "Android"
+            "iPhone" in agent || "iPad" in agent -> "iOS"
+            "Windows" in agent -> "Windows"
+            "Macintosh" in agent -> "macOS"
+            "Linux" in agent -> "Linux"
+            else -> null
+        }
+        return listOfNotNull(browser, platform).joinToString(" · ").ifEmpty { "Неизвестное устройство" }
+    }
+
     private fun makeAuthResponse(user: User): AuthResponse {
-        val expiresAt = Instant.now().epochSecond + tokenTtlSeconds
+        val now = Instant.now()
+        val expiresAt = now.epochSecond + tokenTtlSeconds
+        val session = sessions.save(UserSession(
+            account = user, device = deviceLabel(), createdAt = now, expiresAt = Instant.ofEpochSecond(expiresAt)
+        ))
         val token = createJwt(
             mapOf(
                 "userId" to user.id,
-                "username" to user.username,
-                "role" to user.role.name,
+                "sid" to requireNotNull(session.id).toString(),
                 "tokenVersion" to user.tokenVersion,
                 "exp" to expiresAt
             )
@@ -266,7 +340,7 @@ class AuthService(
         return "$header.$body.${sign("$header.$body")}"
     }
 
-    private fun verifyJwt(token: String): Map<String, Any> {
+    private fun verifyJwt(token: String): SessionClaims {
         val parts = token.split(".")
         if (parts.size != 3) throw UnauthorizedException("Bad token")
         if (!constantTimeEquals(sign("${parts[0]}.${parts[1]}"), parts[2])) {
@@ -285,12 +359,15 @@ class AuthService(
         }
         val exp = expiry.asLong()
         if (Instant.now().epochSecond >= exp) throw UnauthorizedException("Token expired")
-        val version = body.get("tokenVersion")
-        if (version != null && (!version.isIntegralNumber || !version.canConvertToLong() || version.asLong() < 0)) {
+        val version = body.get("tokenVersion") ?: throw UnauthorizedException("Bad token")
+        if (!version.isIntegralNumber || !version.canConvertToLong() || version.asLong() < 0) {
             throw UnauthorizedException("Bad token")
         }
-        // Tokens issued before V8 remain valid until the first password change.
-        return mapOf("userId" to id.asLong(), "exp" to exp, "tokenVersion" to (version?.asLong() ?: 0L))
+        // Tokens predating V15 have no revocable server-side session and require sign-in.
+        val sid = body.get("sid")?.textValue() ?: throw UnauthorizedException("Sign in again")
+        val sessionId = runCatching { UUID.fromString(sid) }.getOrNull()
+            ?: throw UnauthorizedException("Bad token")
+        return SessionClaims(id.asLong(), sessionId, version.asLong())
     }
 
     private fun sign(data: String): String {

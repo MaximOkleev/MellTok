@@ -68,6 +68,7 @@ app:
   frontend-origin: ${FRONTEND_ORIGIN:http://localhost:5173}
   quarantine-report-threshold: ${QUARANTINE_REPORT_THRESHOLD:5}
   max-storage-bytes: ${MAX_STORAGE_BYTES:0}
+  min-free-storage-bytes: ${MIN_FREE_STORAGE_BYTES:0}
   rate-limit-window-seconds: ${RATE_LIMIT_WINDOW_SECONDS:60}
 
 logging:

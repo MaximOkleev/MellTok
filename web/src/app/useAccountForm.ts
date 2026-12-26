@@ -1,4 +1,4 @@
-import React, { useRef, useState, type RefObject } from 'react'
+import React, { useEffect, useRef, useState, type RefObject } from 'react'
 import { isApiError, getUserErrorMessage } from '../api/errors'
 import {
   deleteOwnAccount, changeUserPassword, loginUser, registerUser, type AuthResponse as Auth
@@ -33,6 +33,12 @@ export function useAccountForm({
 
   const loginIntent = useRef<LoginIntent>('profile')
   const loginPath = useRef('/')
+
+  useEffect(() => {
+    setOldPassword('')
+    setNewPassword('')
+    setPassword('')
+  }, [auth?.sessionKey])
 
   async function submitAuth(event: React.FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault()
@@ -90,11 +96,13 @@ export function useAccountForm({
 
     try {
       const nextAuth = await changeUserPassword(auth.sessionKey, oldPassword, newPassword)
+      if (sessionKeyRef.current !== auth.sessionKey) return
+      sessionKeyRef.current = nextAuth.sessionKey
       setAuth(nextAuth)
       saveAuth(nextAuth)
       setOldPassword('')
       setNewPassword('')
-      setMessage('Пароль изменён.')
+      setMessage('Пароль изменён. Все прежние сеансы завершены. На этом устройстве начат новый сеанс.')
     } catch (err) {
       setError(getUserErrorMessage(err, 'Не удалось изменить пароль'))
     } finally {

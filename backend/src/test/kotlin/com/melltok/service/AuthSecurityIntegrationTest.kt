@@ -2,10 +2,12 @@ package com.melltok.service
 
 import com.melltok.exception.ConflictException
 import com.melltok.exception.UnauthorizedException
+import com.melltok.exception.ValidationException
 import com.melltok.model.AdminGuard
 import com.melltok.model.UserRole
 import com.melltok.repository.AdminGuardRepository
 import com.melltok.repository.UserRepository
+import com.melltok.repository.UserSessionRepository
 import com.melltok.repository.UserPreferenceRepository
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.BeforeEach
@@ -15,6 +17,8 @@ import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.delete
+import java.time.Instant
+import java.util.UUID
 import java.util.Base64
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -27,6 +31,7 @@ import javax.crypto.spec.SecretKeySpec
 class AuthSecurityIntegrationTest @Autowired constructor(
     private val auth: AuthService,
     private val users: UserRepository,
+    private val sessions: UserSessionRepository,
     private val guard: AdminGuardRepository,
     private val mvc: MockMvc,
     private val preferences: UserPreferenceRepository
@@ -50,12 +55,13 @@ class AuthSecurityIntegrationTest @Autowired constructor(
         val (id, token) = account("password-owner")
         val (_, otherToken) = account("password-other")
         val secondToken = "Bearer ${auth.login("password-owner", "old-password-123").token}"
-        assertThrows(UnauthorizedException::class.java) { auth.changePassword(token, "wrong", "new-password-123") }
+        assertThrows(ValidationException::class.java) { auth.changePassword(token, "wrong", "new-password-123") }
         assertEquals(id, auth.requireUser(token).id)
         val changed = auth.changePassword(token, "old-password-123", "new-password-123")
         assertThrows(UnauthorizedException::class.java) { auth.requireUser(token) }
         assertThrows(UnauthorizedException::class.java) { auth.requireUser(secondToken) }
         assertEquals(id, auth.requireUser("Bearer ${changed.token}").id)
+        assertTrue(auth.listSessions("Bearer ${changed.token}").single().current)
         assertNotNull(auth.requireUser(otherToken))
         assertThrows(UnauthorizedException::class.java) { auth.login("password-owner", "old-password-123") }
         assertEquals(id, auth.requireUser("Bearer ${auth.login("password-owner", "new-password-123").token}").id)
@@ -71,15 +77,51 @@ class AuthSecurityIntegrationTest @Autowired constructor(
     }
 
     @Test
-    fun `legacy tokens are accepted only before password changes and malformed versions are rejected`() {
+    fun `old untracked tokens and malformed versions cannot authenticate`() {
         val (id, token) = account("legacy-owner")
         val legacy = signedToken(id)
-        assertEquals(id, auth.requireUser(legacy).id)
+        assertThrows(UnauthorizedException::class.java) { auth.requireUser(legacy) }
+        assertThrows(UnauthorizedException::class.java) { auth.requireUser(signedToken(id, ",\"tokenVersion\":0")) }
+        val sid = auth.listSessions(token).single { it.current }.id
         for (value in listOf("null", "-1", "0.5", "\"0\"", "9223372036854775808")) {
-            assertThrows(UnauthorizedException::class.java) { auth.requireUser(signedToken(id, ",\"tokenVersion\":$value")) }
+            assertThrows(UnauthorizedException::class.java) {
+                auth.requireUser(signedToken(id, ",\"sid\":\"$sid\",\"tokenVersion\":$value"))
+            }
         }
         auth.changePassword(token, "old-password-123", "new-password-123")
         assertThrows(UnauthorizedException::class.java) { auth.requireUser(legacy) }
+    }
+
+    @Test
+    fun `server expiry wins over JWT expiry and cleanup removes only expired sessions`() {
+        val one = "Bearer ${auth.register("expiry-owner", "old-password-123").token}"
+        val two = "Bearer ${auth.login("expiry-owner", "old-password-123").token}"
+        val id = UUID.fromString(auth.listSessions(one).single { it.current }.id)
+        val row = sessions.findById(id).orElseThrow()
+        row.createdAt = Instant.now().minusSeconds(10)
+        row.expiresAt = Instant.now().minusSeconds(1)
+        sessions.saveAndFlush(row)
+        assertThrows(UnauthorizedException::class.java) { auth.requireUser(one) }
+        assertTrue(auth.listSessions(two).single().current)
+        auth.expireSessions()
+        assertFalse(sessions.existsById(id))
+        assertDoesNotThrow { auth.requireUser(two) }
+    }
+
+    @Test
+    fun `a concurrent password change invalidates every session issued with the previous password`() {
+        val first = "Bearer ${auth.register("login-race", "old-password-123").token}"
+        var oldLogin: String? = null
+        var newLogin: String? = null
+        val outcomes = concurrently(
+            { oldLogin = auth.login("login-race", "old-password-123").token },
+            { newLogin = auth.changePassword(first, "old-password-123", "new-password-123").token }
+        )
+        assertNull(outcomes[1])
+        assertTrue(outcomes[0] == null || outcomes[0] is UnauthorizedException)
+        assertThrows(UnauthorizedException::class.java) { auth.requireUser(first) }
+        oldLogin?.let { token -> assertThrows(UnauthorizedException::class.java) { auth.requireUser("Bearer $token") } }
+        assertTrue(auth.listSessions("Bearer $newLogin").single().current)
     }
 
     @Test

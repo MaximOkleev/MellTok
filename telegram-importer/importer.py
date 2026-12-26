@@ -12,6 +12,7 @@ from prometheus_client import Counter, Histogram
 from telethon.tl.types import MessageMediaDocument
 
 from analysis import analyze
+from storage import DownloadSink, StoragePaused, locked, reserve, status as storage_status
 from common import (
     BACKEND_URL,
     CHAT_ID,
@@ -20,6 +21,10 @@ from common import (
     IMPORT_TOKEN,
     MAX_VIDEO_SIZE_BYTES,
     MAX_STORAGE_BYTES,
+    MIN_FREE_STORAGE_BYTES,
+    pause_job,
+    paused_message_ids,
+    paused_state,
     VIDEO_DIR,
     acquire_import_lock,
     begin_job,
@@ -80,70 +85,54 @@ def probe_duration(path: Path) -> int | None:
         FFMPEG_SECONDS.labels("probe_duration").observe(time.monotonic() - started)
 
 
-def make_preview(video_path: Path, identity: int | str) -> str | None:
-    if not video_path.is_file() or video_path.stat().st_size <= 0:
-        return None
-    preview_name = f"preview_{identity}.jpg"
-    preview_path = VIDEO_DIR / preview_name
-    if preview_path.is_file() and preview_path.stat().st_size > 0:
-        return preview_name
-    temporary = VIDEO_DIR / f".{preview_name}.tmp.jpg"
+def _make_jpeg(name, args, identity, operation, timeout):
+    target = VIDEO_DIR / name
+    if target.is_file() and target.stat().st_size > 0:
+        return name
     started = time.monotonic()
     try:
+        # Encode one bounded frame into memory, then reserve its exact size.
         result = subprocess.run(
-            ["ffmpeg", "-y", "-ss", "00:00:01", "-i", str(video_path), "-frames:v", "1", "-q:v", "3", str(temporary)],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-            timeout=45,
-        )
-        if result.returncode != 0 or not temporary.is_file() or temporary.stat().st_size == 0:
-            temporary.unlink(missing_ok=True)
+            ["ffmpeg", "-nostdin", "-v", "error", *args, "-frames:v", "1", "-q:v", "4",
+             "-c:v", "mjpeg", "-f", "image2pipe", "pipe:1"],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=timeout)
+        if result.returncode != 0 or not result.stdout:
             return None
-        os.replace(temporary, preview_path)
-        return preview_name
+        with reserve(VIDEO_DIR, len(result.stdout), MAX_STORAGE_BYTES, MIN_FREE_STORAGE_BYTES) as lease:
+            with lease.path.open("xb") as stream:
+                stream.write(result.stdout)
+            lease.publish(target)
+        return name
     except (OSError, subprocess.SubprocessError):
-        temporary.unlink(missing_ok=True)
-        logger.exception("preview generation failed", extra={"operation": "preview", "message_id": identity})
+        logger.exception("image generation failed", extra={"operation": operation, "message_id": identity})
         return None
     finally:
-        FFMPEG_SECONDS.labels("preview").observe(time.monotonic() - started)
+        FFMPEG_SECONDS.labels(operation).observe(time.monotonic() - started)
+
+
+def make_preview(video_path: Path, identity: int | str) -> str | None:
+    return _make_jpeg(f"preview_{identity}.jpg", [
+        "-ss", "00:00:01", "-i", str(video_path),
+        "-vf", "scale='min(iw,1920)':'min(ih,1920)':force_original_aspect_ratio=decrease"
+    ], identity, "preview", 45)
 
 
 def make_thumbnail_sheet(video_path: Path, identity: int | str, duration: int | None = None) -> str | None:
-    if not video_path.is_file() or video_path.stat().st_size <= 0:
-        return None
-    sheet_name = f"thumbs_{identity}.jpg"
-    sheet_path = VIDEO_DIR / sheet_name
-    if sheet_path.is_file() and sheet_path.stat().st_size > 0:
-        return sheet_name
-    actual_duration = duration or probe_duration(video_path) or 30
-    interval = max(1, actual_duration / 10)
-    temporary = VIDEO_DIR / f".{sheet_name}.tmp.jpg"
-    started = time.monotonic()
-    try:
-        result = subprocess.run(
-            [
-                "ffmpeg", "-y", "-i", str(video_path),
-                "-vf", f"fps=1/{interval},scale=160:90:force_original_aspect_ratio=increase,crop=160:90,tile=10x1",
-                "-frames:v", "1",
-                "-q:v", "4",
-                str(temporary),
-            ],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-            timeout=60,
-        )
-        if result.returncode != 0 or not temporary.is_file() or temporary.stat().st_size == 0:
-            temporary.unlink(missing_ok=True)
-            return None
-        os.replace(temporary, sheet_path)
-        return sheet_name
-    except (OSError, subprocess.SubprocessError):
-        temporary.unlink(missing_ok=True)
-        logger.exception("thumbnail sheet generation failed", extra={"operation": "thumbnail_sheet", "message_id": identity})
-        return None
-    finally:
-        FFMPEG_SECONDS.labels("thumbnail_sheet").observe(time.monotonic() - started)
+    interval = max(1, (duration or probe_duration(video_path) or 30) / 10)
+    return _make_jpeg(f"thumbs_{identity}.jpg", [
+        "-i", str(video_path),
+        "-vf", f"fps=1/{interval},scale=160:90:force_original_aspect_ratio=increase,crop=160:90,tile=10x1"
+    ], identity, "thumbnail_sheet", 60)
+
+
+def _rollback_partial(names, error):
+    # Before registration only. Never remove previously stored media on a failed retry.
+    with locked(VIDEO_DIR):
+        for name in names:
+            path = VIDEO_DIR / name
+            if path.is_file() and not path.is_symlink():
+                error.required += path.stat().st_size
+                path.unlink()
 
 
 def analyze_preview(video_path, identity, duration=None):
@@ -159,13 +148,19 @@ def analyze_existing_items(items: list[dict], reprocess: bool = False):
         video_path = (VIDEO_DIR / stored_name).resolve()
         if VIDEO_DIR not in video_path.parents or not video_path.is_file():
             continue
-        preview_name = item.get("previewFileName")
-        if reprocess or not preview_name:
-            preview_name = make_preview(video_path, f"re_{video_id}_{uuid.uuid4().hex}" if reprocess else f"re_{video_id}")
-        thumbnail_sheet_name = item.get("thumbnailSheetFileName")
         duration = probe_duration(video_path)
-        if reprocess or not thumbnail_sheet_name:
-            thumbnail_sheet_name = make_thumbnail_sheet(video_path, f"re_{video_id}_{uuid.uuid4().hex}" if reprocess else f"re_{video_id}", duration)
+        preview_name = item.get("previewFileName")
+        thumbnail_sheet_name = item.get("thumbnailSheetFileName")
+        identity = f"re_{video_id}_{uuid.uuid4().hex}"
+        try:
+            if reprocess or not preview_name:
+                preview_name = make_preview(video_path, identity)
+            if reprocess or not thumbnail_sheet_name:
+                thumbnail_sheet_name = make_thumbnail_sheet(video_path, identity, duration)
+        except StoragePaused as exc:
+            _rollback_partial({f"preview_{identity}.jpg", f"thumbs_{identity}.jpg"}, exc)
+            result.append({"id": video_id, "aiStatus": "FAILED", "aiError": f"STORAGE_{exc.reason.upper()}"})
+            continue
         metadata = analyze_preview(video_path, item.get("telegramMessageId") or video_id, duration)
         result.append({
             "id": video_id,
@@ -215,7 +210,6 @@ async def process_message(conn, message, counters: dict):
         return False
     stored_name = safe_file_name(message.id, meta["original_name"])
     file_path = VIDEO_DIR / stored_name
-    part_path = VIDEO_DIR / f".{stored_name}.part"
     # Record failures even when validation fails before downloading.
     begin_job(conn, message.id, stored_name)
     if file_path.is_symlink():
@@ -224,30 +218,17 @@ async def process_message(conn, message, counters: dict):
     needs_download = not file_path.is_file() or file_path.stat().st_size == 0
     if meta["size"] and meta["size"] > MAX_VIDEO_SIZE_BYTES:
         raise ValueError(f"video exceeds MAX_VIDEO_SIZE_MB ({meta['size']} bytes)")
-    if meta["size"] and needs_download:
-        free = __import__("shutil").disk_usage(VIDEO_DIR).free
-        if meta["size"] > free:
-            raise ValueError("not enough free disk space")
-        if MAX_STORAGE_BYTES > 0:
-            used = sum(path.stat().st_size for path in VIDEO_DIR.iterdir() if path.is_file())
-            if used + meta["size"] > MAX_STORAGE_BYTES:
-                raise ValueError("video storage quota exceeded")
     if needs_download:
-        part_path.unlink(missing_ok=True)
-        try:
-            await message.download_media(file=str(part_path))
-            if not part_path.is_file() or part_path.stat().st_size == 0:
+        with reserve(VIDEO_DIR, meta["size"] or MAX_VIDEO_SIZE_BYTES, MAX_STORAGE_BYTES,
+                     MIN_FREE_STORAGE_BYTES) as lease:
+            with lease.path.open("xb") as output:
+                await message.download_media(file=DownloadSink(lease, output))
+            actual = lease.path.stat().st_size
+            if actual == 0:
                 raise RuntimeError("Telegram returned an empty file")
-            if part_path.stat().st_size > MAX_VIDEO_SIZE_BYTES:
+            if actual > MAX_VIDEO_SIZE_BYTES:
                 raise ValueError("downloaded video exceeds MAX_VIDEO_SIZE_MB")
-            if MAX_STORAGE_BYTES > 0:
-                used = sum(path.stat().st_size for path in VIDEO_DIR.iterdir() if path.is_file())
-                if used > MAX_STORAGE_BYTES:
-                    raise ValueError("video storage quota exceeded")
-            os.replace(part_path, file_path)
-        finally:
-            # Includes network errors and asyncio cancellation.
-            part_path.unlink(missing_ok=True)
+            lease.publish(file_path)
         counters["downloaded"] += 1
     size = file_path.stat().st_size
     if size > MAX_VIDEO_SIZE_BYTES:
@@ -256,11 +237,15 @@ async def process_message(conn, message, counters: dict):
     update_job(conn, message.id, "PROCESSING", file_hash=file_hash, size_bytes=size)
     generated_names = (f"preview_{message.id}.jpg", f"thumbs_{message.id}.jpg")
     new_images = {name for name in generated_names if not (VIDEO_DIR / name).exists()}
-    preview_name = make_preview(file_path, message.id)
-    if preview_name:
-        counters["previewed"] += 1
-    meta["duration"] = meta.get("duration") or probe_duration(file_path)
-    thumbnail_sheet_name = make_thumbnail_sheet(file_path, message.id, meta.get("duration"))
+    try:
+        preview_name = make_preview(file_path, message.id)
+        if preview_name:
+            counters["previewed"] += 1
+        meta["duration"] = meta.get("duration") or probe_duration(file_path)
+        thumbnail_sheet_name = make_thumbnail_sheet(file_path, message.id, meta.get("duration"))
+    except StoragePaused as exc:
+        _rollback_partial(new_images | ({stored_name} if new_file else set()), exc)
+        raise
     metadata = analyze_preview(file_path, message.id, meta["duration"])
     backend = send_to_backend(message.id, stored_name, meta, preview_name, thumbnail_sheet_name, metadata, file_hash, size)
     # Older backends and repeat registrations only return saved=false. Keep their files.
@@ -316,19 +301,23 @@ async def run_import(limit=None, mode="incremental", retry_failed=False, report_
         return {"status": "busy", "mode": mode, "downloaded": 0, "registered": 0, "skipped": 0, "previewed": 0, "errors": 0}
     counters = {"downloaded": 0, "registered": 0, "skipped": 0, "previewed": 0}
     error_details = []
+    paused = {}
     started = time.monotonic()
     try:
         cleanup_temporary_files()
+        pending, required = paused_state(conn)
+        if pending and not retry_failed:
+            capacity = storage_status(VIDEO_DIR, MAX_STORAGE_BYTES, MIN_FREE_STORAGE_BYTES, required)
+            if capacity["pauseReason"]:
+                # Automatic runs must not repeatedly download a video that still
+                # cannot fit along with its preview and timeline sheet.
+                return dict(status="paused", mode=mode, **counters, errors=0, **capacity,
+                            requiredBytes=required, pausedJobs=pending)
         async with client() as telegram:
             entity = await telegram.get_entity(chat_ref())
-            if retry_failed:
-                messages = await telegram.get_messages(entity, ids=failed_message_ids(conn, max_limit))
-                source = (message for message in messages if message)
-            else:
-                source = telegram.iter_messages(entity, limit=max_limit)
+            source = _messages(telegram, entity, conn, max_limit, retry_failed)
             imported_streak = 0
-            async_source = source if hasattr(source, "__aiter__") else _as_async(source)
-            async for message in async_source:
+            async for message in source:
                 meta = get_video_meta(message)
                 if not meta:
                     continue
@@ -342,12 +331,19 @@ async def run_import(limit=None, mode="incremental", retry_failed=False, report_
                 try:
                     await process_message(conn, message, counters)
                     logger.info("message imported", extra={"operation": "import", "message_id": message.id, "status": "READY"})
+                except StoragePaused as exc:
+                    pause_job(conn, message.id, exc.required, exc.reason)
+                    paused = storage_status(VIDEO_DIR, MAX_STORAGE_BYTES, MIN_FREE_STORAGE_BYTES, exc.required)
+                    paused.update(pauseReason=exc.reason, requiredBytes=exc.required, pausedJobs=paused_state(conn)[0])
+                    logger.info("import paused", extra={"operation": "import", "status": exc.reason})
+                    break
                 except Exception as exc:
                     update_job(conn, message.id, "FAILED", last_error=f"{type(exc).__name__}: {exc}"[:2000])
                     error_details.append(f"message {message.id}: {type(exc).__name__}: {exc}"[:500])
                     logger.exception("message import failed", extra={"operation": "import", "message_id": message.id, "status": "FAILED"})
         result = {
-            "status": "done",
+            "status": "paused" if paused else "done",
+            **paused,
             "mode": "retry" if retry_failed else mode,
             **counters,
             "errors": len(error_details),
@@ -364,9 +360,21 @@ async def run_import(limit=None, mode="incremental", retry_failed=False, report_
         conn.close()
 
 
-async def _as_async(iterable):
-    for item in iterable:
-        yield item
+async def _messages(telegram, entity, conn, limit, retry_failed):
+    ids = failed_message_ids(conn, limit) if retry_failed else paused_message_ids(conn, limit)
+    if ids:
+        messages = await telegram.get_messages(entity, ids=ids)
+        fetched = set()
+        for message in messages:
+            if message:
+                fetched.add(message.id)
+                yield message
+        for missing in set(ids) - fetched:
+            update_job(conn, missing, "FAILED", last_error="Telegram message no longer available")
+    if not retry_failed and limit > len(ids):
+        async for message in telegram.iter_messages(entity, limit=limit - len(ids)):
+            if message.id not in ids:
+                yield message
 
 
 def main():

@@ -4,6 +4,19 @@ import { loadSource } from './load-source.mjs'
 
 const { readAuth, saveAuth } = await loadSource('api/session.ts')
 
+test('session management uses the account marker and cannot revoke the current session by id', async () => {
+  const { getSessions, revokeSession, logoutUser } = await loadSource('api/auth-api.ts', source =>
+    source.replace("import { apiClient } from './client'", 'const apiClient = {request: (...args) => Promise.resolve(args)}'))
+  const controller = new AbortController()
+  const sessionKey = '17:3'
+  assert.deepEqual(await getSessions(sessionKey, controller.signal),
+    ['GET', '/api/auth/sessions', { sessionKey, signal: controller.signal }])
+  assert.throws(() => revokeSession(sessionKey, { id: 'a', current: true }), /Выйти/)
+  assert.deepEqual(await revokeSession(sessionKey, { id: 'a/b', current: false }),
+    ['DELETE', '/api/auth/sessions/a%2Fb', { sessionKey }])
+  assert.deepEqual(await logoutUser(sessionKey), ['POST', '/api/auth/logout', { sessionKey }])
+})
+
 function mockStorage(t) {
   const data = new Map()
   const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')

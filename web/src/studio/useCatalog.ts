@@ -1,4 +1,4 @@
-import { useState, type RefObject } from 'react'
+import { useEffect, useState, type RefObject } from 'react'
 import { type CatalogPage } from './Catalog'
 import { type AdminTab } from '../site/navigation'
 import {
@@ -6,7 +6,7 @@ import {
   deleteVideo as deleteVideoRequest, getAdminVideos, reprocessVideo,
   uploadVideo as uploadVideoRequest, updateVideoMetadata, updateVideoStatus
 } from '../api/admin-api'
-import { getUserErrorMessage } from '../api/errors'
+import { getUserErrorMessage, isApiError } from '../api/errors'
 import { type VideoDto as Video, getVideosByCategory, getVideosByTag } from '../api/video-api'
 import { type AuthResponse as Auth } from '../api/auth-api'
 import { type Setter, type UndoToast } from '../app/types'
@@ -47,6 +47,13 @@ export function useCatalog({
   const [adminIssue, setAdminIssue] = useState('')
   const [uploadFile, setUploadFile] = useState<File | null>(null)
   const [uploadCaption, setUploadCaption] = useState('')
+  const [uploadPause, setUploadPause] = useState('')
+
+  useEffect(() => {
+    setUploadFile(null)
+    setUploadCaption('')
+    setUploadPause('')
+  }, [auth?.sessionKey])
 
   const [bulkFilterCategory, setBulkFilterCategory] = useState('')
   const [bulkFilterTag, setBulkFilterTag] = useState('')
@@ -75,10 +82,12 @@ export function useCatalog({
 
   async function uploadVideo(): Promise<void> {
     if (!auth?.sessionKey || auth.role !== 'ADMIN' || !uploadFile) return
+    setUploadPause('')
     setBusy(true)
     setError('')
     try {
       const uploaded = await uploadVideoRequest(auth.sessionKey, uploadFile, { caption: uploadCaption }) as Video
+      if (sessionKeyRef.current !== auth.sessionKey || !adminActive.current) return
       setVideos((current) => [uploaded, ...current])
       setSelectedId(uploaded.id)
       setUploadFile(null)
@@ -86,9 +95,12 @@ export function useCatalog({
       setMessage('Видео загружено.')
       await loadStats(auth.sessionKey)
     } catch (err) {
-      setError(getUserErrorMessage(err, 'Не удалось загрузить видео'))
+      if (sessionKeyRef.current !== auth.sessionKey || !adminActive.current) return
+      const text = getUserErrorMessage(err, 'Не удалось загрузить видео')
+      if (isApiError(err) && err.status === 507) setUploadPause(text)
+      else setError(text)
     } finally {
-      setBusy(false)
+      if (sessionKeyRef.current === auth.sessionKey) setBusy(false)
     }
   }
 
@@ -279,7 +291,7 @@ export function useCatalog({
     editor: {
       videos, selectedVideos, bulkCategory, setBulkCategory, bulkTag, setBulkTag,
       bulkTagRemove, setBulkTagRemove, bulkStatus, setBulkStatus, uploadFile, setUploadFile,
-      uploadCaption, setUploadCaption, selectedVideo, uploadVideo, reprocessSelected,
+      uploadCaption, setUploadCaption, uploadPause, selectedVideo, uploadVideo, reprocessSelected,
       toggleVideoSelection, clearSelectedVideos, selectVisibleVideos, selectCurrentVideo,
       bulkDeleteVideos, bulkUpdateVideos
     }

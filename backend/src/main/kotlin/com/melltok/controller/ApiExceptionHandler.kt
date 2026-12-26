@@ -59,6 +59,9 @@ class ApiExceptionHandler {
         HttpMessageNotReadableException::class
     )
     fun badRequest(e: Exception, request: HttpServletRequest): ResponseEntity<ApiErrorResponse> {
+        if (e is StorageCapacityException) return response(
+            HttpStatus.INSUFFICIENT_STORAGE, e, request, code = "STORAGE_${e.reason.uppercase()}"
+        )
         if (e is MethodArgumentNotValidException) {
             val details = e.bindingResult.fieldErrors
                 .associate { it.field to (it.defaultMessage ?: "invalid") }
