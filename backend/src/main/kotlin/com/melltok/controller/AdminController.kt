@@ -1,6 +1,8 @@
 package com.melltok.controller
 
 import com.melltok.dto.TelegramImportRequest
+import com.melltok.dto.AdminAiStatusDto
+import com.melltok.service.AdminAiStatusService
 import com.melltok.exception.ExternalServiceException
 import com.melltok.model.ImportRun
 import com.melltok.repository.ImportRunRepository
@@ -21,12 +23,20 @@ import java.util.concurrent.TimeUnit
 @RequestMapping("/api/admin")
 class AdminController(
     private val authService: AuthService,
+    private val ai: AdminAiStatusService,
     private val restTemplate: RestTemplate,
     private val importRuns: ImportRunRepository,
     private val registry: MeterRegistry,
     @Value("\${importer.url}") private val importerUrl: String,
     @Value("\${importer.token}") private val importToken: String
 ) {
+    @Operation(summary = "Проверить модель, разметку и индекс видео", operationId = "getAdminAiStatus")
+    @GetMapping("/ai/status")
+    fun aiStatus(@RequestHeader("Authorization", required = false) authorization: String?): AdminAiStatusDto {
+        authService.requireAdmin(authorization)
+        return ai.status()
+    }
+
     @Operation(summary = "Проверить состояние Telegram importer", operationId = "getTelegramImporterHealth")
     @GetMapping("/import/telegram/health")
     fun telegramHealth(@RequestHeader("Authorization", required = false) authorization: String?): Map<*, *> {

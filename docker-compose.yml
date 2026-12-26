@@ -84,6 +84,7 @@ services:
       TELEGRAM_CHAT: ${TELEGRAM_CHAT:?Set TELEGRAM_CHAT in .env}
       IMPORT_TOKEN: ${IMPORT_TOKEN:?Set a random IMPORT_TOKEN}
       BACKEND_URL: http://backend:8080
+      SEARCH_VISION_URL: http://video-search:8091
       VIDEO_DIR: /videos
       SESSION_DIR: /app/sessions
       DATA_DIR: /app/data

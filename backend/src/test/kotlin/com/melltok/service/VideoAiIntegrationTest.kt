@@ -4,11 +4,14 @@ import com.melltok.exception.ExternalServiceException
 import com.melltok.model.MetadataSource
 import com.melltok.model.User
 import com.melltok.model.Video
+import com.melltok.model.VideoAiStatus
+import com.melltok.dto.UpdateVideoMetaRequest
+import org.springframework.jdbc.core.JdbcTemplate
 import com.melltok.model.VideoProcessingStatus
 import com.melltok.repository.VideoRepository
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -28,6 +31,9 @@ import java.util.UUID
 @SpringBootTest
 class VideoAiIntegrationTest @Autowired constructor(
     private val service: VideoAiService,
+    private val states: VideoAiStateService,
+    private val management: VideoManagementService,
+    private val jdbc: JdbcTemplate,
     private val videos: VideoRepository,
     private val restTemplate: RestTemplate
 ) {
@@ -63,8 +69,10 @@ class VideoAiIntegrationTest @Autowired constructor(
         }
 
         val stored = videos.findById(video.id!!).orElseThrow()
-        assertEquals(VideoProcessingStatus.FAILED, stored.processingStatus)
-        assertNotNull(stored.lastProcessingError)
+        assertEquals(VideoProcessingStatus.READY, stored.processingStatus)
+        assertNull(stored.lastProcessingError)
+        assertEquals(VideoAiStatus.FAILED, stored.aiStatus)
+        assertEquals("analysis_failed", stored.aiError)
     }
 
     @Test
@@ -73,7 +81,7 @@ class VideoAiIntegrationTest @Autowired constructor(
         val missing = video()
         server.expect(requestTo("http://localhost:18090/reprocess-existing"))
             .andRespond(withSuccess(
-                """{"videos":[{"id":${completed.id},"category":"technology","tags":"kotlin, backend","confidence":1.4,"durationSec":42}]}""",
+                """{"videos":[{"id":${completed.id},"category":"Игры","tags":"kotlin, backend","confidence":1.4,"durationSec":42}]}""",
                 MediaType.APPLICATION_JSON
             ))
 
@@ -86,8 +94,67 @@ class VideoAiIntegrationTest @Autowired constructor(
         assertEquals(1.0, ready.aiConfidence)
         assertEquals(42, ready.durationSec)
         val failed = videos.findById(missing.id!!).orElseThrow()
-        assertEquals(VideoProcessingStatus.FAILED, failed.processingStatus)
-        assertEquals("Importer returned no result", failed.lastProcessingError)
+        assertEquals(VideoProcessingStatus.READY, failed.processingStatus)
+        assertEquals(VideoAiStatus.FAILED, failed.aiStatus)
+        assertEquals("missing_result", failed.aiError)
+    }
+
+    @Test
+    fun `unknown and failed preserve last successful labels and manual changes win on retry`() {
+        val id = video().id!!
+        val ids = listOf(id)
+        val good = VideoAiResult(id, "Игры", "игра", 0.9, null, null, 30, "READY")
+        states.start(ids)
+        states.complete(ids, listOf(good))
+        for (status in listOf(VideoAiStatus.UNKNOWN, VideoAiStatus.FAILED)) {
+            states.start(ids)
+            val running = videos.findById(id).orElseThrow()
+            assertEquals(VideoProcessingStatus.READY, running.processingStatus)
+            assertEquals(VideoAiStatus.RUNNING, running.aiStatus)
+            val error = "model_offline".takeIf { status == VideoAiStatus.FAILED }
+            val result = good.copy(category = "Другое", tags = "видео", confidence = 0.3,
+                aiStatus = status.name, aiError = error)
+            val stored = states.complete(ids, listOf(result)).videos.single()
+            assertEquals(status, stored.aiStatus)
+            assertEquals(error, stored.aiError)
+            assertEquals("Игры", stored.category)
+            assertEquals("игра", stored.tags)
+            assertEquals(0.9, stored.aiConfidence)
+        }
+        states.start(ids)
+        management.updateMeta(id, UpdateVideoMetaRequest(null, "Спорт", "лыжи"), admin)
+        val stored = states.complete(ids, listOf(good)).videos.single()
+        assertEquals("Спорт", stored.category)
+        assertEquals("лыжи", stored.tags)
+        assertEquals(VideoAiStatus.READY, stored.aiStatus)
+        assertNull(stored.aiError)
+    }
+
+    @Test
+    fun `diagnostics keeps SQL counts and CLIP health when importer is unavailable`() {
+        val diagnostics = AdminAiStatusService(jdbc, "http://importer", "test-token", "http://vision")
+        val remote = MockRestServiceServer.bindTo(diagnostics.client).build()
+        repeat(2) {
+            remote.expect(requestTo("http://importer/ai/health"))
+                .andExpect(header("X-Import-Token", "test-token")).andRespond(withServerError())
+            remote.expect(requestTo("http://vision/health")).andRespond(withSuccess(
+                """{"ready":true,"indexed":10,"total":12,"errors":2,"lastSyncAt":1750000000}""",
+                MediaType.APPLICATION_JSON))
+        }
+        val before = diagnostics.status()
+        val ids = listOf(video().id!!)
+        states.start(ids)
+        states.fail(ids, "model_offline")
+        val status = diagnostics.status()
+        assertEquals(false, status.available)
+        assertEquals("importer_unavailable", status.error)
+        assertEquals(true, status.clipReady)
+        assertEquals(10, status.indexed)
+        assertEquals(1750000000.0, status.lastSyncAt)
+        assertEquals(before.unknown + 1, status.unknown)
+        assertEquals(before.totalVideos + 1, status.totalVideos)
+        assertEquals(before.failed + 1, status.failed)
+        remote.verify()
     }
 
     private fun video(): Video = videos.saveAndFlush(

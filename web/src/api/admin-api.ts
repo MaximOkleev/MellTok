@@ -49,6 +49,25 @@ export function getAdminStats<T>(sessionKey: string): Promise<T> {
   return apiClient.request<T>('GET', '/api/admin/stats', { sessionKey })
 }
 
+export type AiDiagnostics = {
+  model: string
+  available: boolean
+  error: string | null
+  clipReady: boolean
+  indexed: number
+  total: number
+  errors: number
+  lastSyncAt: number | null
+  unknown: number
+  totalVideos: number
+  failed: number
+  running: number
+}
+
+export function getAiDiagnostics(sessionKey: string, signal: AbortSignal) {
+  return apiClient.request<AiDiagnostics>('GET', '/api/admin/ai/status', { sessionKey, signal })
+}
+
 export function getSystemDiagnostics<T>(sessionKey: string): Promise<T> {
   return apiClient.request<T>('GET', '/api/admin/system', { sessionKey })
 }

@@ -330,6 +330,16 @@ body:has(dialog[open],.modal-backdrop,.shorts-stage-fullscreen) {overflow:hidden
 .state.ACTIVE {background:#37c88917;color:#76d3a7}
 .state.FAILED,.state.QUARANTINED {color:#ff7498;background:var(--tint)}
 .catalog-item .soft {font-size:13px;min-height:36px}
+.ai-diagnostics .catalog-head {flex-wrap:wrap}
+.ai-diagnostics .soft {font-size:13px;min-height:36px}
+.analysis-summary {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(224px,100%),1fr));gap:12px}
+.analysis-summary .content-block {display:flex;flex-direction:column;align-items:start;gap:8px;overflow-wrap:anywhere;min-width:0}
+.analysis-summary strong {font-size:22px;font-variant-numeric:tabular-nums}
+.analysis-summary span,.analysis-controls p {font-size:14px;line-height:1.55;color:var(--muted)}
+.analysis-summary .analysis-ok {color:#76d3a7}
+.studio .analysis-failed {color:#ff88a8}
+.studio .analysis-controls {display:grid;gap:14px}
+.studio .analysis-controls [role=status] {color:inherit}
 
 @media (max-width:1280px) {
   :root {--rail:190px;--gap:20px;--queue:290px}

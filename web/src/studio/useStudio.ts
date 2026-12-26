@@ -1,4 +1,4 @@
-import { useEffect, useState, type RefObject } from 'react'
+import { useEffect, useRef, useState, type RefObject } from 'react'
 import { type AdminTab } from '../site/navigation'
 import { getAdminStats, updateVideoMetadata } from '../api/admin-api'
 import { getUserErrorMessage } from '../api/errors'
@@ -10,6 +10,7 @@ import { type AdminStats } from './types'
 import { useCatalog } from './useCatalog'
 import { useModeration } from './useModeration'
 import { useStudioTools } from './useStudioTools'
+import { analysisResult, waitForAiJob, type RunAnalysis } from './jobs'
 
 type Options = {
   auth: Auth | null
@@ -68,12 +69,18 @@ export function useStudio({
     }
   }, [auth?.sessionKey, auth?.role])
 
+  const previous = useRef<Video | null>(null)
   useEffect(() => {
+    const old = previous.current
+    previous.current = selectedVideo
     if (!selectedVideo) return
-    setEditCaption(selectedVideo.caption ?? '')
-    setEditCategory(selectedVideo.category ?? '')
-    setEditTags(selectedVideo.tags ?? '')
-  }, [selectedVideo?.id])
+    // Follow completed AI jobs without overwriting an unsaved edit in this tab.
+    const refresh = (field: 'caption' | 'category' | 'tags') => (draft: string) =>
+        old?.id === selectedVideo.id && draft !== (old[field] ?? '') ? draft : selectedVideo[field] ?? ''
+    setEditCaption(refresh('caption'))
+    setEditCategory(refresh('category'))
+    setEditTags(refresh('tags'))
+  }, [selectedVideo])
 
   async function saveVideoMeta(): Promise<void> {
     if (!auth?.sessionKey || auth.role !== 'ADMIN' || !selectedVideo) return
@@ -84,9 +91,9 @@ export function useStudio({
 
     try {
       const updated = await updateVideoMetadata(auth.sessionKey, selectedVideo.id, {
-        caption: editCaption,
-        category: editCategory,
-        tags: editTags
+        caption: editCaption !== (selectedVideo.caption ?? '') ? editCaption : undefined,
+        category: editCategory !== (selectedVideo.category ?? '') ? editCategory : undefined,
+        tags: editTags !== (selectedVideo.tags ?? '') ? editTags : undefined
       })
       setVideos((current) =>
           current.map((video) => (video.id === updated.id ? { ...video, ...updated } : video))
@@ -100,17 +107,50 @@ export function useStudio({
     }
   }
 
+  const [analysis, setAnalysis] = useState<{ sessionKey: string; version: number; text: string } | null>(null)
+  const runAnalysis: RunAnalysis = async enqueue => {
+    if (!auth?.sessionKey || auth.role !== 'ADMIN') return
+    const { sessionKey } = auth
+    const version = collectionVersion.current
+    const isCurrent = () => adminActive.current && sessionKeyRef.current === sessionKey && version === collectionVersion.current
+    if (!isCurrent()) return
+    setBusy(true)
+    setError('')
+    setMessage('')
+    setAnalysis({ sessionKey, version, text: 'Запускаем анализ…' })
+    try {
+      const queued = await enqueue(sessionKey)
+      if (!isCurrent()) return
+      setAnalysis({ sessionKey, version, text: `Обрабатываем задание ${queued.id.slice(0, 8)}…` })
+      const result = await waitForAiJob(sessionKey, queued, isCurrent)
+      if (!result || !isCurrent()) return
+      const { merge, summary, hasErrors } = analysisResult(result)
+      setVideos(merge)
+      setAnalysis({ sessionKey, version, text: summary })
+      if (hasErrors) setError(summary)
+      else setMessage(summary)
+      await loadStats(sessionKey)
+    } catch (err) {
+      if (!isCurrent()) return
+      const text = getUserErrorMessage(err, 'Не удалось получить результаты анализа')
+      setAnalysis({ sessionKey, version, text })
+      setError(text)
+    } finally {
+      if (isCurrent()) setBusy(false)
+    }
+  }
+
   const catalog = useCatalog({
     auth, videos, setVideos, setSelectedId, setBusy, setMessage, setError, adminActive, contentTab,
-    sessionKeyRef, collectionVersion, selectedVideo, resetPagination, loadStats, showUndo, navigate
+    sessionKeyRef, collectionVersion, selectedVideo, resetPagination, loadStats, showUndo, navigate, runAnalysis
   })
   const moderation = useModeration({
     auth, setVideos, setSelectedId, setBusy, setMessage, setError, adminActive, setAdminPreview,
     sessionKeyRef, logout, loadStats
   })
   const tools = useStudioTools({
-    auth, videos, setVideos, setBusy, setMessage, setError, selectedVideos: catalog.selectedVideos,
-    selectedVideo, loadStats, loadLatestVideos
+    auth, videos, setBusy, setMessage, setError, selectedVideos: catalog.selectedVideos,
+    selectedVideo, loadStats, loadLatestVideos, runAnalysis
   })
 
   return {
@@ -124,7 +164,8 @@ export function useStudio({
     },
     editor: { ...catalog.editor, busy },
     telegram: { ...tools.telegram, busy, error },
-    ai: { ...tools.ai, busy },
+    ai: { ...tools.ai, busy, sessionKey: auth?.sessionKey,
+      aiStatus: analysis && analysis.sessionKey === auth?.sessionKey && analysis.version === collectionVersion.current ? analysis.text : '' },
     system: { ...tools.system, busy },
     stats: {
       auth, videos, busy, stats, loadStats, navigate, selectedVideos: catalog.selectedVideos,

@@ -9,7 +9,10 @@ internal enum class Source { INTEREST, SIMILAR, RECENT, POPULAR, DISCOVERY }
 internal data class Pick(val video: Video, val source: Source)
 
 private data class Topics(val category: String?, val tags: Set<String>) {
-    constructor(video: Video) : this(video.category?.trim()?.lowercase()?.ifBlank { null }, videoTags(video).toSet())
+    constructor(video: Video) : this(
+        MetadataNormalizer.interestKey(video.category),
+        videoTags(video).mapNotNull(MetadataNormalizer::interestKey).toSet()
+    )
 
     fun similarity(other: Topics): Double {
         val overlap = tags.count { it in other.tags }
@@ -30,7 +33,7 @@ internal object RecommendationMixer {
     fun mix(
         limit: Int, candidates: List<Video>, recent: List<Video>, random: List<Video>,
         weights: Map<Pair<PreferenceType, String>, Double>, liked: List<Video>,
-        skipped: Set<Long>, quality: Map<Long, Double>
+        skipped: Set<Long>, quality: Map<Long, Double>, selected: Set<String> = emptySet()
     ): List<Pick> {
         val topics = candidates.associateWith(::Topics)
         val seeds = liked.map(::Topics)
@@ -48,8 +51,21 @@ internal object RecommendationMixer {
             .sortedByDescending { signal.getValue(it) * 70 + (quality[it.id] ?: 0.0) * 0.3 }
         val popular = candidates.sortedWith(compareByDescending<Video> { quality[it.id] ?: 0.0 }
             .thenByDescending { it.views + it.likes * 3 }.thenByDescending { it.id })
+        // A topic may be a secondary tag (e.g. a football meme), not only the genre.
+        // Keep learned affinity, recent clips and discovery in the rest of the mix.
+        val interests = ranked(affinity)
+        fun matches(video: Video): Set<String> = topics.getValue(video).let { topic ->
+            (topic.tags + listOfNotNull(topic.category)).intersect(selected)
+        }
+        val explicit = interests.filter { it.id !in skipped && matches(it).isNotEmpty() }
+        val uncovered = selected.toMutableSet()
+        val featured = explicit.filter { uncovered.removeAll(matches(it)) }.toMutableList()
+        // A single clip can cover both choices. Keep the second slot on-topic too.
+        if (featured.size == 1 && matches(featured.first()).size > 1 && explicit.size > 1) {
+            featured += explicit[1]
+        }
         val pools = mapOf(
-            Source.INTEREST to ranked(affinity),
+            Source.INTEREST to (featured + explicit + interests).distinctBy { it.id },
             Source.SIMILAR to ranked(similarity),
             Source.POPULAR to popular,
             Source.RECENT to recent,
@@ -76,8 +92,10 @@ internal object RecommendationMixer {
                 }
                 return null
             }
-            val pick = choose(false, true) ?: choose(false, false) ?: choose(true, true) ?: choose(true, false)
-                ?: return picks
+            // Different chosen categories may share generic tags. Keep both in the opening pair.
+            val pick = if (index < minOf(2, featured.size)) Pick(featured[index], INTEREST) else
+                choose(false, true) ?: choose(false, false) ?: choose(true, true) ?: choose(true, false)
+                    ?: return picks
             used.add(requireNotNull(pick.video.id))
             picks += pick
         }

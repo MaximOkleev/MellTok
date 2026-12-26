@@ -24,6 +24,8 @@ export type VideoDto = {
   status?: string
   processingStatus?: string
   aiConfidence?: number | null
+  aiStatus?: 'PENDING' | 'RUNNING' | 'READY' | 'UNKNOWN' | 'FAILED' | null
+  aiError?: string | null
   categorySource?: string
   tagsSource?: string
   maxProgressSec?: number | null

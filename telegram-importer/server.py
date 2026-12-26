@@ -21,6 +21,7 @@ from common import (
     validate_config,
 )
 from importer import analyze_existing_items, cleanup_temporary_files, run_import
+from analysis import model_health
 
 app = Flask(__name__)
 
@@ -66,6 +67,11 @@ def health():
         "autoImportEnabled": AUTO_IMPORT_ENABLED,
         "configError": config_error,
     })
+
+
+@app.get("/ai/health")
+def ai_health():
+    return jsonify(model_health())
 
 
 @app.get("/metrics")

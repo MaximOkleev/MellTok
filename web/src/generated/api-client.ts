@@ -27,6 +27,8 @@ export interface ImportVideoRequest {
   "tags"?: string
   "fileHash"?: string
   "aiConfidence"?: number
+  "aiStatus"?: string
+  "aiError"?: string
 }
 
 export interface ImportVideoResponse {
@@ -64,6 +66,8 @@ export interface VideoDto {
   "status": "ACTIVE" | "HIDDEN" | "DELETED"
   "processingStatus": "PENDING" | "PROCESSING" | "READY" | "FAILED"
   "aiConfidence"?: number | null
+  "aiStatus"?: "PENDING" | "RUNNING" | "READY" | "UNKNOWN" | "FAILED"
+  "aiError"?: string | null
   "categorySource": "IMPORT" | "AI" | "MANUAL"
   "tagsSource": "IMPORT" | "AI" | "MANUAL"
   "createdAt": string
@@ -435,6 +439,21 @@ export interface AdminVideoReportDto {
   "reasonCounts": Record<string, number>
 }
 
+export interface AdminAiStatusDto {
+  "model": string
+  "available": boolean
+  "error"?: string | null
+  "clipReady": boolean
+  "indexed": number
+  "total": number
+  "errors": number
+  "lastSyncAt"?: number | null
+  "unknown": number
+  "totalVideos": number
+  "failed": number
+  "running": number
+}
+
 export type RequestOptions = {
   sessionKey?: string
   signal?: AbortSignal
@@ -769,6 +788,10 @@ export class ApiClient {
 
   async getTelegramImporterHealth(args: Record<string, never> = {} as Record<string, never>, options: RequestOptions = {}): Promise<Record<string, Record<string, unknown>>> {
     return this.request<Record<string, Record<string, unknown>>>("GET", buildUrl("/api/admin/import/telegram/health", {}), { ...options })
+  }
+
+  async getAdminAiStatus(args: Record<string, never> = {} as Record<string, never>, options: RequestOptions = {}): Promise<AdminAiStatusDto> {
+    return this.request<AdminAiStatusDto>("GET", buildUrl("/api/admin/ai/status", {}), { ...options })
   }
 
   async removeVideoFromHistory(args: { path: { "id": number } } = {} as { path: { "id": number } }, options: RequestOptions = {}): Promise<Record<string, Record<string, unknown>>> {

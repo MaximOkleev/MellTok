@@ -2,7 +2,7 @@ package com.melltok.service
 
 import com.melltok.model.MetadataSource
 import com.melltok.model.Video
-import com.melltok.model.VideoProcessingStatus
+import com.melltok.model.VideoAiStatus
 import com.melltok.model.VideoStatus
 import com.melltok.repository.VideoRepository
 import org.springframework.stereotype.Service
@@ -24,8 +24,21 @@ data class VideoAiResult(
     val confidence: Double?,
     val previewFileName: String?,
     val thumbnailSheetFileName: String?,
-    val durationSec: Int?
+    val durationSec: Int?,
+    val aiStatus: String? = null,
+    val aiError: String? = null
 )
+
+internal fun analysisStatus(status: String?, error: String?, category: String?): VideoAiStatus = when {
+    !error.isNullOrBlank() || (status != null && status !in setOf("READY", "UNKNOWN")) -> VideoAiStatus.FAILED
+    status == "UNKNOWN" || category == null || category == "Другое" -> VideoAiStatus.UNKNOWN
+    else -> VideoAiStatus.READY
+}
+
+internal fun aiErrorCode(error: String?): String? = error?.takeIf { it.matches(Regex("[a-zA-Z][a-zA-Z0-9_]{0,63}")) }
+
+internal fun analysisError(status: VideoAiStatus, error: String?): String? =
+    if (status == VideoAiStatus.FAILED) aiErrorCode(error) ?: "analysis_failed" else null
 
 data class VideoAiCompletion(val videos: List<Video>, val updated: Int)
 
@@ -36,11 +49,11 @@ class VideoAiStateService(
 ) {
     @Transactional
     fun start(videoIds: List<Long>): List<VideoAiTarget> {
-        val rows = videos.findAllById(videoIds.distinct().take(100))
+        val rows = videos.lockAllByIdIn(videoIds.distinct().take(100))
             .filter { it.status != VideoStatus.DELETED }
         rows.forEach {
-            it.processingStatus = VideoProcessingStatus.PROCESSING
-            it.lastProcessingError = null
+            it.aiStatus = VideoAiStatus.RUNNING
+            it.aiError = null
             it.updatedAt = Instant.now()
         }
         videos.saveAll(rows)
@@ -57,25 +70,35 @@ class VideoAiStateService(
 
     @Transactional
     fun complete(videoIds: List<Long>, results: List<VideoAiResult>): VideoAiCompletion {
-        val rows = videos.findAllById(videoIds).filter { it.status != VideoStatus.DELETED }
+        val rows = videos.lockAllByIdIn(videoIds).filter { it.status != VideoStatus.DELETED && it.aiStatus == VideoAiStatus.RUNNING }
         val byId = results.associateBy { it.id }
         var updated = 0
         rows.forEach { video ->
             val result = byId[video.id]
             if (result == null) {
-                video.processingStatus = VideoProcessingStatus.FAILED
-                video.lastProcessingError = "Importer returned no result"
+                video.aiStatus = VideoAiStatus.FAILED
+                video.aiError = "missing_result"
+                video.updatedAt = Instant.now()
                 return@forEach
             }
             val confidence = result.confidence?.coerceIn(0.0, 1.0)
-            if (video.categorySource != MetadataSource.MANUAL) {
-                video.category = MetadataNormalizer.category(result.category, confidence)
-                video.categorySource = MetadataSource.AI
+            val category = MetadataNormalizer.category(result.category, confidence)
+            video.aiStatus = analysisStatus(result.aiStatus, result.aiError, category)
+            video.aiError = analysisError(video.aiStatus, result.aiError)
+            if (video.aiStatus == VideoAiStatus.READY) {
+                if (video.categorySource != MetadataSource.MANUAL) {
+                    video.category = category
+                    video.categorySource = MetadataSource.AI
+                    video.aiConfidence = confidence
+                }
+                if (video.tagsSource != MetadataSource.MANUAL) {
+                    MetadataNormalizer.tags(result.tags)?.let { tags ->
+                        video.tags = tags
+                        video.tagsSource = MetadataSource.AI
+                    }
+                }
             }
-            if (video.tagsSource != MetadataSource.MANUAL) {
-                video.tags = MetadataNormalizer.tags(result.tags)
-                video.tagsSource = MetadataSource.AI
-            }
+            // Media regeneration is independent of the model's availability.
             result.previewFileName?.takeIf { it.isNotBlank() }?.let {
                 files.resolveExisting(it)
                 video.previewFileName = it
@@ -85,23 +108,20 @@ class VideoAiStateService(
                 video.thumbnailSheetFileName = it
             }
             result.durationSec?.takeIf { it > 0 }?.let { video.durationSec = it }
-            video.aiConfidence = confidence
-            video.processingStatus = VideoProcessingStatus.READY
-            video.lastProcessingError = null
             video.updatedAt = Instant.now()
-            updated++
+            if (video.aiStatus == VideoAiStatus.READY) updated++
         }
         return VideoAiCompletion(videos.saveAll(rows), updated)
     }
 
     @Transactional
     fun fail(videoIds: List<Long>, error: String) {
-        val rows = videos.findAllById(videoIds).filter {
-            it.status != VideoStatus.DELETED && it.processingStatus == VideoProcessingStatus.PROCESSING
+        val rows = videos.lockAllByIdIn(videoIds).filter {
+            it.status != VideoStatus.DELETED && it.aiStatus in setOf(VideoAiStatus.PENDING, VideoAiStatus.RUNNING)
         }
         rows.forEach {
-            it.processingStatus = VideoProcessingStatus.FAILED
-            it.lastProcessingError = error.take(2000)
+            it.aiStatus = VideoAiStatus.FAILED
+            it.aiError = analysisError(it.aiStatus, error)
             it.updatedAt = Instant.now()
         }
         videos.saveAll(rows)

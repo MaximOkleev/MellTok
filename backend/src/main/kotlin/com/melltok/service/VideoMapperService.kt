@@ -2,6 +2,7 @@ package com.melltok.service
 
 import com.melltok.dto.VideoDto
 import com.melltok.model.User
+import com.melltok.model.UserRole
 import com.melltok.model.Video
 import com.melltok.model.VideoProgress
 import com.melltok.model.VideoReportStatus
@@ -9,6 +10,7 @@ import com.melltok.repository.*
 import org.springframework.stereotype.Service
 
 data class VideoDtoContext(
+    val admin: Boolean = false,
     val likedIds: Set<Long> = emptySet(),
     val viewedIds: Set<Long> = emptySet(),
     val favoriteIds: Set<Long> = emptySet(),
@@ -31,6 +33,7 @@ class VideoMapperService(
         if (videos.isEmpty()) return emptyList()
         val ids = videos.mapNotNull { it.id }.distinct()
         val context = VideoDtoContext(
+            admin = user?.role == UserRole.ADMIN,
             likedIds = user?.let { likes.findAllByUserIdAndVideoIdIn(it.id, ids).map { row -> row.videoId }.toSet() }.orEmpty(),
             viewedIds = user?.let { views.findAllByUserIdAndVideoIdIn(it.id, ids).map { row -> row.videoId }.toSet() }.orEmpty(),
             favoriteIds = user?.let { favorites.findAllByUserIdAndVideoIdIn(it.id, ids).map { row -> row.videoId }.toSet() }.orEmpty(),
@@ -78,6 +81,8 @@ class VideoMapperService(
             status = video.status.name,
             processingStatus = video.processingStatus.name,
             aiConfidence = video.aiConfidence,
+            aiStatus = video.aiStatus.name.takeIf { context.admin },
+            aiError = video.aiError.takeIf { context.admin },
             categorySource = video.categorySource.name,
             tagsSource = video.tagsSource.name,
             createdAt = video.createdAt

@@ -5,15 +5,17 @@ import { ListVideo, Download, Bookmark, Car, ChevronDown, ChevronUp, CircleUserR
 import { emptyFilters, searchPath, titles, type FeedMode, type Filters } from './navigation'
 import { AppleButton } from '../ui/Appearance'
 import { GlassMenu, useGlass } from '../ui/Glass'
+import { quickCategories } from '../studio/categories'
 
 const sections = [
   ['feed', Home], ['popular', Flame], ['latest', Sparkles],
   ['continue', Clock3], ['history', History], ['favorites', Bookmark]
 ] as const
-const topics = [
-  ['Мемы', Smile], ['Игры', Gamepad2], ['Животные', PawPrint], ['Музыка', Music2], ['Спорт', Trophy],
-  ['Места', MapPin], ['Транспорт', Car], ['Еда', CookingPot], ['Люди', Users], ['Быт', Sofa], ['Другое', LayoutGrid]
-] as const
+const topicIcons = {
+  Мемы: Smile, Игры: Gamepad2, Животные: PawPrint, Музыка: Music2, Спорт: Trophy,
+  Места: MapPin, Транспорт: Car, Еда: CookingPot, Люди: Users, Быт: Sofa, Другое: LayoutGrid
+}
+const topics = quickCategories.map(name => [name, topicIcons[name]] as const)
 type ShellProps = {
   auth: {username:string; role:string} | null
   mode: FeedMode

@@ -6,6 +6,7 @@ from threading import Lock
 
 import numpy as np
 from encoder import sample
+from topics import Topics
 
 LOG = logging.getLogger("gunicorn.error")
 EXTENSIONS = {".mp4", ".webm", ".mov", ".mkv", ".m4v", ".avi"}
@@ -39,6 +40,9 @@ class Index:
         self.db = db
         self.lock = Lock()
         self.rows = {}
+        self.stamps = {}
+        self.last_sync = None
+        self.topics = Topics(encoder)
         self.total = self.errors = 0
 
     def search(self, text):
@@ -46,6 +50,28 @@ class Index:
         with self.lock:
             snapshot = list(self.rows.items())
         return rank(snapshot, query)
+
+    def classify(self, name, *, fresh=False):
+        if (not name or name.startswith(".") or Path(name).name != name or "\\" in name
+                or Path(name).suffix.lower() not in EXTENSIONS):
+            return None
+        with self.lock:
+            frames, stamp = self.rows.get(name), self.stamps.get(name)
+        path = self.folder / name
+        try:
+            if path.is_symlink() or not path.is_file():
+                return None
+            info = path.stat()
+            if frames is None or stamp != f"{info.st_size}:{info.st_mtime_ns}":
+                if not fresh:
+                    return None
+                # A new import can arrive before sync. Only the worker persists vectors.
+                frames = self.encoder.frames(sample(path))
+                if info.st_mtime_ns != path.stat().st_mtime_ns:
+                    return None
+        except (OSError, ValueError):
+            return None
+        return self.topics.classify(frames)
 
     def sync(self, conn):
         paths = {p.name: p for p in self.folder.iterdir() if p.suffix.lower() in EXTENSIONS
@@ -56,6 +82,7 @@ class Index:
         for name in stamps.keys() - paths.keys():
             with self.lock:
                 self.rows.pop(name, None)
+                self.stamps.pop(name, None)
             with conn:
                 conn.execute("delete from clips where name=?", (name,))
         for name, path in paths.items():
@@ -77,9 +104,11 @@ class Index:
                         conn.execute("insert or replace into clips values (?, ?, ?)", (name, stamp, vectors.tobytes()))
                 with self.lock:
                     self.rows[name] = vectors
+                    self.stamps[name] = stamp
             except Exception as exc:
                 self.errors += 1
                 LOG.warning("Clip indexing failed (%s), will retry", type(exc).__name__)
+        self.last_sync = time.time()
 
     def run(self):
         with sqlite3.connect(self.db) as conn:

@@ -33,13 +33,35 @@ def health():
     current = index
     if current is None:
         return jsonify(ready=False), 503
-    return jsonify(ready=True, indexed=len(current.rows), total=current.total, errors=current.errors)
+    return jsonify(ready=True, indexed=len(current.rows), total=current.total, errors=current.errors,
+                   lastSyncAt=current.last_sync)
+
+
+@app.before_request
+def authorize():
+    if request.path == "/health":
+        return
+    if not token or not hmac.compare_digest(token, request.headers.get("X-Import-Token", "").encode()):
+        abort(403)
+
+
+@app.post("/topics")
+def topics():
+    body = request.get_json()
+    name = body.get("storedFileName") if isinstance(body, dict) else None
+    if not isinstance(name, str) or not 1 <= len(name) <= 255 or any(c in name for c in "/\\\0"):
+        abort(400)
+    current = index
+    if current is None:
+        abort(503)
+    result = current.classify(name, fresh=True)
+    if result is None:
+        abort(404)
+    return jsonify(result)
 
 
 @app.post("/search")
 def search():
-    if not token or not hmac.compare_digest(token, request.headers.get("X-Import-Token", "").encode()):
-        abort(403)
     body = request.get_json()
     text = body.get("query") if isinstance(body, dict) else None
     if not isinstance(text, str) or not 2 <= len(text.strip()) <= 255:

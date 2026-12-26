@@ -25,10 +25,54 @@ class RecommendationIntegrationTest @Autowired constructor(
     private val progress: VideoProgressRepository,
     private val favorites: VideoFavoriteRepository,
     private val impressions: VideoImpressionRepository,
+    private val auth: AuthService,
+    private val library: PersonalLibrary,
     private val storedPreferences: UserPreferenceRepository,
     private val preferences: PreferenceService
 ) {
     private fun user(name: String) = users.save(User(username = name, passwordHash = "unused"))
+
+    @Test
+    fun `onboarding then settings change opening topics despite dominant learned history`() {
+        val name = "topic-switch"
+        auth.register(name, "topic-switch-123")
+        val token = "Bearer ${auth.login(name, "topic-switch-123").token}"
+        val viewer = auth.requireUser(token)
+        val games = videos.save(Video(category = "Игры", tags = "обзор"))
+        val music = videos.save(Video(category = "Музыка", tags = "обзор"))
+        videos.save(Video(category = "Животные"))
+        val city = videos.save(Video(category = "Места"))
+        val restricted = videos.save(Video(category = "Места", views = 10000))
+        views.save(VideoView(userId = viewer.id, videoId = restricted.id!!))
+        videos.saveAll((1..90).map { Video(category = "Спорт", views = 500) })
+        storedPreferences.save(UserPreference(userId = viewer.id, type = PreferenceType.CATEGORY, value = "спорт", score = 99))
+        auth.onboarding(token, listOf("Игры", "Музыка", "Еда"))
+        fun firstPage() = videoRecommendation.recommendationPage(viewer, null, 0).items.map { it.id }
+        val first = firstPage()
+        assertEquals(20, first.distinct().size)
+        assertEquals(setOf(games.id, music.id), first.take(2).toSet())
+        assertFalse(restricted.id in first)
+        assertEquals(listOf("места"), library.interests(viewer, listOf(" Путешествия ", "МЕСТА", "Другое")))
+        repeat(2) { assertEquals(city.id, firstPage().first()) }
+        assertEquals(city.id, videoRecommendation.recommended(1, viewer).single().id)
+        assertTrue(preferences.recommendationWeights(viewer.id, emptyList()).getValue(PreferenceType.CATEGORY to "спорт") > 98)
+    }
+
+    @Test
+    fun `legacy travel interests merge once while placeholder history stays neutral`() {
+        val viewer = user("legacy-topics")
+        for (value in listOf("путешествия", "места", "другое")) {
+            storedPreferences.save(UserPreference(userId = viewer.id, type = PreferenceType.CATEGORY,
+                value = value, score = 1, selected = true))
+        }
+        preferences.like(viewer, Video(category = "Другое", tags = "видео"))
+        val profile = preferences.recommendationProfile(viewer.id, emptyList())
+        assertEquals(setOf("места"), profile.selected)
+        assertEquals(listOf("места"), library.interests(viewer))
+        assertTrue(profile.weights.getValue(PreferenceType.CATEGORY to "места") in 7.9..8.0)
+        assertTrue(profile.weights.keys.all { it.second == "места" })
+        assertEquals("Места", MetadataNormalizer.category("путешествия", strict = true))
+    }
 
     @Test
     fun `all eligible videos are reachable past 100 with idempotent retry and no phantom impressions`() {
@@ -199,6 +243,21 @@ class RecommendationIntegrationTest @Autowired constructor(
         videoInteraction.undoNotInterested(target, viewer)
         assertEquals(20, page().size)
         assertEquals(ids.toSet(), videoRecommendation.recommended(50, viewer).map { it.id }.toSet())
+    }
+
+    @Test
+    fun `different selected tags surface first even when every genre is the same`() {
+        val viewer = user("tag-priority")
+        val sport = videos.save(Video(category = "Мемы", tags = "спорт, футбол"))
+        val food = videos.save(Video(category = "Мемы", tags = "еда, обед"))
+        repeat(30) { videos.save(Video(category = "Мемы", tags = "реакция", views = 100)) }
+        preferences.seedOnboarding(viewer, listOf("Спорт", "Еда"))
+        val pair = videoRecommendation.recommended(20, viewer).take(2)
+        assertEquals(setOf(sport.id, food.id), pair.map { it.id }.toSet())
+        val both = videos.save(Video(category = "Мемы", tags = "спорт, еда"))
+        videos.save(Video(category = "Музыка", views = 9000))
+        val next = videoRecommendation.recommended(20, viewer).take(2)
+        assertTrue(next.all { it.id in setOf(sport.id, food.id, both.id) })
     }
 
     @Test

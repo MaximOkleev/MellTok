@@ -37,14 +37,21 @@ class VideoAiService(
         return try {
             states.complete(ids, analyzeTargets(targets, reprocess))
         } catch (e: Exception) {
-            runCatching { states.fail(ids, e.message ?: e.javaClass.simpleName) }
+            runCatching { states.fail(ids, "analysis_failed") }
                 .onFailure { failure -> logger.error("Could not persist failed AI processing state for videos {}", ids, failure) }
             throw ExternalServiceException("AI processing failed")
         }
     }
 
     fun analyzeTargets(targets: List<VideoAiTarget>, reprocess: Boolean): List<VideoAiResult> {
-        if (targets.isEmpty()) return emptyList()
+        // The slow path may wait for a local VLM per clip. Bound each HTTP call independently.
+        return targets.chunked(4).flatMap { batch ->
+            val ids = batch.map { it.id }.toSet()
+            analyzeBatch(batch, reprocess).filter { it.id in ids }
+        }
+    }
+
+    private fun analyzeBatch(targets: List<VideoAiTarget>, reprocess: Boolean): List<VideoAiResult> {
         val endpoint = if (reprocess) "/reprocess-existing" else "/analyze-existing"
         val started = System.nanoTime()
         val response = try {
@@ -80,7 +87,9 @@ class VideoAiService(
             confidence = (item["confidence"] as? Number)?.toDouble(),
             previewFileName = item["previewFileName"]?.toString(),
             thumbnailSheetFileName = item["thumbnailSheetFileName"]?.toString(),
-            durationSec = (item["durationSec"] as? Number)?.toInt()
+            durationSec = (item["durationSec"] as? Number)?.toInt(),
+            aiStatus = item["aiStatus"] as? String,
+            aiError = item["aiError"] as? String
         )
     }
 

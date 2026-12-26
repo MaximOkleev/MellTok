@@ -16,6 +16,11 @@ import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.roundToInt
 
+data class RecommendationProfile(
+    val weights: Map<Pair<PreferenceType, String>, Double>,
+    val selected: Set<String>
+)
+
 @Service
 class PreferenceService(private val repository: UserPreferenceRepository) {
 
@@ -32,35 +37,40 @@ class PreferenceService(private val repository: UserPreferenceRepository) {
     fun favorite(user: User, video: Video, added: Boolean) =
         adjustVideo(user.id, video, if (added) 5 else -5, if (added) 2 else -2, if (added) 90.0 else 30.0)
 
-    // The importer assigns these placeholders when classification is unavailable.
-    private fun placeholder(type: PreferenceType, value: String) = when (type) {
-        PreferenceType.CATEGORY -> value == "другое"
-        PreferenceType.TAG -> value == "видео"
-    }
+    fun recommendationWeights(userId: Long, hides: List<HiddenVideo>) = recommendationProfile(userId, hides).weights
 
     // Keep hides separate from permanent scores so undo preserves intervening likes and edits.
-    fun recommendationWeights(userId: Long, hides: List<HiddenVideo>): Map<Pair<PreferenceType, String>, Double> {
+    fun recommendationProfile(userId: Long, hides: List<HiddenVideo>): RecommendationProfile {
         val now = Instant.now()
-        val weights = repository.findAllByUserIdOrderByScoreDesc(userId)
-            .associate {
-                val boost = if (!it.selected) 0.0 else if (it.type == PreferenceType.CATEGORY) 6.0 else 3.0
-                val value = it.value.trim().lowercase()
-                val weight = effectiveWeight(it, now) + boost
-                (it.type to value) to if (placeholder(it.type, value)) weight.coerceAtLeast(0.0) else weight
-            }.toMutableMap()
+        val weights = mutableMapOf<Pair<PreferenceType, String>, Double>()
+        val selected = mutableSetOf<String>()
+        for (row in repository.findAllByUserIdOrderByScoreDesc(userId)) {
+            val value = MetadataNormalizer.interestKey(row.value) ?: continue
+            val key = row.type to value
+            weights[key] = (weights[key] ?: 0.0) + effectiveWeight(row, now)
+            if (row.selected && row.type == PreferenceType.CATEGORY) selected += value
+        }
+        // A legacy alias and its canonical row can coexist. Only grant the explicit bonus once.
+        for (value in selected) {
+            val category = PreferenceType.CATEGORY to value
+            val tag = PreferenceType.TAG to value
+            weights[category] = (weights[category] ?: 0.0) + 6.0
+            weights[tag] = (weights[tag] ?: 0.0) + 3.0
+        }
         for (hide in hides) {
             val days = Duration.between(hide.createdAt, now).toMillis().coerceAtLeast(0) / 86_400_000.0
             val penalty = 10.0 * exp(-days / 30.0)
             fun apply(type: PreferenceType, value: String) {
-                if (value.isBlank()) return
-                val key = type to value.trim().lowercase()
-                if (placeholder(type, key.second)) return
+                val key = type to value
                 weights[key] = (weights[key] ?: 0.0) - penalty
             }
-            apply(PreferenceType.CATEGORY, hide.hiddenCategory.orEmpty())
-            hide.hiddenTags.orEmpty().split(',').distinct().forEach { apply(PreferenceType.TAG, it) }
+            MetadataNormalizer.interestKey(hide.hiddenCategory)?.let { apply(PreferenceType.CATEGORY, it) }
+            hide.hiddenTags.orEmpty().split(',').mapNotNull(MetadataNormalizer::interestKey)
+                .distinct().forEach { apply(PreferenceType.TAG, it) }
         }
-        return weights
+        return RecommendationProfile(weights, selected.filterTo(mutableSetOf()) {
+            weights.getValue(PreferenceType.CATEGORY to it) > 0.25
+        })
     }
 
     @Transactional
@@ -75,12 +85,12 @@ class PreferenceService(private val repository: UserPreferenceRepository) {
 
     fun selectedInterests(user: User): List<String> =
         repository.findAllByUserIdAndType(user.id, PreferenceType.CATEGORY)
-            .filter { it.selected }.map { it.value }.sorted()
+            .filter { it.selected }.mapNotNull { MetadataNormalizer.interestKey(it.value) }.distinct().sorted()
 
     @Transactional
     fun seedOnboarding(user: User, interests: List<String>): Int {
-        val cleaned = interests.map { it.trim().lowercase() }.distinct()
-        if (cleaned.size > 12 || cleaned.any { it.isBlank() || it.length > 50 }) {
+        val cleaned = interests.mapNotNull(MetadataNormalizer::interestKey).distinct()
+        if (cleaned.size > 12 || interests.any { it.isBlank() || it.trim().length > 50 }) {
             throw com.melltok.exception.ValidationException("Invalid interests")
         }
         val existing = repository.findAllByUserIdOrderByScoreDesc(user.id)
@@ -147,7 +157,7 @@ class PreferenceService(private val repository: UserPreferenceRepository) {
 
     private fun adjust(userId: Long, type: PreferenceType, value: String, delta: Int, decayPeriodDays: Double) {
         if (delta == 0) return
-        val clean = value.trim().lowercase()
+        val clean = MetadataNormalizer.interestKey(value) ?: return
         val preference = repository.findByUserIdAndTypeAndValueIgnoreCase(userId, type, clean)
             ?: UserPreference(userId = userId, type = type, value = clean)
         val now = Instant.now()

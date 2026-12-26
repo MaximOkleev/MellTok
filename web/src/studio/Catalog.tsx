@@ -4,6 +4,7 @@ import { apiUrl } from '../api/client'
 import { caption, canShare } from '../site/video'
 import { CoverStamp } from '../site/Library'
 import { AppleButton } from '../ui/Appearance'
+import { videoAnalysisLabel } from './format'
 
 export type CatalogPage = {page:number; total:number; size:number; issue:string; status:string}
 const statuses:Record<string,string> = {
@@ -37,7 +38,11 @@ export function StudioCatalog({videos,page,busy,switchPage,preview,edit}:Props){
           <div className="cover"><Film/>{canShare(video)&&video.previewUrl&&
             <img loading="lazy" src={apiUrl(video.previewUrl)} alt="" onError={e=>e.currentTarget.hidden=true}/>}
             <CoverStamp duration={video.durationSec}/><Play/></div>
-          <div><strong>{caption(video)}</strong><small>№ {video.id} · {video.category||'Без категории'}</small></div>
+          <div>
+            <strong>{caption(video)}</strong>
+            <small>№ {video.id} · {video.category||'Без категории'}</small>
+            {video.aiStatus && <small className={video.aiStatus==='FAILED'?'analysis-failed':''}>{videoAnalysisLabel(video)}</small>}
+          </div>
         </button>
         <span className={'state '+state}>{statuses[state||'']||state}</span>
         <AppleButton className="soft" onClick={()=>edit(video.id)} disabled={busy}>Изменить</AppleButton>

@@ -19,8 +19,8 @@ class VideoAiJobWorker(
             val targets = jobs.start(job) ?: return
             jobs.complete(job, ai.analyzeTargets(targets, job.reprocess))
         } catch (e: Exception) {
-            logger.error("AI job {} failed", job.id, e)
-            jobs.fail(job, e.message ?: e.javaClass.simpleName)
+            logger.error("AI job {} failed ({})", job.id, e.javaClass.simpleName)
+            jobs.fail(job, "analysis_failed")
         }
     }
 

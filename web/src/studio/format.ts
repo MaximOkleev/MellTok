@@ -1,4 +1,33 @@
 import { type TopVideoStat } from './types'
+import type { VideoDto } from '../api/video-api'
+
+const analysisErrors = new Map([
+  ['MODEL_UNAVAILABLE', 'Ollama недоступна'],
+  ['MODEL_MISSING', 'Модель не установлена'],
+  ['MODEL_ERROR', 'Ошибка модели'],
+  ['INVALID_RESPONSE', 'Неверный ответ модели'],
+  ['FRAMES_UNAVAILABLE', 'Не удалось прочитать кадры'],
+  ['CLIP_UNAVAILABLE', 'CLIP недоступен'],
+])
+
+export function analysisError(code?: string | null) {
+  return analysisErrors.get(code?.toUpperCase() || '') ?? 'Ошибка анализа'
+}
+
+export function videoAnalysisLabel(video: Pick<VideoDto, 'aiStatus' | 'aiError'>) {
+  switch (video.aiStatus) {
+    case 'PENDING': return 'Ожидает анализа'
+    case 'RUNNING': return 'Идёт анализ'
+    case 'READY': return 'Анализ завершён'
+    case 'UNKNOWN': return 'ИИ не определил тему'
+    case 'FAILED': return analysisError(video.aiError)
+    default: return ''
+  }
+}
+
+export function unknownShare(unknown: number, total: number) {
+  return total ? (unknown / total).toLocaleString('ru-RU', { style: 'percent', maximumFractionDigits: 1 }) : '—'
+}
 
 export function formatStatDuration(value: number | null | undefined): string {
   if (value == null || Number.isNaN(value)) return '—'

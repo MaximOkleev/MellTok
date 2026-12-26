@@ -7,12 +7,12 @@ import { type VideoDto as Video } from '../api/video-api'
 import { type AuthResponse as Auth } from '../api/auth-api'
 import { type Setter } from '../app/types'
 import { type SystemDiagnostics, type AiJobResult, type TelegramImportResult } from './types'
-import { waitForAiJob } from './jobs'
+import type { RunAnalysis } from './jobs'
 
 type Options = {
   auth: Auth | null
   videos: Video[]
-  setVideos: Setter<Video[]>
+  runAnalysis: RunAnalysis
   setBusy: Setter<boolean>
   setMessage: Setter<string>
   setError: Setter<string>
@@ -23,13 +23,11 @@ type Options = {
 }
 
 export function useStudioTools({
-  auth, videos, setVideos, setBusy, setMessage, setError, selectedVideos, selectedVideo,
-  loadStats, loadLatestVideos
+  auth, videos, setBusy, setMessage, setError, selectedVideos, selectedVideo,
+  loadStats, loadLatestVideos, runAnalysis
 }: Options) {
   const [systemDiagnostics, setSystemDiagnostics] = useState<SystemDiagnostics | null>(null)
 
-  const [aiStatus, setAiStatus] = useState('')
-  const [aiLastUpdated, setAiLastUpdated] = useState(0)
   const [telegramStatus, setTelegramStatus] = useState<TelegramImportResult | null>(null)
   const [telegramStatusText, setTelegramStatusText] = useState('')
 
@@ -104,42 +102,7 @@ export function useStudioTools({
       return
     }
 
-    setBusy(true)
-    setError('')
-    setMessage('')
-    setAiStatus(`AI анализирует видео: ${uniqueIds.length}...`)
-    setAiLastUpdated(0)
-
-    try {
-      const queued = await analyzeVideosWithAi<AiJobResult>(auth.sessionKey, uniqueIds)
-      setAiStatus(`Задание ${queued.id.slice(0, 8)} поставлено в очередь...`)
-      const result = await waitForAiJob(auth.sessionKey, queued)
-      const updatedVideos = Array.isArray(result.videos) ? result.videos : []
-
-      if (updatedVideos.length > 0) {
-        const updatedMap = new Map(updatedVideos.map((video) => [video.id, video]))
-
-        setVideos((current) =>
-            current.map((video) =>
-                updatedMap.has(video.id)
-                    ? { ...video, ...updatedMap.get(video.id)! }
-                    : video
-            )
-        )
-      }
-
-      const updatedCount = result.updated ?? updatedVideos.length
-      setAiLastUpdated(updatedCount)
-      setAiStatus(`Готово. Обновлено видео: ${updatedCount}`)
-      setMessage(`AI-анализ завершён. Обновлено: ${updatedCount}`)
-      await loadStats(auth.sessionKey)
-    } catch (err) {
-      const text = getUserErrorMessage(err, 'AI-анализ не удался')
-      setAiStatus(text)
-      setError(text)
-    } finally {
-      setBusy(false)
-    }
+    await runAnalysis(sessionKey => analyzeVideosWithAi<AiJobResult>(sessionKey, uniqueIds))
   }
 
   async function analyzeSelectedVideos(): Promise<void> {
@@ -174,7 +137,7 @@ export function useStudioTools({
     system: { systemDiagnostics, loadSystemDiagnostics },
     telegram: { telegramStatus, telegramStatusText, checkTelegramImporter, importTelegram },
     ai: {
-      videos, selectedVideos, aiStatus, aiLastUpdated, selectedVideo, analyzeSelectedVideos,
+      videos, selectedVideos, selectedVideo, analyzeSelectedVideos,
       analyzeVisibleVideos
     }
   }

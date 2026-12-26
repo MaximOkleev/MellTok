@@ -5,6 +5,7 @@ import java.time.Instant
 import jakarta.validation.constraints.Max
 import jakarta.validation.constraints.Min
 import jakarta.validation.constraints.NotBlank
+import jakarta.validation.constraints.Pattern
 import jakarta.validation.constraints.Size
 import jakarta.validation.constraints.DecimalMax
 import jakarta.validation.constraints.DecimalMin
@@ -66,6 +67,10 @@ data class VideoDto(
     val processingStatus: String,
     @field:Schema(description = "Уверенность AI-анализа от 0 до 1", nullable = true, example = "0.91")
     val aiConfidence: Double?,
+    @field:Schema(nullable = true, allowableValues = ["PENDING", "RUNNING", "READY", "UNKNOWN", "FAILED"])
+    val aiStatus: String? = null,
+    @field:Schema(nullable = true, maxLength = 64)
+    val aiError: String? = null,
     @field:Schema(description = "Источник категории", example = "AI", allowableValues = ["IMPORT", "AI", "MANUAL"])
     val categorySource: String,
     @field:Schema(description = "Источник тегов", example = "AI", allowableValues = ["IMPORT", "AI", "MANUAL"])
@@ -104,7 +109,11 @@ data class ImportVideoRequest(
     val fileHash: String? = null,
     @field:DecimalMin("0.0")
     @field:DecimalMax("1.0")
-    val aiConfidence: Double? = null
+    val aiConfidence: Double? = null,
+    @field:Pattern(regexp = "READY|UNKNOWN|FAILED")
+    val aiStatus: String? = null,
+    @field:Size(max = 64)
+    val aiError: String? = null
 )
 
 data class ImportVideoResponse(

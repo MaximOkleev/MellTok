@@ -5,8 +5,7 @@ import { type VideoDto as Video, toggleVideoLike } from '../api/video-api'
 import { type Setter } from '../app/types'
 import { readError, api } from '../api/request'
 import { smartTitle, mediaUrl } from '../site/video'
-
-export const onboardingInterests = ['Мемы', 'Игры', 'Животные', 'Музыка', 'Спорт', 'Еда', 'Транспорт', 'Путешествия', 'Люди', 'Места', 'Быт', 'Другое']
+import { interestTopics } from '../studio/categories'
 
 type Props = {
   auth: Auth | null
@@ -116,7 +115,7 @@ export function Onboarding({
               </div>
 
               <div className="onboarding-topic-grid">
-                {onboardingInterests.map((interest) => (
+                {interestTopics.map((interest) => (
                     <button
                         key={interest}
                         type="button"
@@ -130,7 +129,7 @@ export function Onboarding({
               </div>
 
               <div className="onboarding-footer">
-                <span>{selectedInterests.length} / 3 выбрано</span>
+                <span>Выбрано тем — {selectedInterests.length}</span>
                 <button
                     className="btn btn-primary"
                     type="button"

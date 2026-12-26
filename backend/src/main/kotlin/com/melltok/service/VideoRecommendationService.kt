@@ -60,16 +60,18 @@ class VideoRecommendationService(
 
     private fun rankRecommendations(user: User, limit: Int, session: UUID?, excludeIds: Set<Long>): Pair<List<Video>, Boolean> {
         val started = System.nanoTime()
-        val weights = preferences.recommendationWeights(user.id, hidden.findAllByUserId(user.id))
+        val profile = preferences.recommendationProfile(user.id, hidden.findAllByUserId(user.id))
+        val weights = profile.weights
         fun interests(type: PreferenceType, count: Int) = weights.entries
             .filter { it.key.first == type && it.value > 0.25 }.sortedByDescending { it.value }
             .take(count).map { it.key.second }
         val liked = likes.recentLikedVideos(user.id, org.springframework.data.domain.PageRequest.of(0, 20))
         val skipped = progress.recentSkips(user.id, Instant.now().minus(7, ChronoUnit.DAYS),
             org.springframework.data.domain.PageRequest.of(0, 100)).toSet()
-        val categories = (interests(PreferenceType.CATEGORY, 5) +
-            liked.mapNotNull { it.category?.trim()?.lowercase() }).filter { it.isNotBlank() }.distinct().take(8)
-        val tags = (interests(PreferenceType.TAG, 6) + liked.flatMap(::videoTags)).distinct().take(12)
+        val categories = profile.selected + (interests(PreferenceType.CATEGORY, 5) +
+            liked.mapNotNull { MetadataNormalizer.interestKey(it.category) }).distinct().take(8)
+        val tags = profile.selected + (interests(PreferenceType.TAG, 6) +
+            liked.flatMap(::videoTags).mapNotNull(MetadataNormalizer::interestKey)).distinct().take(12)
 
         // Apply exclusions before limiting every candidate pool, including the long tail.
         val allowed = publicSpecification("", null, null).and(searchVisibilityAndRating(user, "latest"))
@@ -106,11 +108,23 @@ class VideoRecommendationService(
         val popular = pool(eligible.and(byRating), poolSize)
         val personal = if (tags.isEmpty() && categories.isEmpty()) emptyList()
             else pool(eligible.and(preferred).and(byRating), poolSize)
+        // A popular learned topic may monopolize the bounded pool. Retrieve missing choices
+        // in one additional query, always applying the same visibility and history filters.
+        val missing = profile.selected - personal.flatMap {
+            (videoTags(it) + listOfNotNull(it.category)).mapNotNull(MetadataNormalizer::interestKey)
+        }.toSet()
+        val extra = if (personal.size < poolSize || missing.isEmpty()) emptyList() else pool(
+            eligible.and { root, _, cb ->
+                cb.or(*missing.flatMap { value ->
+                    PreferenceType.entries.map { matchesInterest(root, cb, it, value) }
+                }.toTypedArray())
+            }.and(byRating), limit
+        )
         val recent = videos.findBy<Video, List<Video>>(eligible) { it.sortBy(Sort.by(Sort.Direction.DESC, "id")).limit(poolSize / 2).all() }
         val random = videos.sample(eligible, poolSize / 2)
-        val candidates = (personal + popular + recent + random).distinctBy { it.id }
+        val candidates = (personal + extra + popular + recent + random).distinctBy { it.id }
         val scores = quality.scores(candidates).mapValues { it.value.qualityScore }
-        val picks = RecommendationMixer.mix(limit, candidates, recent, random, weights, liked, skipped, scores)
+        val picks = RecommendationMixer.mix(limit, candidates, recent, random, weights, liked, skipped, scores, profile.selected)
         picks.groupingBy { it.source }.eachCount().forEach { (source, count) ->
             registry.counter("recommendation_selected", "source", source.name.lowercase()).increment(count.toDouble())
         }
@@ -139,11 +153,13 @@ class VideoRecommendationService(
         root: jakarta.persistence.criteria.Root<Video>, cb: jakarta.persistence.criteria.CriteriaBuilder,
         type: PreferenceType, value: String
     ): Predicate {
-        if (type == PreferenceType.CATEGORY) return cb.equal(cb.lower(cb.trim(cb.coalesce(root.get("category"), ""))), value)
+        val aliases = if (value == "места") listOf(value, "путешествия") else listOf(value)
+        if (type == PreferenceType.CATEGORY) return cb.lower(cb.trim(cb.coalesce(root.get("category"), ""))).`in`(aliases)
         // Stored tags are comma-separated. Delimit both ends to avoid matching substrings.
         val tags = cb.lower(cb.coalesce(root.get("tags"), ""))
         val normalized = cb.function("replace", String::class.java, tags, cb.literal(", "), cb.literal(","))
-        return cb.gt(cb.locate(cb.concat(cb.concat(",", normalized), ","), ",$value,"), 0)
+        val delimited = cb.concat(cb.concat(",", normalized), ",")
+        return cb.or(*aliases.map { cb.gt(cb.locate(delimited, ",$it,"), 0) }.toTypedArray())
     }
 
     private fun orderedUserVideos(ids: List<Long>, limit: Int, user: User): List<VideoDto> {

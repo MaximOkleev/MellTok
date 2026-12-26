@@ -1,6 +1,7 @@
 package com.melltok.model
 
 import jakarta.persistence.*
+import org.hibernate.annotations.DynamicUpdate
 import java.time.Instant
 
 enum class VideoStatus {
@@ -16,6 +17,8 @@ enum class VideoProcessingStatus {
     FAILED
 }
 
+enum class VideoAiStatus { PENDING, RUNNING, READY, UNKNOWN, FAILED }
+
 enum class MetadataSource {
     IMPORT,
     AI,
@@ -23,6 +26,7 @@ enum class MetadataSource {
 }
 
 @Entity
+@DynamicUpdate
 @Table(
     name = "videos",
     indexes = [
@@ -81,6 +85,13 @@ class Video(
     var tagsSource: MetadataSource = MetadataSource.IMPORT,
 
     var aiConfidence: Double? = null,
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 16)
+    var aiStatus: VideoAiStatus = VideoAiStatus.PENDING,
+
+    @Column(length = 64)
+    var aiError: String? = null,
 
     @Column(columnDefinition = "TEXT")
     var lastProcessingError: String? = null,

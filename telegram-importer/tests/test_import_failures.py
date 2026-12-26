@@ -17,6 +17,43 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import common
 import importer
 import server
+import analysis
+
+
+class AnalysisTests(unittest.TestCase):
+    def test_health_is_protected_and_checks_the_configured_local_model(self):
+        client = server.app.test_client()
+        self.assertEqual(401, client.get("/ai/health").status_code)
+        with patch.object(analysis, "OLLAMA_MODEL", "local"), patch.object(analysis.requests, "get") as get:
+            get.return_value.json.return_value = {"models": [{"name": "other:latest"}]}
+            self.assertEqual("MODEL_MISSING", analysis.model_health()["error"])
+            get.return_value.json.return_value = {"models": [{"name": "local:latest"}]}
+            self.assertTrue(client.get("/ai/health", headers={"X-Import-Token": common.IMPORT_TOKEN}).json["available"])
+            get.return_value.json.return_value["models"][0]["remote_host"] = "remote"
+            self.assertFalse(analysis.model_health()["available"])
+
+    @patch.object(analysis, "model_health")
+    @patch.object(analysis, "indexed_topic")
+    def test_fast_path_does_not_require_ollama(self, indexed, health):
+        indexed.return_value = dict(category="Игры", tags="игры, геймплей", confidence=0.7, margin=0.05)
+        data = analysis.analyze(Path("a.mp4"), 2, 1)
+        health.assert_not_called()
+        self.assertEqual(("READY", "Игры"), (data["aiStatus"], data["category"]))
+        indexed.return_value = None
+        health.return_value = dict(available=False, error="MODEL_UNAVAILABLE")
+        self.assertEqual("FAILED", analysis.analyze(Path("a.mp4"), 2, 1)["aiStatus"])
+
+    @patch.object(analysis, "montage", return_value=b"frames")
+    @patch.object(analysis, "model_health", return_value=dict(available=True))
+    @patch.object(analysis, "indexed_topic")
+    @patch.object(analysis.requests, "post")
+    def test_uncertainty_disagreement_and_invalid_reply_are_distinct(self, post, indexed, *_):
+        indexed.return_value = dict(category="Игры", tags="игры", confidence=0.55, margin=0.02)
+        for answer, expected in (("K", "UNKNOWN"), ("A", "UNKNOWN"), ("B", "READY"), ("bad", "FAILED")):
+            post.return_value.json.return_value = {"response": answer}
+            result = analysis.analyze(Path("a.mp4"), 10, 1)
+            self.assertEqual(expected, result["aiStatus"])
+            self.assertEqual(expected == "FAILED", bool(result["aiError"]))
 
 
 class ReprocessTests(unittest.TestCase):

@@ -4,7 +4,7 @@ import { personalApi, type Collection } from '../api/personal'
 import { ApiError, getUserErrorMessage } from '../api/errors'
 import { AppleButton } from '../ui/Appearance'
 import { Dialog } from './Dialog'
-import { onboardingInterests } from './Onboarding'
+import { interestTopics, normalizeInterests } from '../studio/categories'
 import './personal.css'
 
 type Props = {sessionKey:string; close:()=>void}
@@ -112,13 +112,11 @@ export function Collections({sessionKey,close,videoId,open,changed}:Props & {
 
 export function Interests({sessionKey,close,saved}:Props & {saved:()=>void}){
   const [values,setValues]=useState<string[]>([])
-  const [choices,setChoices]=useState(onboardingInterests)
   const [ready,setReady]=useState(false)
   const [error,setError]=useState('')
   useEffect(()=>{
     personalApi(sessionKey).interests().then(data=>{
-      setValues(data)
-      setChoices([...onboardingInterests,...data.filter(v=>!onboardingInterests.some(t=>t.toLowerCase()===v))])
+      setValues(normalizeInterests(data))
       setReady(true)
     }).catch(()=>setError('Не удалось загрузить интересы'))
   },[sessionKey])
@@ -129,10 +127,10 @@ export function Interests({sessionKey,close,saved}:Props & {saved:()=>void}){
   }
   return <Dialog title="Мои интересы" close={close}>
     <p>Выберите темы, которые хотите чаще видеть в ленте «Для тебя». Можно снять все отметки. История просмотров сохранится.</p>
-    <div className="interest-options">{choices.map(label=>{
+    <div className="interest-options">{interestTopics.map(label=>{
       const key=label.toLowerCase()
       const on=values.includes(key)
-      return <button key={key} aria-pressed={on} disabled={!ready||(!on&&values.length>=12)}
+      return <button key={key} aria-pressed={on} disabled={!ready}
         onClick={()=>setValues(on?values.filter(v=>v!==key):[...values,key])}>
         {on&&<Check/>}{label}</button>
     })}</div>

@@ -1,8 +1,58 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { loadSource } from './load-source.mjs'
+import { loadSource, moduleUrl } from './load-source.mjs'
 
-const { formatBytes, formatStatDuration, topVideoMeta } = await loadSource('studio/format.ts')
+const { formatBytes, formatStatDuration, topVideoMeta, videoAnalysisLabel, unknownShare } = await loadSource('studio/format.ts')
+const { interestTopics, quickCategories, normalizeInterests } = await loadSource('studio/categories.ts')
+const formatUrl = await moduleUrl('studio/format.ts')
+const { waitForAiJob, analysisResult } = await loadSource('studio/jobs.ts', source => source
+  .replace("'./format'", JSON.stringify(formatUrl))
+  .replace("import { getVideoAiJob } from '../api/admin-api'", "const getVideoAiJob = () => { throw Error('unexpected poll') }"))
+
+test('a failed AI batch still updates successful, unknown and failed cards', async () => {
+  const job = { status: 'FAILED', updated: 1, videos: [
+    { id: 2, aiStatus: 'READY', category: 'Игры' },
+    { id: 3, aiStatus: 'UNKNOWN' },
+    { id: 4, aiStatus: 'FAILED', aiError: 'model_missing', previewUrl: '/new' }
+  ] }
+  const result = await waitForAiJob('session', job, () => true)
+  const { merge, hasErrors, summary } = analysisResult(result)
+  const other = { id: 1 }
+  const videos = merge([other, { id: 2 }, { id: 3, category: 'Спорт' }, { id: 4, processingStatus: 'READY' }])
+  assert.equal(videos[0], other)
+  assert.equal(videos[1].category, 'Игры')
+  assert.equal(videos[2].category, 'Спорт')
+  assert.equal(videos[3].previewUrl, '/new')
+  assert.equal(videos[3].processingStatus, 'READY')
+  assert.equal(hasErrors, true)
+  assert.match(summary, /Без точной темы — 1.*Ошибок — 1.*Модель не установлена/)
+  assert.equal(await waitForAiJob('session', job, () => false), undefined)
+})
+
+test('unknown analysis is separate from failure without returned rows', () => {
+  const unknown = analysisResult({ status: 'READY', updated: 0, videos: [{ id: 1, aiStatus: 'UNKNOWN' }] })
+  assert.equal(unknown.hasErrors, false)
+  assert.match(unknown.summary, /Предыдущие метки сохранены/)
+  const failed = analysisResult({ status: 'FAILED', updated: 0, error: 'raw backend stack trace' })
+  assert.equal(failed.hasErrors, true)
+  assert.match(failed.summary, /Ошибка анализа/)
+  assert.doesNotMatch(failed.summary, /stack trace/)
+})
+
+test('model failures do not look like unknown topics and do not expose raw errors', () => {
+  assert.equal(videoAnalysisLabel({ aiStatus: 'UNKNOWN' }), 'ИИ не определил тему')
+  assert.equal(videoAnalysisLabel({ aiStatus: 'FAILED', aiError: 'MODEL_MISSING' }), 'Модель не установлена')
+  assert.equal(videoAnalysisLabel({ aiStatus: 'FAILED', aiError: 'traceback' }), 'Ошибка анализа')
+  assert.equal(unknownShare(0, 0), '—')
+  assert.equal(unknownShare(1, 4).replace(/\s/g, ''), '25%')
+})
+
+test('interests share catalog topics and merge legacy aliases without selecting placeholders', () => {
+  assert.deepEqual(quickCategories, [...interestTopics, 'Другое'])
+  assert.equal(interestTopics.length, 10)
+  assert.deepEqual(normalizeInterests(['Другое', 'Путешествия', 'места', 'ИГРЫ']), ['игры', 'места'])
+  assert.deepEqual(normalizeInterests(['Путешествия']), ['места'])
+})
 
 test('statistics distinguish missing data from zero', () => {
   assert.equal(formatBytes(undefined), '—')

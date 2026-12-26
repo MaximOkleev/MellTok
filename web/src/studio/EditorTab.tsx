@@ -1,6 +1,8 @@
 import { smartTitle, mediaUrl } from '../site/video'
 import { type StudioModel } from './useStudio'
 import React from 'react'
+import { quickCategories } from './categories'
+import { videoAnalysisLabel } from './format'
 
 export function EditorTab({
   videos, busy, selectedVideos, bulkCategory, setBulkCategory, bulkTag, setBulkTag, bulkTagRemove,
@@ -86,11 +88,10 @@ export function EditorTab({
         </div>
 
         <div className="bulk-fields">
-          <input
-              value={bulkCategory}
-              onChange={(event: React.ChangeEvent<HTMLInputElement>) => setBulkCategory(event.target.value)}
-              placeholder="Новая категория"
-          />
+          <select aria-label="Категория выбранных видео" value={bulkCategory} onChange={event => setBulkCategory(event.target.value)}>
+            <option value="">Не менять категорию</option>
+            {quickCategories.map(category => <option key={category}>{category}</option>)}
+          </select>
 
           <input
               value={bulkTag}
@@ -153,8 +154,9 @@ export function EditorTab({
               <div>
                 <strong>{smartTitle(video)}</strong>
                 <span>
-          {video.category || 'Без категории'} · {video.tags || 'без тегов'}
-        </span>
+                  {video.category || 'Без категории'} · {video.tags || 'без тегов'}
+                </span>
+                {video.aiStatus && <span>{videoAnalysisLabel(video)}</span>}
               </div>
             </label>
         ))}

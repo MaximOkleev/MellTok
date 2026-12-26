@@ -15,6 +15,7 @@ if os.getenv("VERIFY_ISOLATED") != "1" or os.getenv("TELEGRAM_CHAT") != "smoke-o
 
 
 async def check_import():
+    import analysis
     import common
     import importer
 
@@ -41,6 +42,7 @@ async def check_import():
     names = {path.name for path in importer.VIDEO_DIR.iterdir()}
     assert "preview_501.jpg" in names and not any("502" in name for name in names), names
     assert (importer.VIDEO_DIR / "tg_501.mp4").read_bytes() == payload
+    assert analysis.montage(importer.VIDEO_DIR / "tg_501.mp4", 3).startswith(b"\xff\xd8")
     print("Repeat registration and duplicate download preserved one original and both job references")
 
 
@@ -78,7 +80,27 @@ def check_feed():
     print("PostgreSQL recommendations before hide / after hide / after undo: 20 / 20 / 20")
 
 
+def check_interests():
+    client = requests.Session()
+    client.headers["X-MellTok-Request"] = "1"
+    base = "http://backend:8080/api/"
+    profile = client.post(base + "auth/register", timeout=15, json=dict(
+        username="interests", password="A2!" + secrets.token_hex(12)))
+    profile.raise_for_status()
+    client.headers["X-MellTok-User"] = str(profile.json()["id"])
+    for pair in (["Спорт", "Игры"], ["Еда", "Животные"]):
+        client.put(base + "me/interests", json={"interests": pair}, timeout=15).raise_for_status()
+        response = client.post(base + "videos/recommended/page", json={}, timeout=15)
+        response.raise_for_status()
+        page = response.json()["items"]
+        assert len(page) == 20
+        assert {v["tags"] for v in page[:2]} == {topic.lower() for topic in pair}
+    print("Selected topics changed the first two results on PostgreSQL")
+
+
 if sys.argv[1] == "import":
     asyncio.run(check_import())
+elif sys.argv[1] == "interests":
+    check_interests()
 else:
     check_feed()

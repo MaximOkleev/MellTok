@@ -11,9 +11,10 @@ import { type VideoDto as Video, getVideosByCategory, getVideosByTag } from '../
 import { type AuthResponse as Auth } from '../api/auth-api'
 import { type Setter, type UndoToast } from '../app/types'
 import { type AiJobResult } from './types'
-import { waitForAiJob } from './jobs'
+import type { RunAnalysis } from './jobs'
 
 type Options = {
+  runAnalysis: RunAnalysis
   auth: Auth | null
   videos: Video[]
   setVideos: Setter<Video[]>
@@ -34,7 +35,7 @@ type Options = {
 
 export function useCatalog({
   auth, videos, setVideos, setSelectedId, setBusy, setMessage, setError, adminActive, contentTab,
-  sessionKeyRef, collectionVersion, selectedVideo, resetPagination, loadStats, showUndo, navigate
+  sessionKeyRef, collectionVersion, selectedVideo, resetPagination, loadStats, showUndo, navigate, runAnalysis
 }: Options) {
   const [catalog,setCatalog] = useState<CatalogPage|null>(null)
 
@@ -92,20 +93,8 @@ export function useCatalog({
   }
 
   async function reprocessSelected(): Promise<void> {
-    if (!auth?.sessionKey || auth.role !== 'ADMIN' || !selectedVideo) return
-    setBusy(true)
-    setError('')
-    try {
-      const queued = await reprocessVideo<AiJobResult>(auth.sessionKey, selectedVideo.id)
-      setMessage(`Повторная обработка поставлена в очередь: ${queued.id.slice(0, 8)}`)
-      const result = await waitForAiJob(auth.sessionKey, queued)
-      setVideos((current) => current.map((video) => result.videos.find((item) => item.id === video.id) ?? video))
-      setMessage('Повторная обработка завершена.')
-    } catch (err) {
-      setError(getUserErrorMessage(err, 'Повторная обработка не удалась'))
-    } finally {
-      setBusy(false)
-    }
+    if (!selectedVideo) return
+    await runAnalysis(sessionKey => reprocessVideo<AiJobResult>(sessionKey, selectedVideo.id))
   }
 
   async function loadCatalogFilter(kind: 'category' | 'tag', raw: string): Promise<void> {

@@ -10,9 +10,18 @@ object MetadataNormalizer {
 
     fun caption(value: String?): String? = value?.trim()?.takeIf { it.isNotBlank() }?.take(2000)
 
+    // Older onboarding screens offered a separate travel option and the fallback category.
+    // Preserve custom keys from existing profiles, but don't learn from placeholder labels.
+    fun interestKey(value: String?): String? = when (val key = value?.trim()?.lowercase()) {
+        null, "", "другое", "видео" -> null
+        "путешествия" -> "места"
+        else -> key
+    }
+
     fun category(value: String?, confidence: Double? = null, strict: Boolean = false): String? {
         val clean = value?.trim()?.takeIf { it.isNotBlank() } ?: return null
         if (confidence != null && confidence < 0.45) return "Другое"
+        if (clean.equals("Путешествия", ignoreCase = true)) return "Места"
         val normalized = categories.firstOrNull { it.equals(clean, ignoreCase = true) }
         if (normalized != null) return normalized
         if (strict) throw ValidationException("Unknown category")

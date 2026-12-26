@@ -2,6 +2,7 @@ package com.melltok.service
 
 import com.melltok.dto.*
 import com.melltok.exception.ConflictException
+import com.melltok.exception.NotFoundException
 import com.melltok.exception.ValidationException
 import com.melltok.model.*
 import com.melltok.repository.*
@@ -33,7 +34,7 @@ class VideoManagementService(
 ) {
     @Transactional
     fun updateMeta(videoId: Long, request: UpdateVideoMetaRequest, user: User): VideoDto {
-        val video = videos.requireVideo(videoId)
+        val video = videos.lockAllByIdIn(listOf(videoId)).singleOrNull() ?: throw NotFoundException("Video not found")
         if (request.caption != null) video.caption = MetadataNormalizer.caption(request.caption)
         if (request.category != null) {
             video.category = MetadataNormalizer.category(request.category, strict = true)
@@ -77,7 +78,7 @@ class VideoManagementService(
         if (nextStatus == VideoStatus.DELETED) {
             throw ValidationException("Use the delete endpoint for permanent deletion")
         }
-        val rows = videos.findAllById(videoIds.distinct().take(100))
+        val rows = videos.lockAllByIdIn(videoIds.distinct().take(100))
         rows.forEach { video ->
             if (!category.isNullOrBlank()) {
                 video.category = MetadataNormalizer.category(category, strict = true)
@@ -117,6 +118,9 @@ class VideoManagementService(
         }
 
         val confidence = request.aiConfidence?.coerceIn(0.0, 1.0)
+        val category = MetadataNormalizer.category(request.category, confidence)
+        val analysis = if (request.aiStatus == null && confidence == null && request.aiError == null)
+            VideoAiStatus.PENDING else analysisStatus(request.aiStatus, request.aiError, category)
         val source = if (confidence != null) MetadataSource.AI else MetadataSource.IMPORT
         val video = videos.save(
             Video(
@@ -131,11 +135,13 @@ class VideoManagementService(
                 durationSec = request.durationSec,
                 fileHash = actualHash,
                 caption = MetadataNormalizer.caption(request.caption),
-                category = MetadataNormalizer.category(request.category, confidence),
+                category = category,
                 tags = MetadataNormalizer.tags(request.tags),
                 categorySource = source,
                 tagsSource = source,
                 aiConfidence = confidence,
+                aiStatus = analysis,
+                aiError = analysisError(analysis, request.aiError),
                 processingStatus = VideoProcessingStatus.READY
             )
         )
@@ -171,8 +177,8 @@ class VideoManagementService(
                     caption = cleanCaption,
                     category = cleanCategory,
                     tags = cleanTags,
-                    categorySource = MetadataSource.MANUAL,
-                    tagsSource = MetadataSource.MANUAL,
+                    categorySource = if (cleanCategory == null) MetadataSource.IMPORT else MetadataSource.MANUAL,
+                    tagsSource = if (cleanTags == null) MetadataSource.IMPORT else MetadataSource.MANUAL,
                     processingStatus = VideoProcessingStatus.READY
                 )
             )
@@ -229,7 +235,9 @@ class VideoManagementService(
             "no_tags" -> predicates += cb.or(cb.isNull(root.get<String>("tags")), cb.equal(cb.trim(root.get("tags")), ""))
             "no_preview" -> predicates += cb.isNull(root.get<String>("previewFileName"))
             "no_duration" -> predicates += cb.isNull(root.get<Int>("durationSec"))
-            "ai_review" -> predicates += cb.or(cb.isNull(root.get<Double>("aiConfidence")), cb.lessThan(root.get("aiConfidence"), 0.45))
+            "ai_review" -> predicates += cb.or(cb.isNull(root.get<Double>("aiConfidence")),
+                cb.lessThan(root.get("aiConfidence"), 0.45),
+                root.get<VideoAiStatus>("aiStatus").`in`(VideoAiStatus.UNKNOWN, VideoAiStatus.FAILED))
             "failed" -> predicates += cb.equal(root.get<VideoProcessingStatus>("processingStatus"), VideoProcessingStatus.FAILED)
             "quarantined" -> predicates += cb.equal(root.get<VideoStatus>("status"), VideoStatus.QUARANTINED)
         }

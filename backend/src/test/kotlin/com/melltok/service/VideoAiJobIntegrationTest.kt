@@ -4,6 +4,7 @@ import com.melltok.model.User
 import com.melltok.model.UserRole
 import com.melltok.model.Video
 import com.melltok.model.VideoAiJobStatus
+import com.melltok.model.VideoAiStatus
 import com.melltok.model.VideoAiJob
 import com.melltok.model.VideoProcessingStatus
 import com.melltok.repository.UserRepository
@@ -68,7 +69,7 @@ class VideoAiJobIntegrationTest @Autowired constructor(
 
         server.expect { request -> assertEquals("http://localhost:18090/analyze-existing", request.uri.toString()) }
             .andRespond(withSuccess(
-                """{"videos":[{"id":${video.id},"category":"technology","confidence":0.9}]}""",
+                """{"videos":[{"id":${video.id},"category":"Игры","confidence":0.9}]}""",
                 MediaType.APPLICATION_JSON
             ))
         worker.runNext()
@@ -98,7 +99,10 @@ class VideoAiJobIntegrationTest @Autowired constructor(
         assertEquals(VideoAiJobStatus.FAILED, failed.status)
         assertEquals(1, failed.attempts)
         assertEquals(null, failed.activeKey)
-        assertEquals(VideoProcessingStatus.FAILED, videos.findById(video.id!!).orElseThrow().processingStatus)
+        val stored = videos.findById(video.id!!).orElseThrow()
+        assertEquals(VideoProcessingStatus.READY, stored.processingStatus)
+        assertEquals(VideoAiStatus.FAILED, stored.aiStatus)
+        assertEquals("analysis_failed", stored.aiError)
     }
 
     @Test
@@ -116,7 +120,7 @@ class VideoAiJobIntegrationTest @Autowired constructor(
         )
         createdJobIds += stale.id
         server.expect { request -> assertEquals("http://localhost:18090/analyze-existing", request.uri.toString()) }
-            .andRespond(withSuccess("""{"videos":[{"id":${video.id}}]}""", MediaType.APPLICATION_JSON))
+            .andRespond(withSuccess("""{"videos":[{"id":${video.id},"category":"Спорт"}]}""", MediaType.APPLICATION_JSON))
 
         worker.runNext()
 

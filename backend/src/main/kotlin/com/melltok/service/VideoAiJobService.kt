@@ -6,6 +6,7 @@ import com.melltok.exception.ValidationException
 import com.melltok.exception.ConflictException
 import com.melltok.model.User
 import com.melltok.model.VideoAiJob
+import com.melltok.model.VideoAiStatus
 import com.melltok.model.VideoAiJobStatus
 import com.melltok.model.VideoStatus
 import com.melltok.repository.VideoAiJobRepository
@@ -33,16 +34,19 @@ class VideoAiJobService(
     fun enqueue(videoIds: List<Long>, reprocess: Boolean, user: User): VideoAiJobDto {
         val requestedIds = videoIds.distinct().take(100).sorted()
         if (requestedIds.isEmpty()) throw ValidationException("No videos available for AI processing")
-        val ids = videos.lockAllByIdIn(requestedIds)
+        val rows = videos.lockAllByIdIn(requestedIds)
             .filter { it.status != VideoStatus.DELETED }
-            .mapNotNull { it.id }
-            .sorted()
+        val ids = rows.mapNotNull { it.id }.sorted()
         if (ids.isEmpty()) throw ValidationException("No videos available for AI processing")
         val activeKey = fingerprint(ids, reprocess)
         jobs.findByActiveKey(activeKey)?.let { return toDto(it, user) }
         if (jobs.findAllByStatusIn(listOf(VideoAiJobStatus.QUEUED, VideoAiJobStatus.PROCESSING))
                 .any { active -> parseIds(active.videoIds).any { it in ids } }) {
             throw ConflictException("Some videos already have an active AI job")
+        }
+        rows.forEach {
+            it.aiStatus = VideoAiStatus.PENDING
+            it.aiError = null
         }
         val now = Instant.now()
         val job = jobs.save(
@@ -93,9 +97,10 @@ class VideoAiJobService(
         val job = ownedJob(claim) ?: return
         val completion = states.complete(claim.videoIds, results)
         val now = Instant.now()
-        job.status = VideoAiJobStatus.READY
+        val failure = completion.videos.firstOrNull { it.aiStatus == VideoAiStatus.FAILED }
+        job.status = if (failure == null) VideoAiJobStatus.READY else VideoAiJobStatus.FAILED
         job.updatedVideos = completion.updated
-        job.error = null
+        job.error = failure?.aiError
         job.activeKey = null
         job.leaseUntil = null
         job.completedAt = now
@@ -109,7 +114,7 @@ class VideoAiJobService(
         states.fail(claim.videoIds, error)
         val now = Instant.now()
         job.status = VideoAiJobStatus.FAILED
-        job.error = error.take(2000)
+        job.error = aiErrorCode(error) ?: "analysis_failed"
         job.activeKey = null
         job.leaseUntil = null
         job.completedAt = now
