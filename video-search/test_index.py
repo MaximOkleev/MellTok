@@ -1,3 +1,4 @@
+import base64
 import sqlite3
 import tempfile
 import unittest
@@ -5,11 +6,31 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 import numpy as np
+from PIL import Image
 from indexer import Index, rank
 from topics import PROMPTS, SCENES, Topics
 
 
 class SearchTests(unittest.TestCase):
+    @patch("indexer.sample")
+    def test_only_ambiguous_clips_request_a_three_frame_montage(self, sample):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "clip.mp4"
+            path.write_bytes(b"stub")
+            index = Index(Mock(), Path(folder))
+            index.rows[path.name] = np.ones((3, 512))
+            index.stamps[path.name] = f"4:{path.stat().st_mtime_ns}"
+            index.topics = Mock()
+            index.topics.classify.return_value = {"category": "Мемы", "margin": 0.1}
+            index.classify(path.name, include_frames=True)
+            index.topics.classify.return_value = {"category": "Другое", "margin": 0}
+            self.assertNotIn("montage", index.classify(path.name))
+            sample.assert_not_called()
+            sample.return_value = [Image.new("RGB", (100, 200), color) for color in ("red", "green", "blue")]
+            result = index.classify(path.name, include_frames=True)
+            self.assertTrue(base64.b64decode(result["montage"]).startswith(b"\xff\xd8"))
+            sample.assert_called_once_with(path)
+
     def test_best_frame_and_stable_ties(self):
         rows = [("b", np.array([[0.05], [0.35]])), ("a", np.array([[0.35]])),
                 ("c", np.array([[0.15]]))]

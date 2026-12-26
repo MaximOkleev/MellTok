@@ -1,3 +1,4 @@
+import base64
 import logging
 import sqlite3
 import time
@@ -5,7 +6,7 @@ from pathlib import Path
 from threading import Lock
 
 import numpy as np
-from encoder import sample
+from encoder import montage, sample
 from topics import Topics
 
 LOG = logging.getLogger("gunicorn.error")
@@ -51,7 +52,7 @@ class Index:
             snapshot = list(self.rows.items())
         return rank(snapshot, query)
 
-    def classify(self, name, *, fresh=False):
+    def classify(self, name, *, fresh=False, include_frames=False):
         if (not name or name.startswith(".") or Path(name).name != name or "\\" in name
                 or Path(name).suffix.lower() not in EXTENSIONS):
             return None
@@ -62,16 +63,22 @@ class Index:
             if path.is_symlink() or not path.is_file():
                 return None
             info = path.stat()
+            images = None
             if frames is None or stamp != f"{info.st_size}:{info.st_mtime_ns}":
                 if not fresh:
                     return None
                 # A new import can arrive before sync. Only the worker persists vectors.
-                frames = self.encoder.frames(sample(path))
-                if info.st_mtime_ns != path.stat().st_mtime_ns:
-                    return None
+                images = sample(path)
+                frames = self.encoder.frames(images)
+            result = self.topics.classify(frames)
+            # Only the authenticated importer needs pixels, and only on the slow path.
+            if include_frames and (result["category"] == "Другое" or result["margin"] < 0.035):
+                result["montage"] = base64.b64encode(montage(images or sample(path))).decode("ascii")
+            if info.st_mtime_ns != path.stat().st_mtime_ns:
+                return None
+            return result
         except (OSError, ValueError):
             return None
-        return self.topics.classify(frames)
 
     def sync(self, conn):
         paths = {p.name: p for p in self.folder.iterdir() if p.suffix.lower() in EXTENSIONS

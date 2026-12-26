@@ -64,8 +64,9 @@ def indexed_topic(name):
     if not VISION_URL:
         return None
     try:
-        response = requests.post(f"{VISION_URL}/topics", json={"storedFileName": name},
-                                 headers={"X-Import-Token": IMPORT_TOKEN}, timeout=(1, 5))
+        response = requests.post(f"{VISION_URL}/topics",
+                                 json={"storedFileName": name, "includeFrames": True},
+                                 headers={"X-Import-Token": IMPORT_TOKEN}, timeout=(1, 12))
         response.raise_for_status()
         data = response.json()
         if (isinstance(data, dict) and data.get("category") in CHOICES.values()
@@ -84,15 +85,17 @@ def analyze(path, duration, identity):
     health = model_health()
     if not health["available"]:
         return result(identity, error=health["error"])
-    try:
-        frames = montage(path, duration or 0)
-    except (OSError, subprocess.SubprocessError):
-        frames = None
-    if not frames:
-        return result(identity, error="FRAMES_UNAVAILABLE")
+    image = clip.get("montage") if clip else None
+    if not image or not isinstance(image, str):
+        try:
+            image = base64.b64encode(montage(path, duration or 0)).decode()
+        except (OSError, subprocess.SubprocessError):
+            image = None
+        if not image:
+            return result(identity, error="FRAMES_UNAVAILABLE")
     try:
         response = requests.post(f"{OLLAMA_URL}/api/generate", json={
-            "model": OLLAMA_MODEL, "prompt": PROMPT, "images": [base64.b64encode(frames).decode()],
+            "model": OLLAMA_MODEL, "prompt": PROMPT, "images": [image],
             "stream": False, "options": {"temperature": 0, "num_predict": 4, "num_ctx": 2048},
         }, timeout=(2, 120))
         response.raise_for_status()

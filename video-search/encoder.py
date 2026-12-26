@@ -1,5 +1,6 @@
 """Multilingual CLIP. Both towers project into the same normalized 512-D space."""
 from pathlib import Path
+from io import BytesIO
 from functools import lru_cache
 
 import av
@@ -68,3 +69,13 @@ def sample(path):
         if not frames:
             raise ValueError("No frames")
         return frames
+
+
+def montage(frames):
+    """Keep the original aspect ratio and use the exact CLIP sampling positions."""
+    sheet = Image.new("RGB", (480, 480))
+    for i, frame in enumerate((frames[0], frames[len(frames) // 2], frames[-1])):
+        sheet.paste(ImageOps.pad(frame, (160, 320)), (i * 160, 80))
+    output = BytesIO()
+    sheet.save(output, "JPEG", quality=91)
+    return output.getvalue()

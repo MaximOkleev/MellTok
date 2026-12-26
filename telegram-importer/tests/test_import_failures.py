@@ -55,6 +55,16 @@ class AnalysisTests(unittest.TestCase):
             self.assertEqual(expected, result["aiStatus"])
             self.assertEqual(expected == "FAILED", bool(result["aiError"]))
 
+    def test_model_uses_the_same_frames_as_the_index(self):
+        clip = {"category": "Другое", "margin": 0, "montage": "ZW5jb2RlZA=="}
+        with patch.object(analysis, "indexed_topic", return_value=clip), \
+                patch.object(analysis, "model_health", return_value={"available": True}), \
+                patch.object(analysis, "montage") as fallback, patch.object(analysis.requests, "post") as post:
+            post.return_value.json.return_value = {"response": "B"}
+            self.assertEqual("Игры", analysis.analyze(Path("a.mp4"), 2, 1)["category"])
+            self.assertEqual([clip["montage"]], post.call_args.kwargs["json"]["images"])
+            fallback.assert_not_called()
+
 
 class ReprocessTests(unittest.TestCase):
     def test_reprocess_generates_fresh_media_names_every_time(self):

@@ -54,7 +54,7 @@ def topics():
     current = index
     if current is None:
         abort(503)
-    result = current.classify(name, fresh=True)
+    result = current.classify(name, fresh=True, include_frames=body.get("includeFrames") is True)
     if result is None:
         abort(404)
     return jsonify(result)
