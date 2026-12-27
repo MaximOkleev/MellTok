@@ -1,0 +1,65 @@
+# Isolated workspace for a checkout or ZIP. No production volumes, .env or Telegram session.
+name: melltok-dev
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: melltok
+      POSTGRES_USER: melltok
+      POSTGRES_PASSWORD: ${DEV_DB_PASSWORD:?Run scripts/dev.py}
+    volumes:
+      - db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "melltok", "-d", "melltok"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+  backend:
+    build: ./backend
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/melltok
+      SPRING_DATASOURCE_USERNAME: melltok
+      SPRING_DATASOURCE_PASSWORD: ${DEV_DB_PASSWORD}
+      JWT_SECRET: ${DEV_JWT_SECRET:?Run scripts/dev.py}
+      IMPORT_TOKEN: ${DEV_IMPORT_TOKEN:?Run scripts/dev.py}
+      ADMIN_USERNAME: dev-admin
+      ADMIN_PASSWORD: ${DEV_ADMIN_PASSWORD:?Set a local development password}
+      VIDEO_DIR: /videos
+      APP_COOKIE_SECURE: "${DEV_HTTPS:-false}"
+      FRONTEND_ORIGIN: "${DEV_ORIGIN:?Run scripts/dev.py}"
+      SEARCH_VISION_URL: "${DEV_VISION_URL:-}"
+    volumes:
+      - media:/videos
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/actuator/health | grep -q UP"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+  web:
+    build: ./web
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:15173:80"
+  video-search:
+    profiles: [ai]
+    build: ./video-search
+    environment:
+      IMPORT_TOKEN: ${DEV_IMPORT_TOKEN}
+    volumes:
+      - media:/videos:ro
+      - models:/models
+      - search:/index
+    cpus: 2
+    mem_limit: 3g
+
+volumes:
+  db:
+  media:
+  models:
+  search:
