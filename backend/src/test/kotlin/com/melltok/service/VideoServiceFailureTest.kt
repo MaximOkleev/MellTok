@@ -50,7 +50,7 @@ class VideoServiceFailureTest {
     )
 
     private fun upload(service: VideoManagementService, category: String? = null) = service.upload(
-        MockMultipartFile("file", "clip.mp4", "video/mp4", byteArrayOf(1, 2, 3)),
+        MockMultipartFile("file", "clip.mp4", "video/mp4", byteArrayOf(0, 0, 0, 20) + "ftypisom".toByteArray()),
         null, category, null, user
     )
 
@@ -79,6 +79,24 @@ class VideoServiceFailureTest {
     @Test
     fun `invalid metadata is rejected before writing media`() {
         assertThrows(ValidationException::class.java) { upload(service(), "not-a-category") }
+        assertTrue(mediaFiles().isEmpty())
+        verifyNoInteractions(videos)
+    }
+
+    @Test
+    fun `manual uploads require a matching video container before storage`() {
+        val mp4 = byteArrayOf(0, 0, 0, 20) + "ftypisom".toByteArray()
+        val ebml = byteArrayOf(0x1a, 0x45, 0xdf.toByte(), 0xa3.toByte()) + ByteArray(8)
+        val avi = "RIFF0000AVI ".toByteArray()
+        for ((filename, data) in listOf("clip.MP4" to mp4, "clip.mov" to mp4, "clip.m4v" to mp4,
+            "clip.mkv" to ebml, "clip.webm" to ebml, "clip.avi" to avi)) {
+            validateVideoUpload(MockMultipartFile("file", filename, "application/octet-stream", data))
+        }
+        for ((filename, data) in listOf("clip.txt" to mp4, "clip.webm" to mp4, "clip.mp4" to avi,
+            "clip.mp4" to ByteArray(3), "clip" to mp4)) {
+            val file = MockMultipartFile("file", filename, "video/mp4", data)
+            assertThrows(ValidationException::class.java) { service().upload(file, null, null, null, user) }
+        }
         assertTrue(mediaFiles().isEmpty())
         verifyNoInteractions(videos)
     }

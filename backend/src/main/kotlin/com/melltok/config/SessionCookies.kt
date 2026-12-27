@@ -37,7 +37,10 @@ class SessionCookies(
         val jwt = request.cookies?.firstOrNull { it.name == SESSION }?.value?.takeIf { it.isNotBlank() }
         val origin = request.getHeader(HttpHeaders.ORIGIN)
         val authRoute = request.requestURI.startsWith("/api/auth/")
-        if (authRoute || jwt != null) response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store")
+        val explicit = request.getHeader(HttpHeaders.AUTHORIZATION)
+        if (authRoute || jwt != null || explicit != null || request.requestURI.startsWith("/api/admin/")) {
+            response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store")
+        }
         // A non-simple header requires CORS preflight. Also protect sign-in before a cookie exists.
         if (request.method !in setOf("GET", "HEAD", "OPTIONS") &&
             (jwt != null || origin != null || (authRoute && request.method == "POST")) &&
@@ -45,9 +48,8 @@ class SessionCookies(
             response.sendError(HttpServletResponse.SC_FORBIDDEN)
             return
         }
-        val explicit = request.getHeader(HttpHeaders.AUTHORIZATION)
-        // A logout must never revoke one credential but clear another account's cookie.
-        if (authRoute && jwt != null && explicit != null && explicit != "Bearer $jwt") {
+        // Only one identity may be presented, including on non-auth API routes.
+        if (jwt != null && explicit != null && explicit != "Bearer $jwt") {
             response.sendError(HttpServletResponse.SC_UNAUTHORIZED)
             return
         }

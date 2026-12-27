@@ -62,13 +62,13 @@ class AuthService(
 
     @PostConstruct
     fun validateConfigurationAndBootstrapAdmin() {
-        require(jwtSecret.length >= 32) { "JWT_SECRET must contain at least 32 characters" }
+        require(jwtSecret.trim().length >= 32) { "JWT_SECRET must contain at least 32 characters" }
         require(tokenTtlSeconds in 300..2_592_000) { "JWT_TTL_SECONDS must be between 5 minutes and 30 days" }
 
         val username = adminUsername.trim()
         if (username.isBlank() && adminPassword.isBlank()) return
         require(username.length in 3..50) { "ADMIN_USERNAME must contain 3-50 characters" }
-        require(adminPassword.length >= 12) { "ADMIN_PASSWORD must contain at least 12 characters" }
+        require(adminPassword.trim().length >= 12) { "ADMIN_PASSWORD must contain at least 12 characters" }
         validatePasswordBytes(adminPassword)
 
         if (!userRepository.existsByUsername(username)) {
@@ -240,8 +240,13 @@ class AuthService(
         entityManager.refresh(user, LockModeType.PESSIMISTIC_WRITE)
         val newRole = runCatching { UserRole.valueOf(role.uppercase()) }
             .getOrElse { throw ValidationException("Unknown role") }
+        if (user.role == newRole) return toAdminDto(user)
         if (newRole != UserRole.ADMIN) protectLastAdmin(user)
         user.role = newRole
+        // A privilege change requires fresh sign-in on every device. Revoking the
+        // sessions also retires the short-lived media grants bound to them.
+        user.tokenVersion += 1
+        sessions.revokeAll(user.id)
         return toAdminDto(userRepository.save(user))
     }
 

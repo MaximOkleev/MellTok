@@ -28,7 +28,7 @@ export function EditorTab({
             <input
                 className="upload-native-input"
                 type="file"
-                accept="video/*"
+                accept=".mp4,.mov,.webm,.mkv,.avi,.m4v"
                 onChange={(event) => setUploadFile(event.target.files?.[0] ?? null)}
             />
 
@@ -39,7 +39,7 @@ export function EditorTab({
         <small>
           {uploadFile
               ? `${(uploadFile.size / 1024 / 1024).toFixed(1)} МБ`
-              : 'Нажмите, чтобы выбрать файл'}
+              : 'MP4, MOV, WebM, MKV, AVI или M4V'}
         </small>
       </span>
 

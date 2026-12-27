@@ -17,6 +17,10 @@ import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.delete
+import org.springframework.test.web.servlet.get
+import org.springframework.test.web.servlet.post
+import org.springframework.http.MediaType
+import jakarta.servlet.http.Cookie
 import java.time.Instant
 import java.util.UUID
 import java.util.Base64
@@ -122,6 +126,56 @@ class AuthSecurityIntegrationTest @Autowired constructor(
         assertThrows(UnauthorizedException::class.java) { auth.requireUser(first) }
         oldLogin?.let { token -> assertThrows(UnauthorizedException::class.java) { auth.requireUser("Bearer $token") } }
         assertTrue(auth.listSessions("Bearer $newLogin").single().current)
+    }
+
+    @Test
+    fun `role changes require fresh login on every device and leave other accounts alone`() {
+        val (_, admin) = account("role-owner", true)
+        val (id, first) = account("role-target")
+        val second = "Bearer ${auth.login("role-target", "old-password-123").token}"
+        auth.updateUserRole(admin, id, "USER")
+        assertEquals(id, auth.requireUser(first).id)
+        auth.updateUserRole(admin, id, "ADMIN")
+        for (old in listOf(first, second)) {
+            assertThrows(UnauthorizedException::class.java) { auth.requireUser(old) }
+        }
+        val promoted = "Bearer ${auth.login("role-target", "old-password-123").token}"
+        assertEquals(id, auth.requireAdmin(promoted).id)
+        auth.updateUserRole(admin, id, "USER")
+        assertThrows(UnauthorizedException::class.java) { auth.requireUser(promoted) }
+        assertTrue(sessions.findByAccountIdAndExpiresAtAfterOrderByCreatedAtDesc(id, Instant.now()).isEmpty())
+        assertEquals("role-owner", auth.requireAdmin(admin).username)
+    }
+
+    @Test
+    fun `private API calls reject conflicting identities and disable caching`() {
+        val (_, first) = account("header-first")
+        val (_, second) = account("cookie-second")
+        mvc.get("/api/videos/favorites") {
+            header("Authorization", first)
+            cookie(Cookie("melltok_session", second.removePrefix("Bearer ")))
+        }.andExpect {
+            status { isUnauthorized() }
+            header { string("Cache-Control", "no-store") }
+        }
+        mvc.get("/api/videos/favorites") {
+            header("Authorization", first)
+        }.andExpect {
+            status { isOk() }
+            header { string("Cache-Control", "no-store") }
+        }
+    }
+
+    @Test
+    fun `manual upload authorizes before resolving the required file part`() {
+        val (_, ordinary) = account("upload-member")
+        mvc.post("/api/admin/videos/upload") {
+            contentType = MediaType.MULTIPART_FORM_DATA
+        }.andExpect { status { isUnauthorized() } }
+        mvc.post("/api/admin/videos/upload") {
+            header("Authorization", ordinary)
+            contentType = MediaType.MULTIPART_FORM_DATA
+        }.andExpect { status { isForbidden() } }
     }
 
     @Test

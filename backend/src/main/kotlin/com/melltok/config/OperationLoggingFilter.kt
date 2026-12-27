@@ -8,6 +8,7 @@ import org.slf4j.LoggerFactory
 import org.slf4j.MDC
 import org.springframework.stereotype.Component
 import org.springframework.web.filter.OncePerRequestFilter
+import org.springframework.web.servlet.HandlerMapping
 import java.util.UUID
 
 @Component
@@ -15,6 +16,7 @@ class OperationLoggingFilter(
     private val registry: MeterRegistry
 ) : OncePerRequestFilter() {
     private val log = LoggerFactory.getLogger(javaClass)
+    private val validId = Regex("[A-Za-z0-9._-]{1,64}")
 
     override fun doFilterInternal(
         request: HttpServletRequest,
@@ -22,7 +24,7 @@ class OperationLoggingFilter(
         filterChain: FilterChain
     ) {
         val started = System.nanoTime()
-        val correlationId = request.getHeader("X-Correlation-ID")?.takeIf { it.isNotBlank() }
+        val correlationId = request.getHeader("X-Correlation-ID")?.takeIf(validId::matches)
             ?: UUID.randomUUID().toString()
         MDC.put("correlationId", correlationId)
         response.setHeader("X-Correlation-ID", correlationId)
@@ -43,7 +45,7 @@ class OperationLoggingFilter(
             log.info(
                 "operation=http_request method={} endpoint={} status={} durationMs={} client={} userId={} videoId={} correlationId={}",
                 request.method,
-                request.requestURI,
+                request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE) ?: "unmatched",
                 response.status,
                 durationMs,
                 request.remoteAddr,

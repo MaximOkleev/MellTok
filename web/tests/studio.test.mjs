@@ -18,6 +18,7 @@ test('disk reserve and quota pauses are separate from an import failure', () => 
 })
 
 test('manual upload capacity errors include a way to retry', () => {
+  assert.match(userMessageForApiError(new ApiError(413, 'PAYLOAD_TOO_LARGE', 'nginx')), /лимит загрузки/)
   const status = code => userMessageForApiError(new ApiError(507, code, 'technical reason'))
   assert.match(status('STORAGE_QUOTA'), /лимит.*повторите/)
   assert.match(status('STORAGE_DISK_RESERVE'), /резерв.*повторите/)

@@ -150,9 +150,17 @@ export function useModeration({
 
   async function updateUserRole(userId: number, role: Role): Promise<void> {
     if (!auth?.sessionKey || auth.role !== 'ADMIN') return
+    const target = adminUsers.find(user => user.id === userId)
+    if (!target || target.role === role) return
+    if (!window.confirm(`Изменить роль ${target.username} на ${role}? Все сеансы этого пользователя завершатся.`)) return
 
     try {
       const updated = await updateUserRoleRequest(auth.sessionKey, userId, role) as AdminUser
+      if (sessionKeyRef.current !== auth.sessionKey) return
+      if (updated.id === auth.id) {
+        logout()
+        return
+      }
       setAdminUsers((current) =>
           current.map((user) => (user.id === updated.id ? updated : user))
       )

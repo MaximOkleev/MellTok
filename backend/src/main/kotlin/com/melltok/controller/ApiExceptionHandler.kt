@@ -12,6 +12,9 @@ import org.springframework.http.converter.HttpMessageNotReadableException
 import org.springframework.web.bind.MethodArgumentNotValidException
 import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.RestControllerAdvice
+import org.springframework.web.multipart.MaxUploadSizeExceededException
+import org.springframework.web.multipart.MultipartException
+import org.springframework.web.servlet.HandlerMapping
 import java.time.Instant
 
 data class ApiErrorResponse(
@@ -44,8 +47,16 @@ class ApiExceptionHandler {
     @ExceptionHandler(NotFoundException::class)
     fun notFound(e: NotFoundException, request: HttpServletRequest) = response(HttpStatus.NOT_FOUND, e, request)
 
-    @ExceptionHandler(ConflictException::class, DataIntegrityViolationException::class)
+    @ExceptionHandler(ConflictException::class)
     fun conflict(e: Exception, request: HttpServletRequest) = response(HttpStatus.CONFLICT, e, request)
+
+    @ExceptionHandler(DataIntegrityViolationException::class)
+    fun databaseConflict(e: DataIntegrityViolationException, request: HttpServletRequest) =
+        response(HttpStatus.CONFLICT, e, request, "Конфликт данных")
+
+    @ExceptionHandler(MaxUploadSizeExceededException::class)
+    fun uploadTooLarge(e: MaxUploadSizeExceededException, request: HttpServletRequest) =
+        response(HttpStatus.PAYLOAD_TOO_LARGE, e, request, "Файл превышает лимит загрузки")
 
     @ExceptionHandler(TooManyRequestsException::class)
     fun tooManyRequests(e: TooManyRequestsException, request: HttpServletRequest) =
@@ -56,6 +67,7 @@ class ApiExceptionHandler {
         IllegalArgumentException::class,
         MethodArgumentNotValidException::class,
         ConstraintViolationException::class,
+        MultipartException::class,
         HttpMessageNotReadableException::class
     )
     fun badRequest(e: Exception, request: HttpServletRequest): ResponseEntity<ApiErrorResponse> {
@@ -74,15 +86,19 @@ class ApiExceptionHandler {
                 details = details
             )
         }
-        return response(HttpStatus.BAD_REQUEST, e, request, e.message ?: "Invalid request", "BAD_REQUEST")
+        // Preserve domain feedback, never serialize parser messages or rejected values.
+        val message = (e as? ValidationException)?.message ?: "Переданы некорректные данные"
+        return response(HttpStatus.BAD_REQUEST, e, request, message, "BAD_REQUEST")
     }
 
     @ExceptionHandler(ExternalServiceException::class)
-    fun upstream(e: ExternalServiceException, request: HttpServletRequest) = response(HttpStatus.BAD_GATEWAY, e, request)
+    fun upstream(e: ExternalServiceException, request: HttpServletRequest) =
+        response(HttpStatus.BAD_GATEWAY, e, request, "Внешний сервис временно недоступен")
 
     @ExceptionHandler(Exception::class)
     fun unexpected(e: Exception, request: HttpServletRequest): ResponseEntity<ApiErrorResponse> {
-        log.error("operation=api_error path={} exception={}", request.requestURI, e.javaClass.simpleName, e)
+        log.error("operation=api_error endpoint={} exception={}",
+            request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE) ?: "unmatched", e.javaClass.simpleName)
         return response(HttpStatus.INTERNAL_SERVER_ERROR, e, request, "Unexpected server error")
     }
 
