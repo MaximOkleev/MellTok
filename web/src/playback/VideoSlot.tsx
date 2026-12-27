@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type RefObject, type Vide
 import type { VideoDto } from '../api/video-api'
 import { mediaUrl } from '../site/video'
 import { hasHeadroom, preloadMode, releaseVideo, type Connection, type PreloadMode } from './preload'
+import { attachRecovery } from './recovery'
 
 type PlayerRef = RefObject<HTMLVideoElement | null>
 
@@ -38,11 +39,12 @@ export function useVideoWindow(videos: VideoDto[], index: number, player: Player
     }
     const refresh = () => { stop(); check() }
     const monitor = () => {
+      // Seeking within a buffered range must not evict an already warm neighbour.
       if (started && !hasHeadroom(node) && !node.ended) stop()
       else check()
     }
-    const events = ['playing', 'canplay', 'progress', 'timeupdate', 'ratechange']
-    const interruptions = ['waiting', 'seeking', 'error', 'emptied']
+    const events = ['playing', 'canplay', 'progress', 'timeupdate', 'ratechange', 'seeked', 'waiting']
+    const interruptions = ['error', 'emptied']
     events.forEach(name => node.addEventListener(name, monitor))
     interruptions.forEach(name => node.addEventListener(name, stop))
     document.addEventListener('visibilitychange', refresh)
@@ -73,13 +75,18 @@ type SlotProps = VideoHTMLAttributes<HTMLVideoElement> & {
   video: VideoDto
   active: boolean
   player: PlayerRef
-  onReady: (node: HTMLVideoElement) => void
+  blocked: boolean
+  onUnavailable: (failed: boolean) => void
+  onReady: (node: HTMLVideoElement, recovered: boolean) => void
 }
 
 // A slot stays keyed by video ID during promotion. Never reassign its src or
 // call load() on a normal handoff: the browser can play the existing buffer.
-export function VideoSlot({ video, active, player, preload, onReady, ...props }: SlotProps) {
+export function VideoSlot({ video, active, player, preload, blocked, onUnavailable, onReady, ...props }: SlotProps) {
   const ref = useRef<HTMLVideoElement>(null)
+  const recovery = useRef<ReturnType<typeof attachRecovery> | null>(null)
+  const blockedRef = useRef(blocked)
+  useLayoutEffect(() => { blockedRef.current = blocked }, [blocked])
   useLayoutEffect(() => {
     const node = ref.current!
     return () => releaseVideo(node)
@@ -88,14 +95,18 @@ export function VideoSlot({ video, active, player, preload, onReady, ...props }:
     const node = ref.current!
     if (!active) return
     player.current = node
+    recovery.current = attachRecovery(node, () => blockedRef.current, onUnavailable)
+    onUnavailable(false)
     if (node.error) node.load()
-    else if (node.readyState >= 1) onReady(node)
+    else if (node.readyState >= 1) onReady(node, false)
     return () => {
+      recovery.current?.dispose()
+      recovery.current = null
       if (player.current === node) player.current = null
     }
   }, [active, player])
 
   return <video {...(active ? props : { hidden: true, muted: true, tabIndex: -1 })}
     ref={ref} playsInline preload={preload} src={mediaUrl(video.url)}
-    onLoadedMetadata={active ? event => onReady(event.currentTarget) : undefined}/>
+    onLoadedMetadata={active ? event => onReady(event.currentTarget, recovery.current?.restore() ?? false) : undefined}/>
 }

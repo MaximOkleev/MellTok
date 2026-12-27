@@ -69,6 +69,26 @@ class SearchIntegrationTest @Autowired constructor(
     }
 
     @Test
+    fun `tags are literal complete tokens with stable totals and ordering`() {
+        val tags = listOf("спорт", "киберспорт", " Игры ,  СпОрТ , зима", "тег_1%,load", "тегA1z",
+            "x, спорт", "o'hara", "зимний спорт", null)
+        val rows = tags.map { tag -> video().also { it.tags = tag } }
+        videos.flush()
+        fun page(n: Int) = videoQuery.search("", null, " СПОРТ ", "latest", n, 2, null)
+        val pages = listOf(page(0), page(1))
+        val expected = listOf(rows[5].id, rows[2].id, rows[0].id)
+        assertEquals(expected, pages.flatMap { it.items }.map { it.id })
+        assertEquals(listOf(3L, 3L), pages.map { it.totalElements })
+        assertEquals(listOf(true, false), pages.map { it.hasMore })
+        fun find(tag: String) = videoQuery.byTag(tag, 20, null).map { it.id }
+        assertEquals(expected, find("спорт"))
+        assertEquals(listOf(rows[3].id), find("тег_1%"))
+        assertEquals(listOf(rows[6].id), find("o'hara"))
+        assertTrue(find("тег%").isEmpty())
+        assertTrue(find("игры,спорт").isEmpty())
+    }
+
+    @Test
     fun `rating uses all signals globally before paging with stable ties`() {
         val viewer = user("rating-viewer")
         val favorite = video(views = 1) // 6

@@ -78,7 +78,7 @@ export function App() {
   } = feed
   const playback = usePlayback({
     auth, setVideos, setMessage, setError, shortsMode, setShortsFullscreen, videoRef,
-    selectedVideoRef, sessionKeyRef, feedModeRef, shortsModeRef
+    selectedVideoRef, sessionKeyRef, feedModeRef
   })
   const { networkStatus, setNetworkStatus, flushCurrentVideo } = playback
   const { form, askLogin, closeDialog } = useAccountForm({
@@ -499,12 +499,12 @@ export function App() {
                 busy={busy} shortsFullscreen={shortsFullscreen} shortsPausedByUser={shortsPausedByUser}
                 setShortsPausedByUser={setShortsPausedByUser} videoRef={videoRef} share={share} restoreTime={restoreTime}
                 navigate={navigate} emptyView={emptyView} playback={playback} actions={actions}
-                pausedByOverlay={!!dialog || showReportDialog || studioOpen} feed={feed}
+                pausedByOverlay={playerDisabled || showReportDialog} feed={feed}
               />
             ) : selectedVideo ? <>
               <WatchVideo
                 cinema={cinema} setCinema={setCinema} autoNext={autoNext} videoRef={videoRef} restoreTime={restoreTime}
-                goForward={goForward} playback={playback} feed={feed}
+                goForward={goForward} playback={playback} feed={feed} pausedByOverlay={playerDisabled || showReportDialog}
               />
               <Details collect={collect} key={'details'+selectedVideo.id} video={selectedVideo} mode={feedMode} admin={auth?.role==='ADMIN'}
                 like={()=>void likeSelected()} save={()=>void favoriteSelected()} share={share} hide={()=>void notInterestedSelected()}

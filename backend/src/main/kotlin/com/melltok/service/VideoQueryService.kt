@@ -27,7 +27,7 @@ class VideoQueryService(
         val safePage = page.coerceAtLeast(0)
         val safeSize = size.coerceIn(1, 50)
         val relevance = cleanQuery.isNotEmpty() && sort.equals("relevance", true)
-        val filtered = publicSpecification("", category, tag).and(searchVisibilityAndRating(user, sort))
+        val filtered = publicSpecification(category, tag).and(searchVisibilityAndRating(user, sort))
         val specification = if (cleanQuery.isEmpty()) filtered else
             filtered.and(contentMatches(cleanQuery, contentSearch.matches(cleanQuery), relevance))
         val order = if (relevance || sort.equals("rating", true)) Sort.unsorted() else searchSort(sort)
@@ -51,7 +51,7 @@ class VideoQueryService(
 
     fun latest(limit: Int, user: User?, afterId: Long? = null): List<VideoDto> {
         val safe = safeLimit(limit, 50)
-        val visible = publicSpecification("", null, null).and(searchVisibilityAndRating(user, "latest"))
+        val visible = publicSpecification(null, null).and(searchVisibilityAndRating(user, "latest"))
         val candidates = if (afterId == null) visible else visible.and { root, _, cb ->
             cb.lessThan(root.get<Long>("id"), afterId)
         }
@@ -67,7 +67,7 @@ class VideoQueryService(
     }).and(Sort.by(Sort.Direction.DESC, "id"))
 
     fun feed(limit: Int, user: User?): List<VideoDto> {
-        val spec = publicSpecification("", null, null).and(searchVisibilityAndRating(user, "latest"))
+        val spec = publicSpecification(null, null).and(searchVisibilityAndRating(user, "latest"))
         return mapper.toDtos(videos.sample(spec, safeLimit(limit, 50)), user)
     }
 
@@ -81,7 +81,7 @@ class VideoQueryService(
         recent(null, tag, limit, user)
 
     private fun recent(category: String?, tag: String?, limit: Int, user: User?): List<VideoDto> {
-        val visible = publicSpecification("", category, tag).and(searchVisibilityAndRating(user, "latest"))
+        val visible = publicSpecification(category, tag).and(searchVisibilityAndRating(user, "latest"))
         val selected = videos.findBy<Video, List<Video>>(visible) {
             it.sortBy(searchSort("latest")).limit(safeLimit(limit, 50)).all()
         }

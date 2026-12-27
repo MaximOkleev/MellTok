@@ -112,6 +112,28 @@ def login(username, password, register=False):
     return client
 
 
+def check_analytics():
+    admin = login("smoke-admin", os.environ["VERIFY_ADMIN_PASSWORD"])
+
+    def get(path, **params):
+        response = admin.get(BASE + path, params=params, timeout=15)
+        response.raise_for_status()
+        return response.json()
+
+    for tag in ("СПОРТ", "тег_1%"):
+        page = get("videos/search", tag=tag, sort="rating")
+        assert page["total"] == 1 and page["items"][0]["id"] == 1
+        assert [x["id"] for x in get("videos/tag", tag=tag)] == [1]
+    stats = get("admin/stats")
+    assert stats["videos"] == 250 and stats["favorites"] == 2 and stats["views"] == 1
+    assert stats["sessions"] == {"sessions": 1, "videosPerSession": 2, "averageDurationSec": 600}
+    assert stats["topByRating"][0]["rating"] == 14
+    control = next(row for row in get("admin/stats/categories") if row["name"] == "Контроль")
+    assert control["videos"] == 1 and control["favorites"] == 2 and control["averageRating"] == 14
+    assert control["averageProgressPercent"] == 40
+    print("PostgreSQL: literal tags, rating, watched time, distinct counts and session gaps passed")
+
+
 def check_sessions():
     auth = BASE + "auth/"
     pw = "Test1!" + secrets.token_hex(12)
@@ -188,5 +210,7 @@ elif sys.argv[1] == "capacity":
     asyncio.run(check_capacity())
 elif sys.argv[1] == "interests":
     check_interests()
+elif sys.argv[1] == "analytics":
+    check_analytics()
 else:
     check_feed()

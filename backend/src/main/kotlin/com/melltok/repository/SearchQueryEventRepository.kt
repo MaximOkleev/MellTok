@@ -1,6 +1,7 @@
 package com.melltok.repository
 
 import com.melltok.model.SearchQueryEvent
+import org.springframework.data.domain.Pageable
 import org.springframework.data.jpa.repository.JpaRepository
 import org.springframework.data.jpa.repository.Query
 import org.springframework.data.repository.query.Param
@@ -17,8 +18,8 @@ interface SearchQueryEventRepository : JpaRepository<SearchQueryEvent, Long> {
         from SearchQueryEvent q
         where q.searchedAt >= :since and q.resultCount = 0 and q.query <> ''
         group by q.query
-        order by count(q) desc
+        order by count(q) desc, q.query
         """
     )
-    fun topZeroResultQueries(@Param("since") since: Instant): List<StatCountProjection>
+    fun topZeroResultQueries(@Param("since") since: Instant, pageable: Pageable): List<StatCountProjection>
 }

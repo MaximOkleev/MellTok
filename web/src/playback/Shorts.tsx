@@ -1,9 +1,10 @@
-import React, { useEffect, useRef, type ReactNode, type RefObject } from 'react'
+import React, { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import {
   ListVideo, Bookmark, ChevronLeft, ChevronRight, Flag, Heart, Maximize, Minimize, Pause, Play, Share2,
   ThumbsDown
 } from 'lucide-react'
 import { useVideoWindow, VideoSlot } from './VideoSlot'
+import { retryMedia } from './recovery'
 import { AppleButton } from '../ui/Appearance'
 import { PlayLens, useGlass } from '../ui/Glass'
 import { minimumWatchSeconds } from '../api/playback-tracker'
@@ -39,7 +40,7 @@ export function Shorts({
     selectedIndex, loadMore, moveShort, hasNext
   } = feed
   const {
-    playerSettingsRef, playbackRate, suppressShortsPauseRef, pausedByVisibilityRef,
+    playerSettingsRef, playbackRate, suppressShortsPauseRef,
     saveVideoProgress, clearPlaybackTracking, beginPlaybackTracking, trackPlayback,
     resetPlaybackAfterSeek, rememberVolume, openFullscreen
   } = playback
@@ -47,6 +48,7 @@ export function Shorts({
     likeSelected, favoriteSelected, notInterestedSelected, openReport
   } = actions
   const slots = useVideoWindow(videos, selectedIndex, videoRef)
+  const [unavailable, setUnavailable] = useState(false)
   const shortsWheelAtRef = useRef(0)
   const shortsTouchStartRef = useRef<number | null>(null)
 
@@ -91,7 +93,8 @@ export function Shorts({
   function toggleShortPlayback() {
     const player=videoRef.current
     if (!player) return
-    if (player.paused) {
+    if (unavailable) retryMedia(player)
+    else if (player.paused && (!player.error || shortsPausedByUser)) {
       void player.play().catch(()=>{if(videoRef.current===player) setShortsPausedByUser(true)})
     } else {
       setShortsPausedByUser(true)
@@ -120,14 +123,16 @@ export function Shorts({
                     >
                       <VideoSlot
                           video={video} active={isActive} player={videoRef} preload={preload}
+                          blocked={pausedByOverlay || shortsPausedByUser}
+                          onUnavailable={setUnavailable}
                           poster={video.previewUrl ? mediaUrl(video.previewUrl) : undefined}
                           className="shorts-video"
                           controls
                           muted={playerSettingsRef.current.muted}
                           onVolumeChange={event => rememberVolume(event.currentTarget)}
-                          onReady={node => {
+                          onReady={(node, recovered) => {
                             const duration = Number.isFinite(node.duration) ? Math.round(node.duration) : video.durationSec || 0
-                            restoreTime(node, video.id)
+                            if (!recovered) restoreTime(node, video.id)
                             node.playbackRate = playbackRate
                             if (duration > 0 && duration !== video.durationSec) {
                               setLocalDurations(current => current[video.id] === duration
@@ -163,9 +168,8 @@ export function Shorts({
                             trackPlayback(video.id, event.currentTarget)
                             if (suppressShortsPauseRef.current) {
                               suppressShortsPauseRef.current = false
-                            } else if (pausedByVisibilityRef.current) {
-                              // Visibility handling resumes playback without marking a user pause.
-                            } else if (!event.currentTarget.ended) {
+                            } else if (!document.hidden && !pausedByOverlay && event.currentTarget.paused &&
+                                !event.currentTarget.error && event.currentTarget.readyState > 0 && !event.currentTarget.ended) {
                               setShortsPausedByUser(true)
                             }
                             clearPlaybackTracking(video.id)
@@ -186,7 +190,10 @@ export function Shorts({
               })}
             </div>
 
-            {shortsPausedByUser && <PlayLens key={selectedVideo.id} shorts resume={toggleShortPlayback}/>}
+            {unavailable ? <div className="player-problem" role="alert">
+              Видео временно недоступно
+              <button className="soft" type="button" onClick={() => retryMedia(videoRef.current)}>Повторить</button>
+            </div> : shortsPausedByUser && <PlayLens key={selectedVideo.id} shorts resume={toggleShortPlayback}/>}
             <div className="shorts-side-actions">
               {canShare(selectedVideo)&&<AppleButton onClick={share} aria-label="Поделиться"><Share2/><span>Ссылка</span></AppleButton>}
               <AppleButton

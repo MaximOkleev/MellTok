@@ -35,6 +35,9 @@ internal object RecommendationMixer {
         weights: Map<Pair<PreferenceType, String>, Double>, liked: List<Video>,
         skipped: Set<Long>, quality: Map<Long, Double>, selected: Set<String> = emptySet()
     ): List<Pick> {
+        // Each pool can be read in a different persistence context. Canonicalize
+        // repeated ids before looking up signals keyed by the candidate instance.
+        val byId = candidates.associateBy { it.id }
         val topics = candidates.associateWith(::Topics)
         val seeds = liked.map(::Topics)
         val likedIds = liked.map { it.id }.toSet()
@@ -68,8 +71,8 @@ internal object RecommendationMixer {
             Source.INTEREST to (featured + explicit + interests).distinctBy { it.id },
             Source.SIMILAR to ranked(similarity),
             Source.POPULAR to popular,
-            Source.RECENT to recent,
-            Source.DISCOVERY to random.sortedBy { affinity.getValue(it) > 0 || similarity.getValue(it) > 0 }
+            Source.RECENT to recent.mapNotNull { byId[it.id] },
+            Source.DISCOVERY to random.mapNotNull { byId[it.id] }.sortedBy { affinity.getValue(it) > 0 || similarity.getValue(it) > 0 }
         )
         val pattern = if (pools.getValue(Source.INTEREST).isEmpty() && pools.getValue(Source.SIMILAR).isEmpty()) cold else regular
         val picks = mutableListOf<Pick>()

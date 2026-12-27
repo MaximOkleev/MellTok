@@ -30,7 +30,7 @@ class VideoRecommendationService(
 ) {
     // The original endpoint remains available to clients using a short exclusion list.
     fun recommended(limit: Int, user: User, excludeIds: Set<Long> = emptySet()): List<VideoDto> =
-        mapper.toDtos(rankRecommendations(user, safeLimit(limit, 50), null, excludeIds).first, user)
+        rankRecommendations(user, safeLimit(limit, 50), null, excludeIds).let { mapper.toDtos(it.videos, user, it.scores) }
 
     @Transactional
     fun recommendationPage(user: User, sessionId: UUID?, page: Int): RecommendationPageDto {
@@ -45,11 +45,11 @@ class VideoRecommendationService(
                 return RecommendationPageDto(items, session, page, issued.first().hasMore)
             }
         }
-        val (selected, more) = rankRecommendations(user, limit, session, emptySet())
+        val (selected, more, signals) = rankRecommendations(user, limit, session, emptySet())
         deliveries.saveAll(selected.map { RecommendationDelivery(
             userId = user.id, sessionId = session, pageNumber = page, videoId = requireNotNull(it.id), hasMore = more
         ) })
-        return RecommendationPageDto(mapper.toDtos(selected, user), session, page, more)
+        return RecommendationPageDto(mapper.toDtos(selected, user, signals), session, page, more)
     }
 
     @Scheduled(fixedDelay = 3_600_000)
@@ -58,7 +58,9 @@ class VideoRecommendationService(
         deliveries.expire(Instant.now().minus(1, ChronoUnit.DAYS))
     }
 
-    private fun rankRecommendations(user: User, limit: Int, session: UUID?, excludeIds: Set<Long>): Pair<List<Video>, Boolean> {
+    private data class RankedPage(val videos: List<Video>, val more: Boolean, val scores: Map<Long, VideoQualitySignals>)
+
+    private fun rankRecommendations(user: User, limit: Int, session: UUID?, excludeIds: Set<Long>): RankedPage {
         val started = System.nanoTime()
         val profile = preferences.recommendationProfile(user.id, hidden.findAllByUserId(user.id))
         val weights = profile.weights
@@ -74,7 +76,7 @@ class VideoRecommendationService(
             liked.flatMap(::videoTags).mapNotNull(MetadataNormalizer::interestKey)).distinct().take(12)
 
         // Apply exclusions before limiting every candidate pool, including the long tail.
-        val allowed = publicSpecification("", null, null).and(searchVisibilityAndRating(user, "latest"))
+        val allowed = publicSpecification(null, null).and(searchVisibilityAndRating(user, "latest"))
             .and { root, query, cb ->
                 requireNotNull(query)
                 val id = root.get<Long>("id")
@@ -123,7 +125,8 @@ class VideoRecommendationService(
         val recent = videos.findBy<Video, List<Video>>(eligible) { it.sortBy(Sort.by(Sort.Direction.DESC, "id")).limit(poolSize / 2).all() }
         val random = videos.sample(eligible, poolSize / 2)
         val candidates = (personal + extra + popular + recent + random).distinctBy { it.id }
-        val scores = quality.scores(candidates).mapValues { it.value.qualityScore }
+        val signals = quality.scores(candidates)
+        val scores = signals.mapValues { it.value.qualityScore }
         val picks = RecommendationMixer.mix(limit, candidates, recent, random, weights, liked, skipped, scores, profile.selected)
         picks.groupingBy { it.source }.eachCount().forEach { (source, count) ->
             registry.counter("recommendation_selected", "source", source.name.lowercase()).increment(count.toDouble())
@@ -146,7 +149,7 @@ class VideoRecommendationService(
             }
         }
         registry.timer("recommendation_generation_seconds").record(System.nanoTime() - started, TimeUnit.NANOSECONDS)
-        return selected to more
+        return RankedPage(selected, more, signals)
     }
 
     private fun matchesInterest(
@@ -155,15 +158,11 @@ class VideoRecommendationService(
     ): Predicate {
         val aliases = if (value == "места") listOf(value, "путешествия") else listOf(value)
         if (type == PreferenceType.CATEGORY) return cb.lower(cb.trim(cb.coalesce(root.get("category"), ""))).`in`(aliases)
-        // Stored tags are comma-separated. Delimit both ends to avoid matching substrings.
-        val tags = cb.lower(cb.coalesce(root.get("tags"), ""))
-        val normalized = cb.function("replace", String::class.java, tags, cb.literal(", "), cb.literal(","))
-        val delimited = cb.concat(cb.concat(",", normalized), ",")
-        return cb.or(*aliases.map { cb.gt(cb.locate(delimited, ",$it,"), 0) }.toTypedArray())
+        return cb.or(*aliases.map { hasTag(root, cb, it) }.toTypedArray())
     }
 
     private fun orderedUserVideos(ids: List<Long>, limit: Int, user: User): List<VideoDto> {
-        val visible = publicSpecification("", null, null).and(searchVisibilityAndRating(user, "latest"))
+        val visible = publicSpecification(null, null).and(searchVisibilityAndRating(user, "latest"))
         val byId = videos.findAll(visible.and { root, _, _ -> root.get<Long>("id").`in`(ids) }).associateBy { it.id }
         return mapper.toDtos(ids.mapNotNull(byId::get).take(limit), user)
     }

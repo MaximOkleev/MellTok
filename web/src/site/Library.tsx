@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type RefObject } from 'react'
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { ArrowUpRight, Bookmark, Check, ChevronRight, Clock3, Ellipsis, Eye, Flag, Heart, History, ListVideo,
   Pencil, Play, Share2, ThumbsDown, Trash2 } from 'lucide-react'
 import { apiUrl } from '../api/client'
@@ -21,6 +21,47 @@ type QueueProps = {
   videos:VideoDto[]; id?:number; durations:Record<number,number>; list:RefObject<HTMLDivElement|null>
   auto:boolean; toggle:()=>void; select:(id:number)=>void; scroll:()=>void; children:React.ReactNode
 }
+
+// Keep the full order for Back, selection and pagination, but release distant
+// images, SVGs and event handlers. A measured spacer preserves the scroll
+// position even when captions wrap or the mobile grid has two columns.
+const batchSize = 10
+function QueueBatch({list, current, children}: {
+  list: QueueProps['list']; current: boolean; children: () => ReactNode
+}) {
+  const ref = useRef<HTMLDivElement>(null)
+  const [height, setHeight] = useState(0)
+  const [focused, setFocused] = useState(false)
+  useEffect(() => {
+    const node = ref.current
+    if (!node) return
+    const mobile = window.matchMedia('(max-width: 900px)')
+    const phone = window.matchMedia('(max-width: 720px)')
+    let observer: IntersectionObserver
+    const observe = () => {
+      observer?.disconnect()
+      setHeight(0)
+      observer = new IntersectionObserver(([entry]) => {
+        setHeight(entry.isIntersecting ? 0 : entry.boundingClientRect.height)
+      }, { root: mobile.matches ? null : list.current, rootMargin: '640px 0px' })
+      observer.observe(node)
+    }
+    observe()
+    mobile.addEventListener('change', observe)
+    phone.addEventListener('change', observe)
+    return () => {
+      observer.disconnect()
+      mobile.removeEventListener('change', observe)
+      phone.removeEventListener('change', observe)
+    }
+  }, [list])
+  const visible = current || focused || !height
+  return <div ref={ref} className="queue-batch" style={visible ? undefined : {height}}
+    onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}>
+    {visible && children()}
+  </div>
+}
+
 export function Queue({videos,id,durations,list,auto,toggle,select,scroll,children}:QueueProps){
   const selection=useGlass('selection')
   const end = useRef<HTMLDivElement>(null)
@@ -48,33 +89,38 @@ export function Queue({videos,id,durations,list,auto,toggle,select,scroll,childr
       const el=e.currentTarget
       if(el.scrollTop>0 && el.scrollHeight-el.scrollTop-el.clientHeight<180)scroll()
     }}>
-      {videos.map(v=>{
-        const active=id===v.id
-        const duration=v.durationSec || durations[v.id]
-        const title=caption(v)
-        const numbered=title.match(/^(Видео\s+)([#№]\s*\d+)$/i)
-        return <a key={v.id} ref={active?selection:undefined} href={canShare(v)?videoPath(v.id):undefined} role="link" tabIndex={0}
-          className={'video-pill'+(active?' active':'')} aria-current={active?'true':undefined}
-          onClick={e=>{ if(!e.metaKey&&!e.ctrlKey&&!e.shiftKey){e.preventDefault();select(v.id)} }}
-          onKeyDown={e=>{if(e.key==='Enter'&&!canShare(v))select(v.id)}}>
-          <div className="cover">
-            <Play fill="currentColor"/>
-            {v.previewUrl && <img src={apiUrl(v.previewUrl)} alt="" loading="lazy" onError={e=>e.currentTarget.hidden=true}/>}
-            <CoverStamp active={active} duration={duration}/>
-            {!!v.progressPercent && <b style={{width:Math.min(100,v.progressPercent)+'%'}}/>}
-          </div>
-          <div className="card-copy">
-            <strong title={title}>{numbered ? <><span>{numbered[1]}</span>{numbered[2]}</> : title}</strong>
-            <div className="card-stats">
-              <span title={'Просмотры · '+v.views.toLocaleString('ru-RU')}>
-                <Eye role="img" aria-label="Просмотры"/>{count(v.views)}
-              </span>
-              <span title={'Лайки · '+v.likes.toLocaleString('ru-RU')}>
-                <Heart role="img" aria-label="Лайки" fill={v.likedByMe?'currentColor':'none'}/>{count(v.likes)}
-              </span>
-            </div>
-          </div>
-        </a>
+      {Array.from({length: Math.ceil(videos.length / batchSize)}, (_, batch) => {
+        const group = videos.slice(batch * batchSize, (batch + 1) * batchSize)
+        return <QueueBatch key={group[0].id} list={list} current={group.some(v => v.id === id)}>
+          {() => group.map(v=>{
+            const active=id===v.id
+            const duration=v.durationSec || durations[v.id]
+            const title=caption(v)
+            const numbered=title.match(/^(Видео\s+)([#№]\s*\d+)$/i)
+            return <a key={v.id} ref={active?selection:undefined} href={canShare(v)?videoPath(v.id):undefined} role="link" tabIndex={0}
+              className={'video-pill'+(active?' active':'')} aria-current={active?'true':undefined}
+              onClick={e=>{ if(!e.metaKey&&!e.ctrlKey&&!e.shiftKey){e.preventDefault();select(v.id)} }}
+              onKeyDown={e=>{if(e.key==='Enter'&&!canShare(v))select(v.id)}}>
+              <div className="cover">
+                <Play fill="currentColor"/>
+                {v.previewUrl && <img src={apiUrl(v.previewUrl)} alt="" loading="lazy" onError={e=>e.currentTarget.hidden=true}/>}
+                <CoverStamp active={active} duration={duration}/>
+                {!!v.progressPercent && <b style={{width:Math.min(100,v.progressPercent)+'%'}}/>}
+              </div>
+              <div className="card-copy">
+                <strong title={title}>{numbered ? <><span>{numbered[1]}</span>{numbered[2]}</> : title}</strong>
+                <div className="card-stats">
+                  <span title={'Просмотры · '+v.views.toLocaleString('ru-RU')}>
+                    <Eye role="img" aria-label="Просмотры"/>{count(v.views)}
+                  </span>
+                  <span title={'Лайки · '+v.likes.toLocaleString('ru-RU')}>
+                    <Heart role="img" aria-label="Лайки" fill={v.likedByMe?'currentColor':'none'}/>{count(v.likes)}
+                  </span>
+                </div>
+              </div>
+            </a>
+          })}
+        </QueueBatch>
       })}
       {!videos.length && <div className="queue-empty"><ListVideo/>Очередь пуста</div>}
       {children}

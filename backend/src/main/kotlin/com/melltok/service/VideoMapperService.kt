@@ -5,7 +5,6 @@ import com.melltok.model.User
 import com.melltok.model.UserRole
 import com.melltok.model.Video
 import com.melltok.model.VideoProgress
-import com.melltok.model.VideoReportStatus
 import com.melltok.repository.*
 import org.springframework.stereotype.Service
 
@@ -15,9 +14,7 @@ data class VideoDtoContext(
     val viewedIds: Set<Long> = emptySet(),
     val favoriteIds: Set<Long> = emptySet(),
     val progressByVideoId: Map<Long, VideoProgress> = emptyMap(),
-    val favoriteCounts: Map<Long, Long> = emptyMap(),
-    val reportCounts: Map<Long, Long> = emptyMap(),
-    val qualityScores: Map<Long, Double> = emptyMap()
+    val scores: Map<Long, VideoQualitySignals> = emptyMap()
 )
 
 @Service
@@ -26,10 +23,9 @@ class VideoMapperService(
     private val views: VideoViewRepository,
     private val favorites: VideoFavoriteRepository,
     private val progress: VideoProgressRepository,
-    private val reports: VideoReportRepository,
     private val quality: VideoQualityService
 ) {
-    fun toDtos(videos: List<Video>, user: User?): List<VideoDto> {
+    fun toDtos(videos: List<Video>, user: User?, knownScores: Map<Long, VideoQualitySignals> = emptyMap()): List<VideoDto> {
         if (videos.isEmpty()) return emptyList()
         val ids = videos.mapNotNull { it.id }.distinct()
         val context = VideoDtoContext(
@@ -38,9 +34,7 @@ class VideoMapperService(
             viewedIds = user?.let { views.findAllByUserIdAndVideoIdIn(it.id, ids).map { row -> row.videoId }.toSet() }.orEmpty(),
             favoriteIds = user?.let { favorites.findAllByUserIdAndVideoIdIn(it.id, ids).map { row -> row.videoId }.toSet() }.orEmpty(),
             progressByVideoId = user?.let { progress.findAllByUserIdAndVideoIdIn(it.id, ids).associateBy { row -> row.videoId } }.orEmpty(),
-            favoriteCounts = favorites.countsByVideoIds(ids).associate { it.videoId to it.total },
-            reportCounts = reports.countsByVideoIdsAndStatus(ids, VideoReportStatus.OPEN).associate { it.videoId to it.total },
-            qualityScores = quality.scores(videos).mapValues { it.value.qualityScore }
+            scores = knownScores + quality.scores(videos.filterNot { it.id in knownScores })
         )
         return videos.map { toDto(it, context) }
     }
@@ -50,8 +44,9 @@ class VideoMapperService(
     private fun toDto(video: Video, context: VideoDtoContext): VideoDto {
         val id = requireNotNull(video.id) { "Video id is null" }
         val row = context.progressByVideoId[id]
-        val favoritesCount = context.favoriteCounts[id] ?: 0
-        val reportsCount = context.reportCounts[id] ?: 0
+        val signals = context.scores[id]
+        val favoritesCount = signals?.favorites ?: 0
+        val reportsCount = signals?.reports ?: 0
         val progressDuration = row?.durationSec ?: video.durationSec
         return VideoDto(
             id = id,
@@ -66,7 +61,7 @@ class VideoMapperService(
             favoritesCount = favoritesCount,
             reportsCount = reportsCount,
             rating = VideoScoring.rating(video.views, video.likes, favoritesCount, reportsCount),
-            qualityScore = context.qualityScores[id] ?: 0.0,
+            qualityScore = signals?.qualityScore ?: 0.0,
             likedByMe = id in context.likedIds,
             viewedByMe = id in context.viewedIds,
             favoriteByMe = id in context.favoriteIds,

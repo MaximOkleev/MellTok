@@ -4,6 +4,7 @@ import { playbackRates } from '../api/player-settings'
 import { clock } from '../site/navigation'
 import { AppleButton } from '../ui/Appearance'
 import { PlayLens, useGlass } from '../ui/Glass'
+import { retryMedia } from './recovery'
 
 type Props = {
   videoId: number
@@ -143,7 +144,7 @@ export function Player({videoId,player,poster,sheet,columns=10,seconds,cinema,sp
     {poster && <img className="ambience" src={poster} alt=""/>}
     {children}
     {error ? <div className="player-problem" role="alert">{error}
-      <button className="soft" onClick={()=>{player.current?.load();toggle()}}><RotateCcw/>Повторить</button>
+      <button className="soft" onClick={()=>retryMedia(player.current)}><RotateCcw/>Повторить</button>
     </div> : <>
       {!playing && <PlayLens key={videoId} resume={toggle}/>}
       {waiting && <LoaderCircle className="waiting"/>}

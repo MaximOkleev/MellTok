@@ -26,12 +26,11 @@ type Options = {
   selectedVideoRef: RefObject<Video | null>
   sessionKeyRef: RefObject<string | undefined>
   feedModeRef: RefObject<FeedMode>
-  shortsModeRef: RefObject<boolean>
 }
 
 export function usePlayback({
   auth, setVideos, setMessage, setError, shortsMode, setShortsFullscreen, videoRef,
-  selectedVideoRef, sessionKeyRef, feedModeRef, shortsModeRef
+  selectedVideoRef, sessionKeyRef, feedModeRef
 }: Options) {
   const [networkStatus, setNetworkStatus] = useState<NetworkStatus>(() => ({
     online: navigator.onLine,
@@ -51,7 +50,6 @@ export function usePlayback({
   const playbackSamplesRef = useRef<Map<number, PlaybackSample>>(new Map())
 
   const progressSyncingRef = useRef(false)
-  const pausedByVisibilityRef = useRef(false)
 
   useEffect(() => {
     clearSamples()
@@ -110,14 +108,7 @@ export function usePlayback({
       if (document.visibilityState === 'hidden') {
         if (player && selectedVideoRef.current) trackPlayback(selectedVideoRef.current.id, player)
         clearPlaybackTracking()
-        if (player && !player.paused) {
-          pausedByVisibilityRef.current = true
-          if (shortsModeRef.current) suppressShortsPauseRef.current = true
-          player.pause()
-        }
         flushProgress()
-      } else {
-        pausedByVisibilityRef.current = false
       }
     }
 
@@ -359,7 +350,7 @@ export function usePlayback({
 
   return {
     networkStatus, setNetworkStatus, playerSettingsRef, playbackRate, suppressShortsPauseRef,
-    progressSaveAtRef, pausedByVisibilityRef, saveVideoProgress, clearPlaybackTracking,
+    progressSaveAtRef, saveVideoProgress, clearPlaybackTracking,
     beginPlaybackTracking, trackPlayback, resetPlaybackAfterSeek, flushCurrentVideo, seekVideo,
     handleVideoDoubleClick, changeVolume, toggleMute, changePlaybackRate, rememberVolume,
     openFullscreen, togglePictureInPicture, clearSamples

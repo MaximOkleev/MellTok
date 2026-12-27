@@ -40,7 +40,7 @@ def main():
 
     try:
         compose("up", "-d", "--wait", "--no-build", "backend")
-        for mode in ("import", "feed", "interests", "sessions", "capacity"):
+        for mode in ("import", "feed", "interests", "analytics", "sessions", "capacity"):
             compose("run", "--rm", "--no-deps", "-T", "telegram-importer", "python", "-B", "-", mode,
                     input=(ROOT / "scripts/smoke-catalog.py").read_bytes())
             if mode == "feed":
@@ -48,6 +48,28 @@ def main():
                         "-U", "melltok", "-d", "melltok", input="""
                             UPDATE videos SET category='Мемы',
                               tags=(ARRAY['спорт','игры','еда','животные'])[1 + (id % 4)::int];
+                        """.encode())
+            if mode == "interests":
+                # Two progress rows, two favorites and three events for one video.
+                # Joining any of those before aggregation inflates the totals.
+                compose("exec", "-T", "postgres", "psql", "-v", "ON_ERROR_STOP=1",
+                        "-U", "melltok", "-d", "melltok", input="""
+                            UPDATE videos SET tags='киберспорт' WHERE tags='спорт';
+                            UPDATE videos SET category='Контроль', tags='игры, Спорт ,тег_1%',
+                              views=1, likes=1, duration_sec=20 WHERE id=1;
+                            INSERT INTO video_favorites(user_id,video_id)
+                              SELECT id,1 FROM users WHERE username IN ('viewer','interests');
+                            INSERT INTO video_likes(user_id,video_id)
+                              SELECT id,1 FROM users WHERE username='viewer';
+                            INSERT INTO video_views(user_id,video_id)
+                              SELECT id,1 FROM users WHERE username='viewer';
+                            INSERT INTO video_view_events(user_id,video_id,watched_at,suspicious)
+                              SELECT u.id,1,now() - e.minutes * interval '1 minute',e.suspicious
+                              FROM users u CROSS JOIN (VALUES (0,false),(10,false),(15,true)) e(minutes,suspicious)
+                              WHERE u.username='viewer';
+                            INSERT INTO video_progress(user_id,video_id,position_sec,max_position_sec,duration_sec,watched_sec)
+                              SELECT id,1,12,12,20,case when username='viewer' then 4.0 end
+                              FROM users WHERE username IN ('viewer','interests');
                         """.encode())
             if mode == "import":
                 sql = """

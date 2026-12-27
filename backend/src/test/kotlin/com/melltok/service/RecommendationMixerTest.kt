@@ -7,6 +7,17 @@ import org.junit.jupiter.api.Test
 
 class RecommendationMixerTest {
     @Test
+    fun `independent repository reads can return detached copies of the same video`() {
+        val clips = (1L..25L).map { Video(id = it, category = "topic$it") }
+        val recent = clips.reversed().map { Video(id = it.id) }
+        val random = clips.map { Video(id = it.id) }
+        val result = RecommendationMixer.mix(20, clips, recent, random, emptyMap(),
+            listOf(Video(id = 100, category = "topic2")), emptySet(), emptyMap())
+        assertEquals(20, result.map { it.video.id }.distinct().size)
+        assertTrue(result.all { it.video in clips })
+    }
+
+    @Test
     fun `full pools give the target mix without duplicates`() {
         val candidates = (1L..60L).map { Video(id = it, category = "c$it", tags = if (it <= 20) "shared" else null) }
         val weights = (21L..40L).associate { (PreferenceType.CATEGORY to "c$it") to 8.0 }

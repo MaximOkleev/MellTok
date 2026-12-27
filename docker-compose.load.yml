@@ -1,0 +1,21 @@
+# Overlay for the disposable smoke project only. No live database, files or Telegram client.
+services:
+  postgres:
+    command: ["postgres", "-c", "shared_preload_libraries=pg_stat_statements,auto_explain",
+              "-c", "pg_stat_statements.max=1000", "-c", "shared_buffers=256MB",
+              "-c", "max_parallel_workers_per_gather=1", "-c", "auto_explain.log_format=json",
+              "-c", "auto_explain.log_analyze=on", "-c", "auto_explain.log_buffers=on",
+              "-c", "auto_explain.log_timing=off", "-c", "log_parameter_max_length=0"]
+    cpus: 2
+    mem_limit: 2g
+  backend:
+    image: ${LOAD_IMAGE:?Select a local backend image}
+    ports: !override
+      - "127.0.0.1::8080"
+    cpus: 2
+    mem_limit: 3g
+    environment:
+      JAVA_TOOL_OPTIONS: "-Xmx2048m -Xms256m"
+      AI_JOB_INITIAL_DELAY_MS: "3600000"
+      RATE_LIMIT_WINDOW_SECONDS: "1"
+      SEARCH_VISION_URL: "http://127.0.0.1:1"

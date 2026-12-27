@@ -65,10 +65,10 @@ interface VideoRepository : JpaRepository<Video, Long>, JpaSpecificationExecutor
     """, nativeQuery = true)
     fun popularVideos(@Param("userId") userId: Long, @Param("limit") limit: Int): List<Video>
 
-    @Query(value = "select * from videos where status <> 'DELETED' order by views desc, created_at desc limit :limit", nativeQuery = true)
+    @Query(value = "select * from videos where status <> 'DELETED' order by views desc, created_at desc, id desc limit :limit", nativeQuery = true)
     fun topByViews(@Param("limit") limit: Int): List<Video>
 
-    @Query(value = "select * from videos where status <> 'DELETED' order by likes desc, created_at desc limit :limit", nativeQuery = true)
+    @Query(value = "select * from videos where status <> 'DELETED' order by likes desc, created_at desc, id desc limit :limit", nativeQuery = true)
     fun topByLikes(@Param("limit") limit: Int): List<Video>
 
     @Query(value = """
@@ -104,7 +104,7 @@ interface VideoRepository : JpaRepository<Video, Long>, JpaSpecificationExecutor
         select coalesce(nullif(trim(category), ''), 'Без категории') as name, count(*) as total
         from videos where status <> 'DELETED'
         group by coalesce(nullif(trim(category), ''), 'Без категории')
-        order by count(*) desc limit :limit
+        order by count(*) desc, name limit :limit
         """,
         nativeQuery = true
     )
@@ -113,9 +113,9 @@ interface VideoRepository : JpaRepository<Video, Long>, JpaSpecificationExecutor
     @Query(
         value = """
         select trim(tag) as name, count(*) as total
-        from videos, regexp_split_to_table(coalesce(tags, ''), ',') as tag
+        from videos, unnest(string_to_array(coalesce(tags, ''), ',')) as tag
         where trim(tag) <> '' and status <> 'DELETED'
-        group by trim(tag) order by count(*) desc limit :limit
+        group by trim(tag) order by count(*) desc, name limit :limit
         """,
         nativeQuery = true
     )

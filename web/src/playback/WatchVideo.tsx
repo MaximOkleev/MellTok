@@ -12,6 +12,7 @@ type Props = {
   cinema: boolean
   setCinema: Setter<boolean>
   autoNext: boolean
+  pausedByOverlay: boolean
   videoRef: RefObject<HTMLVideoElement | null>
   restoreTime: (player: HTMLVideoElement, id: number) => boolean
   goForward: () => void
@@ -19,7 +20,7 @@ type Props = {
   feed: Feed
 }
 
-export function WatchVideo({ cinema, setCinema, autoNext, videoRef, restoreTime, goForward, playback, feed }: Props) {
+export function WatchVideo({ cinema, setCinema, autoNext, pausedByOverlay, videoRef, restoreTime, goForward, playback, feed }: Props) {
   const {
     setVideos, setLocalDurations, selectedVideoRef, selectedVideo, moveSelection, hasNext
   } = feed
@@ -48,10 +49,10 @@ export function WatchVideo({ cinema, setCinema, autoNext, videoRef, restoreTime,
               aria-label={caption(selectedVideo)}
               onDoubleClick={handleVideoDoubleClick}
               onVolumeChange={(event) => rememberVolume(event.currentTarget)}
-              onLoadStart={() => setFailedId(null)}
+              blocked={pausedByOverlay}
+              onUnavailable={failed => setFailedId(failed ? slot.video.id : null)}
               onCanPlay={event => restoreTime(event.currentTarget, selectedVideo.id)}
-              onError={() => setFailedId(selectedVideo.id)}
-              onReady={node => {
+              onReady={(node, recovered) => {
                 setFailedId(null)
                 const duration = Number.isFinite(node.duration) ? Math.round(node.duration) : selectedVideo.durationSec || 0
                 node.playbackRate = playbackRate
@@ -67,7 +68,7 @@ export function WatchVideo({ cinema, setCinema, autoNext, videoRef, restoreTime,
                   }
                 }
                 const resumeAt = selectedVideo.progressSec ?? 0
-                if (!restoreTime(node, selectedVideo.id) && resumeAt >= 5 && resumeAt < duration * 0.9 && duration - resumeAt > 5) {
+                if (!recovered && !restoreTime(node, selectedVideo.id) && resumeAt >= 5 && resumeAt < duration * 0.9 && duration - resumeAt > 5) {
                   node.currentTime = Math.min(resumeAt, duration - 1)
                 }
                 rememberRecent(progressSaveAtRef.current, selectedVideo.id, Date.now())
@@ -98,7 +99,7 @@ export function WatchVideo({ cinema, setCinema, autoNext, videoRef, restoreTime,
 
                   if (duration && duration > 0) {
                     const progressPercent = Math.min(100, Math.floor((position / duration) * 100))
-                    if (progressPercent !== selectedVideo.progressPercent) {
+                    if (progressPercent !== selectedVideo.progressPercent && Math.floor(position) !== selectedVideo.progressSec) {
                       setVideos(current => current.map(video => video.id === selectedVideo.id
                         ? { ...video, progressSec: Math.floor(position), progressPercent } : video))
                     }
