@@ -248,6 +248,59 @@ class Rig:
         print("Pages and tags:", outcome, flush=True)
         return outcome
 
+    def navigation(self, size):
+        """Check user-facing cursors on the same fixture, independently of HTTP timings."""
+        results = {}
+        for section in ("favorites", "continue"):
+            if section == "favorites":
+                expected = list(range(size - size % 17, 0, -17))
+            else:
+                # The fixture ties last_opened_at every 40 ids. Completed and one-second
+                # plays are excluded before the page limit is applied.
+                expected = sorted((i for i in range(7, size+1, 7) if i % 5 and i % 13),
+                                  key=lambda i: (i % 40, -i))
+            cursor = ""
+            received = []
+            while True:
+                status, _, page = self.request(f"videos/library/{section}?limit=100" + cursor)
+                require(status == 200 and page["items"], f"Missing page in {section}")
+                received.extend(item["id"] for item in page["items"])
+                require(len(received) <= len(expected), f"Repeating cursor in {section}")
+                if not page.get("nextCursor"):
+                    break
+                cursor = "&cursor=" + quote(page["nextCursor"])
+            require(received == expected, f"Gap, duplicate or wrong order in {section}")
+            results[section] = len(received)
+
+        def recommend(params):
+            res = self.client.post(self.base + "/api/videos/recommended/page",
+                                   params=params, json={}, timeout=60)
+            require(res.status_code == 200, f"Recommendation page HTTP {res.status_code}")
+            return res.json()
+
+        seen = set()
+        token = None
+        available = size - size//7
+        for number in range(min(20, math.ceil(available/20))):
+            params = {} if not number else {"sessionId": token, "page": number}
+            page = recommend(params)
+            ids = [row["id"] for row in page["items"]]
+            require(len(ids) == min(20, available-len(seen)), "Short recommendation page")
+            require(len(set(ids)) == len(ids) and not seen.intersection(ids), "Duplicate recommendation")
+            require(all(i % 7 and 1 <= i <= size for i in ids), "Already viewed recommendation")
+            seen.update(ids)
+            require(page["hasMore"] == (len(seen) < available), "Incorrect end of recommendations")
+            if number:
+                require(page["sessionId"] == token, "Session changed")
+            else:
+                token = page["sessionId"]
+            if number == 1:
+                retry = recommend(params)
+                require([row["id"] for row in retry["items"]] == ids, "Replay changed the page")
+        results["unique_recommendations"] = len(seen)
+        print("Additional cursor and replay checks:", results, flush=True)
+        return results
+
 
 def extract_plans(log):
     def node(plan):
@@ -277,6 +330,8 @@ def main():
     parser.add_argument("--workers", type=int, default=2)
     parser.add_argument("--full-pages", action="store_true")
     parser.add_argument("--mixed", action="store_true", help="Also run the eight-client mix")
+    parser.add_argument("--navigation-only", action="store_true",
+                        help="Check all favorites, continue and up to 20 recommendation pages instead of timings")
     args = parser.parse_args()
     require(re.fullmatch(r"melltok-backend:[a-zA-Z0-9._-]+", args.image), "Use a tagged local backend")
     require(1 <= args.workers <= 8 and 1 <= args.requests <= 200, "Request limits exceeded")
@@ -294,6 +349,10 @@ def main():
 
             report["version"] = rig.sql("SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank DESC LIMIT 1")
             report["views"] = int(rig.sql("SELECT count(*) FROM video_views"))
+            if args.navigation_only:
+                report["navigation"] = rig.navigation(size)
+                save()
+                continue
             for key in [*CASES, *(["mixed"] if args.mixed else [])]:
                 measures, data = rig.measure(key, args.requests, args.workers)
                 report["metrics"][key] = measures

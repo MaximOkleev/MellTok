@@ -9,7 +9,8 @@ const { parseArgs } = require('node:util')
 const { values: args } = parseArgs({options: {
   dist:{type:'string', default:'web/dist'}, clip:{type:'string', default:'build/shorts/synthetic.mp4'},
   output:{type:'string', default:'build/shorts/results.json'}, switches:{type:'string', default:'200'},
-  seconds:{type:'string', default:'1800'}, desktop:{type:'boolean'}, watch:{type:'boolean'}
+  seconds:{type:'string', default:'1800'}, desktop:{type:'boolean'}, watch:{type:'boolean'},
+  kbps:{type:'string'}, latency:{type:'string', default:'0'}, steady:{type:'boolean'}
 }})
 const switches = Number(args.switches), duration = Number(args.seconds) * 1000
 if (!Number.isInteger(switches) || switches < 4 || switches >= 250 || !Number.isFinite(duration) || duration <= 0) {
@@ -23,6 +24,13 @@ const next = args.watch ? 'button[aria-label="Следующее видео"]' :
 const viewport = args.desktop ? {width:1440,height:900} : {width:390,height:844}
 const report = { build,viewport,watch:!!args.watch,requested:{switches,seconds:duration/1000},clipBytes:clip.length,
   rangeRequests:0, bytesServed:0, memory:[], failures:[], probes:[], switches:[], apiPages:[],errors:[] }
+if (args.kbps) {
+  const kbps = Number(args.kbps), latency = Number(args.latency)
+  if (!args.steady || !(kbps > 0) || !Number.isFinite(kbps) || !Number.isFinite(latency) || latency < 0) {
+    throw new Error('Use --steady with a positive --kbps and nonnegative --latency (ms)')
+  }
+  report.network = {kbps, latency}
+}
 const save = () => fs.writeFileSync(args.output, JSON.stringify(report,null,2))
 const startingId = 250
 const video = id => ({id, caption:'Synthetic clip '+id, durationSec:20, url:'/api/videos/'+id+'/file',
@@ -134,6 +142,13 @@ async function run(browser, url) {
   const page=await context.newPage()
   const cdp=await context.newCDPSession(page)
   await cdp.send('Performance.enable')
+  if (report.network) {
+    await cdp.send('Network.enable')
+    await cdp.send('Network.emulateNetworkConditions', {
+      offline:false, latency:report.network.latency,
+      downloadThroughput:report.network.kbps*1000/8, uploadThroughput:-1
+    })
+  }
   await page.addInitScript(probe,active)
   page.setDefaultTimeout(4500)
   page.on('pageerror',e=>report.errors.push(e.message))
@@ -222,7 +237,7 @@ async function run(browser, url) {
     if(!result.ok)report.failures.push('offline-seek')
   }
   const offlineIndex = Math.min(7,switches-1)
-  fault.id = startingId-offlineIndex
+  fault.id = args.steady ? null : startingId-offlineIndex
   await page.goto(url+(args.watch?'/watch/':'/shorts/')+startingId)
   await page.waitForSelector(active)
   if(args.watch)await page.evaluate(()=>bench.current().play())
@@ -246,7 +261,7 @@ async function run(browser, url) {
       report.failures.push({id,current,reason:error.message.slice(0,120)})
       if(current.id!==id)throw error
     }
-    if(n===2 || n===offlineIndex){
+    if(!args.steady && (n===2 || n===offlineIndex)){
       try{ if(n===2)await actions(); else await offline() }
       catch(error){
         if(n===offlineIndex){fault.id=null;fault.block=false;await context.setOffline(false)}
