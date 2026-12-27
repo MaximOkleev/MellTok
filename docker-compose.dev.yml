@@ -1,7 +1,12 @@
 # Isolated workspace for a checkout or ZIP. No production volumes, .env or Telegram session.
 name: melltok-dev
+x-restricted: &restricted
+  security_opt: ["no-new-privileges:true"]
+
 services:
   postgres:
+    <<: *restricted
+    networks: [database]
     image: postgres:16-alpine
     environment:
       POSTGRES_DB: melltok
@@ -15,6 +20,8 @@ services:
       timeout: 5s
       retries: 30
   backend:
+    <<: *restricted
+    networks: [default, database, media]
     build: ./backend
     depends_on:
       postgres:
@@ -40,6 +47,7 @@ services:
       retries: 30
       start_period: 30s
   web:
+    <<: *restricted
     build: ./web
     depends_on:
       backend:
@@ -47,6 +55,8 @@ services:
     ports:
       - "127.0.0.1:15173:80"
   video-search:
+    <<: *restricted
+    networks: [media]
     profiles: [ai]
     build: ./video-search
     environment:
@@ -57,6 +67,11 @@ services:
       - search:/index
     cpus: 2
     mem_limit: 3g
+
+networks:
+  database:
+    internal: true
+  media: {}
 
 volumes:
   db:

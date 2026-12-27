@@ -20,6 +20,7 @@ services:
     profiles: [monitoring]
   caddy:
     image: caddy:2-alpine
+    security_opt: ["no-new-privileges:true"]
     restart: unless-stopped
     depends_on:
       web:
