@@ -7,6 +7,10 @@ import org.springframework.data.repository.query.Param
 import java.time.Instant
 
 interface VideoImpressionRepository : JpaRepository<VideoImpression, Long> {
+    fun findFirstByUserIdAndVideoIdAndShownAtBetweenOrderByShownAtDescIdDesc(
+        userId: Long, videoId: Long, since: Instant, until: Instant
+    ): VideoImpression?
+
     fun deleteAllByUserId(userId: Long)
     fun deleteAllByVideoId(videoId: Long)
     fun countByShownAtAfter(since: Instant): Long

@@ -5,14 +5,50 @@ import vm from 'node:vm'
 import { loadSource } from './load-source.mjs'
 
 const { readRoute } = await loadSource('site/navigation.ts')
+const { reorderVideos, afterMove, collectionResumeWriter } = await loadSource('feed/collection.ts')
 const route = path => readRoute(new URL(path, 'https://example.test'))
 const asset = path => readFile(new URL('../public/'+path, import.meta.url))
 
 test('collection and interest routes accept only valid identifiers', () => {
-  assert.deepEqual(route('/collections/12'), {kind:'collection',id:12})
+  assert.deepEqual(route('/collections/12'), {kind:'collection',id:12,resume:false})
+  assert.deepEqual(route('/collections/12?resume=true'), {kind:'collection',id:12,resume:true})
+  assert.equal(route('/collections/12?resume=anything').resume,false)
   assert.equal(route('/collections').dialog, 'collections')
   assert.equal(route('/interests').dialog, 'interests')
   for (const id of ['0','-1','1.5','9999999999999999999']) assert.equal(route('/collections/'+id).kind,'unknown')
+})
+
+test('collection order swaps only loaded neighbors without mutating saved pages',()=>{
+  const videos=[{id:1},{id:2},{id:3}]
+  assert.deepEqual(reorderVideos(videos,2,'up'),[{id:2},{id:1},{id:3}])
+  assert.deepEqual(reorderVideos(videos,2,'down'),[{id:1},{id:3},{id:2}])
+  for(const [id,direction] of [[1,'up'],[3,'down'],[4,'down']]){
+    assert.equal(reorderVideos(videos,id,direction),videos)
+  }
+  assert.deepEqual(videos,[{id:1},{id:2},{id:3}])
+})
+
+test('moving the selected video chooses a neighbor or an empty collection',()=>{
+  const videos=[{id:1},{id:2},{id:3}]
+  assert.equal(afterMove(videos,2),3)
+  assert.equal(afterMove(videos,3),2)
+  assert.equal(afterMove([{id:1}],1),null)
+  assert.equal(afterMove(videos,99),null)
+})
+
+test('resume writes stay in playback order, deduplicate repeats and retry a failed write',async()=>{
+  const calls=[]
+  const save=collectionResumeWriter(async (session,id,video)=>{
+    calls.push([session,id,video])
+    if(video===1)await new Promise(resolve=>setTimeout(resolve,10))
+    if(video===2&&calls.length===2)throw new Error('offline')
+  })
+  await Promise.all([save('a',12,1),save('a',12,1),save('a',12,2)])
+  await save('a',12,2)
+  await save('a',12,2)
+  await save('a',13,2)
+  await save('b',13,2)
+  assert.deepEqual(calls,[['a',12,1],['a',12,2],['a',12,2],['a',13,2],['b',13,2]])
 })
 
 test('standalone manifest references real square icons', async () => {

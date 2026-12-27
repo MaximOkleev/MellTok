@@ -7,50 +7,58 @@ from threading import Lock
 
 import numpy as np
 from encoder import montage, sample
+from scenes import encode
 from topics import Topics
 
 LOG = logging.getLogger("gunicorn.error")
 EXTENSIONS = {".mp4", ".webm", ".mov", ".mkv", ".m4v", ".avi"}
 
 
-def rank(rows, query):
-    # A short scene can match even when most frames show something else.
-    if not rows:
+def rank(timelines, query, *, include_moments=False):
+    hits = []
+    for name, (vectors, ticks) in timelines:
+        values = vectors @ query
+        best = int(values.argmax())
+        # Padded views follow all the crops in exactly the same order.
+        hits.append((name, float(values[best]), float(ticks[best % len(ticks)])))
+    if not hits:
         return []
-    scores = [(name, float(np.max(vectors @ query))) for name, vectors in rows]
-    scores.sort(key=lambda hit: (-hit[1], hit[0]))
-    best = scores[0][1]
-    # CLIP scores are similarities, not probabilities. Suppress flat responses
-    # (e.g. serial numbers) instead of forcing top-k results for every query.
-    values = np.array([s for _, s in scores])
-    cutoff = max(0.225, best - 0.025)
-    if len(scores) >= 20:
+    hits.sort(key=lambda hit: (-hit[1], hit[0]))
+    best = hits[0][1]
+    cutoff = max(0.14, best - 0.025)
+    values = np.array([s for _, s, _ in hits])
+    if len(hits) >= 20:
         baseline, spread = values.mean(), max(0.008, values.std())
-        if best < baseline + 2.7 * spread:
+        z = (best - baseline) / spread
+        # In a short list the maximum attainable standardized score is smaller.
+        if z < (2.7 if len(hits) >= 100 else 2.4):
             return []
         cutoff = max(cutoff, baseline + 2 * spread)
-    elif len(scores) >= 3:
+    elif len(hits) >= 3:
         cutoff = max(cutoff, values.mean() + 0.012, best - 0.014)
-    return [name for name, score in scores[:100] if score >= cutoff]
+    return [dict(name=name, atSec=round(at, 3), source="frame") if include_moments else name
+            for name, score, at in hits[:100] if score >= cutoff]
 
 
 class Index:
-    def __init__(self, encoder, folder=Path("/videos"), db="/index/clip-v1.sqlite"):
+    def __init__(self, encoder, folder=Path("/videos"), db="/index/clip-v2.sqlite"):
         self.encoder = encoder
         self.folder = folder
         self.db = db
         self.lock = Lock()
-        self.rows = {}
+        self.rows = {}  # Original uniform crops only, for the topic classifier.
+        self.timelines = {}
         self.stamps = {}
         self.last_sync = None
         self.topics = Topics(encoder)
         self.total = self.errors = 0
 
-    def search(self, text):
-        query = self.encoder.query(text)
+    def search(self, text, *, include_moments=False):
+        # Discount visual features common to many unrelated topic descriptions.
+        query = self.encoder.query(text) - 0.6 * self.topics.queries.mean(axis=0)
         with self.lock:
-            snapshot = list(self.rows.items())
-        return rank(snapshot, query)
+            snapshot = list(self.timelines.items())
+        return rank(snapshot, query, include_moments=include_moments)
 
     def classify(self, name, *, fresh=False, include_frames=False):
         if (not name or name.startswith(".") or Path(name).name != name or "\\" in name
@@ -80,46 +88,68 @@ class Index:
         except (OSError, ValueError):
             return None
 
+    def _forget(self, name):
+        with self.lock:
+            self.rows.pop(name, None)
+            self.timelines.pop(name, None)
+            self.stamps.pop(name, None)
+
+    @staticmethod
+    def _cached(conn, name):
+        data, times, count = conn.execute(
+            "select vectors, ticks, uniform from clips where name=?", (name,)
+        ).fetchone()
+        try:
+            vectors = np.frombuffer(data, np.float32).reshape(-1, 512)
+            ticks = np.frombuffer(times, np.float32)
+            if (1 <= count <= len(ticks) <= 20 and len(vectors) == 2 * len(ticks)
+                    and np.isfinite(vectors).all() and np.isfinite(ticks).all() and (ticks >= 0).all()):
+                return vectors[:count], ticks, vectors
+        except (TypeError, ValueError):
+            pass
+        return None  # Recompute only the damaged record.
+
     def sync(self, conn):
+        conn.execute("""create table if not exists clips(
+            name text primary key, stamp text not null, vectors blob not null,
+            ticks blob not null, uniform integer not null)""")
         paths = {p.name: p for p in self.folder.iterdir() if p.suffix.lower() in EXTENSIONS
                  and not p.name.startswith(".") and not p.is_symlink() and p.is_file()}
         self.total = len(paths)
         self.errors = 0
         stamps = dict(conn.execute("select name, stamp from clips"))
-        for name in stamps.keys() - paths.keys():
-            with self.lock:
-                self.rows.pop(name, None)
-                self.stamps.pop(name, None)
+        for name in (stamps.keys() | self.stamps.keys()) - paths.keys():
+            self._forget(name)
             with conn:
                 conn.execute("delete from clips where name=?", (name,))
         for name, path in paths.items():
             try:
                 info = path.stat()
                 stamp = f"{info.st_size}:{info.st_mtime_ns}"
-                if stamps.get(name) == stamp:
-                    if name in self.rows:
-                        continue
-                    data = conn.execute("select vectors from clips where name=?", (name,)).fetchone()[0]
-                    vectors = np.frombuffer(data, np.float32).reshape(-1, 512)
-                else:
-                    with self.lock:
-                        self.rows.pop(name, None)
-                    vectors = self.encoder.frames(sample(path))
-                    if path.stat().st_mtime_ns != info.st_mtime_ns:
-                        continue
+                if self.stamps.get(name) == stamp == stamps.get(name):
+                    continue
+                self._forget(name)
+                cached = self._cached(conn, name) if stamps.get(name) == stamp else None
+                uniform, ticks, vectors = cached or encode(path, self.encoder)
+                after = path.stat()
+                if path.is_symlink() or (info.st_size, info.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
+                    continue
+                if cached is None:
                     with conn:
-                        conn.execute("insert or replace into clips values (?, ?, ?)", (name, stamp, vectors.tobytes()))
+                        conn.execute("insert or replace into clips values (?, ?, ?, ?, ?)",
+                                     (name, stamp, vectors.tobytes(), ticks.tobytes(), len(uniform)))
                 with self.lock:
-                    self.rows[name] = vectors
+                    self.rows[name] = uniform
+                    self.timelines[name] = (vectors, ticks)
                     self.stamps[name] = stamp
             except Exception as exc:
+                self._forget(name)
                 self.errors += 1
                 LOG.warning("Clip indexing failed (%s), will retry", type(exc).__name__)
         self.last_sync = time.time()
 
     def run(self):
         with sqlite3.connect(self.db) as conn:
-            conn.execute("create table if not exists clips(name text primary key, stamp text, vectors blob)")
             while True:
                 try:
                     self.sync(conn)

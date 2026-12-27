@@ -39,6 +39,7 @@ class VideoServiceFailureTest {
     )
 
     private fun playback() = WatchProgressService(
+        impressions = mock(),
         videos = videos,
         views = mock(),
         viewEvents = mock(),

@@ -1,0 +1,93 @@
+"""Compare both retrieval policies on one frozen snapshot. No user/account data."""
+import csv
+import json
+import sqlite3
+import time
+from pathlib import Path
+
+import numpy as np
+from encoder import Encoder
+from indexer import Index
+
+
+def legacy_rank(rows, query):
+    # A short scene can match even when most frames show something else.
+    if not rows:
+        return []
+    scores = [(name, float(np.max(vectors @ query))) for name, vectors in rows]
+    scores.sort(key=lambda hit: (-hit[1], hit[0]))
+    best = scores[0][1]
+    # CLIP scores are similarities, not probabilities. Suppress flat responses
+    # (e.g. serial numbers) instead of forcing top-k results for every query.
+    values = np.array([s for _, s in scores])
+    cutoff = max(0.225, best - 0.025)
+    if len(scores) >= 20:
+        baseline, spread = values.mean(), max(0.008, values.std())
+        if best < baseline + 2.7 * spread:
+            return []
+        cutoff = max(cutoff, baseline + 2 * spread)
+    elif len(scores) >= 3:
+        cutoff = max(cutoff, values.mean() + 0.012, best - 0.014)
+    return [name for name, score in scores[:100] if score >= cutoff]
+
+
+def evaluate(index, ids, cases, legacy):
+    rows = list(index.rows.items())
+    timings, warm = [], []
+    found = missed = absent = incorrect = timed = reached = 0
+    for case in cases:
+        query = case["query"]
+        expected = {int(x) for x in case["expected"].split(",") if x != "-"}
+        if not expected.issubset(ids.values()):
+            raise ValueError("Annotation is outside the evaluation catalog")
+        index.encoder.query.cache_clear()
+        for latencies in (timings, warm):
+            start = time.perf_counter_ns()
+            if legacy:
+                names = legacy_rank(rows, index.encoder.query(query))
+            else:
+                hits = index.search(query, include_moments=True)
+                names = [h["name"] for h in hits]
+            latencies.append((time.perf_counter_ns() - start) / 1e6)
+        if not expected:
+            absent += 1
+            incorrect += bool(names)
+            continue
+        target = next((i for i, name in enumerate(names[:5]) if ids[name] in expected), None)
+        found += target is not None
+        missed += target is None
+        if not legacy and case["from"]:
+            timed += 1
+            if target is not None:
+                reached += float(case["from"]) <= hits[target]["atSec"] <= float(case["to"])
+    return dict(positive=found+missed, hit5=found, absent=absent, false=incorrect,
+                windows=timed, reached=reached,
+                p50=round(float(np.median(timings)), 3),
+                p95=round(float(np.percentile(timings, 95)), 3),
+                cached_p95=round(float(np.percentile(warm, 95)), 3))
+
+
+def main():
+    root = Path("/work")
+    ids = {x["name"]: x["id"] for x in json.loads((root / "catalog.json").read_text())}
+    index = Index(Encoder())
+    with sqlite3.connect("file:/work/clip-v2.sqlite?mode=ro", uri=True) as db:
+        for name in ids:
+            uniform, ticks, vectors = index._cached(db, name)
+            index.rows[name] = uniform
+            index.timelines[name] = vectors, ticks
+    print("Videos, uniform frames, all frames:", len(ids), sum(map(len, index.rows.values())),
+          sum(len(t) for _, t in index.timelines.values()))
+    # Exclude one-time model and reference prompt initialization for both.
+    index.search("прогрев модели")
+    for filename in ("search-queries.csv", "search-holdout.csv"):
+        with Path(__file__).with_name(filename).open(encoding="utf-8-sig") as file:
+            cases = list(csv.DictReader(file, delimiter=";"))
+        for split in dict.fromkeys(q["split"] for q in cases):
+            for legacy in (True, False):
+                result = evaluate(index, ids, [q for q in cases if q["split"] == split], legacy)
+                print(filename, split, "v1" if legacy else "v2", json.dumps(result))
+
+
+if __name__ == "__main__":
+    main()

@@ -12,6 +12,10 @@ export interface CollectionInput {
   "videoId"?: number
 }
 
+export interface CollectionOrderInput {
+  "direction": string
+}
+
 export interface ImportVideoRequest {
   "telegramMessageId"?: number
   "storedFileName": string
@@ -71,6 +75,9 @@ export interface VideoDto {
   "categorySource": "IMPORT" | "AI" | "MANUAL"
   "tagsSource": "IMPORT" | "AI" | "MANUAL"
   "createdAt": string
+  "matchTimeSec"?: number | null
+  "matchSource"?: "frame" | "speech" | "both"
+  "recommendationReason"?: string | null
 }
 
 export interface ImportRunReportRequest {
@@ -97,6 +104,10 @@ export interface RecommendationPageDto {
   "sessionId": string
   "page": number
   "hasMore": boolean
+}
+
+export interface CollectionMoveInput {
+  "targetCollectionId": number
 }
 
 export interface RegisterRequest {
@@ -208,12 +219,16 @@ export interface CollectionDto {
   "name": string
   "count": number
   "included": boolean
+  "watchLater": boolean
+  "resumeVideoId"?: number
 }
 
 export interface CollectionPage {
   "name": string
   "items": Array<VideoDto>
   "nextCursor"?: number
+  "watchLater": boolean
+  "resumeVideoId"?: number
 }
 
 export interface SessionDto {
@@ -531,7 +546,7 @@ export class ApiClient {
     return this.request<Array<string>>("PUT", buildUrl("/api/me/interests", {}), { ...options, body: args.body })
   }
 
-  async getCollection(args: { path: { "id": number }; query?: { "before"?: number } } = {} as { path: { "id": number }; query?: { "before"?: number } }, options: RequestOptions = {}): Promise<CollectionPage> {
+  async getCollection(args: { path: { "id": number }; query?: { "before"?: number; "resume"?: boolean } } = {} as { path: { "id": number }; query?: { "before"?: number; "resume"?: boolean } }, options: RequestOptions = {}): Promise<CollectionPage> {
     return this.request<CollectionPage>("GET", buildUrl("/api/me/collections/{id}", args), { ...options })
   }
 
@@ -549,6 +564,18 @@ export class ApiClient {
 
   async removeFromCollection(args: { path: { "id": number; "videoId": number } } = {} as { path: { "id": number; "videoId": number } }, options: RequestOptions = {}): Promise<void> {
     return this.request<void>("DELETE", buildUrl("/api/me/collections/{id}/videos/{videoId}", args), { ...options })
+  }
+
+  async resumeCollection(args: { path: { "id": number; "videoId": number } } = {} as { path: { "id": number; "videoId": number } }, options: RequestOptions = {}): Promise<void> {
+    return this.request<void>("PUT", buildUrl("/api/me/collections/{id}/videos/{videoId}/resume", args), { ...options })
+  }
+
+  async reorderVideo(args: { path: { "id": number; "videoId": number }; body: CollectionOrderInput } = {} as { path: { "id": number; "videoId": number }; body: CollectionOrderInput }, options: RequestOptions = {}): Promise<void> {
+    return this.request<void>("PUT", buildUrl("/api/me/collections/{id}/videos/{videoId}/order", args), { ...options, body: args.body })
+  }
+
+  async watchLater(args: { path: { "videoId": number } } = {} as { path: { "videoId": number } }, options: RequestOptions = {}): Promise<number> {
+    return this.request<number>("PUT", buildUrl("/api/me/collections/watch-later/videos/{videoId}", args), { ...options })
   }
 
   async importVideo(args: { body: ImportVideoRequest } = {} as { body: ImportVideoRequest }, options: RequestOptions = {}): Promise<ImportVideoResponse> {
@@ -595,12 +622,20 @@ export class ApiClient {
     return this.request<RecommendationPageDto>("POST", buildUrl("/api/videos/recommended/page", args), { ...options })
   }
 
+  async resetLearnedInterests(args: Record<string, never> = {} as Record<string, never>, options: RequestOptions = {}): Promise<Array<string>> {
+    return this.request<Array<string>>("POST", buildUrl("/api/me/interests/reset-learned", {}), { ...options })
+  }
+
   async listCollections(args: { query?: { "videoId"?: number } } = {} as { query?: { "videoId"?: number } }, options: RequestOptions = {}): Promise<Array<CollectionDto>> {
     return this.request<Array<CollectionDto>>("GET", buildUrl("/api/me/collections", args), { ...options })
   }
 
   async createCollection(args: { body: CollectionInput } = {} as { body: CollectionInput }, options: RequestOptions = {}): Promise<number> {
     return this.request<number>("POST", buildUrl("/api/me/collections", {}), { ...options, body: args.body })
+  }
+
+  async moveVideo(args: { path: { "id": number; "videoId": number }; body: CollectionMoveInput } = {} as { path: { "id": number; "videoId": number }; body: CollectionMoveInput }, options: RequestOptions = {}): Promise<void> {
+    return this.request<void>("POST", buildUrl("/api/me/collections/{id}/videos/{videoId}/move", args), { ...options, body: args.body })
   }
 
   async register(args: { body: RegisterRequest } = {} as { body: RegisterRequest }, options: RequestOptions = {}): Promise<AuthResponse> {

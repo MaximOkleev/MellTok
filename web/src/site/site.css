@@ -108,6 +108,9 @@ kbd {border:1px solid #ffffff24;border-radius:6px;font-weight:600;font-family:in
 .stepper i {font-style:normal;color:#696978}
 .queue {position:sticky;top:calc(var(--header) + 24px)}
 .queue .section-head {justify-content:space-between}
+.organize-button {display:flex;align-items:center;gap:6px;min-height:40px;font-size:14px;font-weight:750}
+.organize-button:hover {color:#ff88a5}
+.organize-button svg.lucide {width:17px}
 .queue h2 {font-size:21px}
 .auto-toggle {font-size:12px;color:#b1b1bd;gap:9px}
 .video-list {display:grid;gap:3px;align-content:start;max-height:calc(100dvh - var(--header) - 85px);overflow-y:auto;scrollbar-width:none;padding-bottom:24px}
@@ -131,6 +134,12 @@ kbd {border:1px solid #ffffff24;border-radius:6px;font-weight:600;font-family:in
 .card-copy {display:flex;flex-direction:column;min-width:0;gap:8px}
 .card-copy strong {font-weight:750;font-size:14px;line-height:1.42;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
 .active .card-copy strong {color:#ff668d}
+.match-time {display:inline-flex;align-items:center;gap:6px;color:#ff88a5;font-size:12px;font-weight:700;font-variant-numeric:tabular-nums}
+.match-time .lucide {flex:none;width:12px;height:12px}
+.details .recommendation-reason {margin:8px 0 0;color:var(--muted);font-size:14px;line-height:1.45}
+.shorts-bottom .recommendation-reason {margin-bottom:5px;font-size:13px;font-weight:600;line-height:1.3;text-shadow:0 1px 5px #000}
+.details .match-time {margin-top:10px;padding:9px 14px;min-height:40px;border-radius:20px;background:var(--tint);font-size:14px}
+.details .match-time:hover {background:#ff477635}
 .card-stats {font-size:12px;color:var(--muted);display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;font-variant-numeric:tabular-nums}
 .card-stats span {display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
 .card-stats .lucide {width:14px;height:14px}
@@ -456,6 +465,7 @@ body:has(dialog[open],.modal-backdrop,.shorts-stage-fullscreen) {overflow:hidden
   .site-dialog>div {padding:20px}
 }
 @media(max-width:480px){
+  .reactions button[title="Посмотреть позже"] span,.reactions button[title="В избранное"] span {display:none}
   .top-actions {gap:8px}
   .mode-toggle {padding:2px}
   .mode-toggle button {height:31px;padding-inline:8px}

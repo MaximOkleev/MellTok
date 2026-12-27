@@ -390,7 +390,6 @@ from encoder import Encoder
 from indexer import Index
 idx = Index(Encoder())
 with sqlite3.connect(idx.db) as db:
-    db.execute('create table clips(name text primary key, stamp text, vectors blob)')
     idx.sync(db)
     count = db.execute('select count(*) from clips').fetchone()[0]
     print('Rebuilt CLIP:', count, '/', idx.total, 'errors:', idx.errors, flush=True)

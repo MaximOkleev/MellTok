@@ -1,12 +1,13 @@
 package com.melltok.service
 
 import com.melltok.model.PreferenceType
+import com.melltok.model.RecommendationReason
 import com.melltok.model.Video
 import kotlin.math.tanh
 import com.melltok.service.Source.*
 
 internal enum class Source { INTEREST, SIMILAR, RECENT, POPULAR, DISCOVERY }
-internal data class Pick(val video: Video, val source: Source)
+internal data class Pick(val video: Video, val source: Source, val reason: RecommendationReason)
 
 private data class Topics(val category: String?, val tags: Set<String>) {
     constructor(video: Video) : this(
@@ -60,6 +61,13 @@ internal object RecommendationMixer {
         fun matches(video: Video): Set<String> = topics.getValue(video).let { topic ->
             (topic.tags + listOfNotNull(topic.category)).intersect(selected)
         }
+        fun pick(video: Video, source: Source) = Pick(video, source, when (source) {
+            INTEREST -> if (matches(video).isNotEmpty()) RecommendationReason.SELECTED else RecommendationReason.LEARNED
+            SIMILAR -> RecommendationReason.SIMILAR
+            RECENT -> RecommendationReason.RECENT
+            POPULAR -> RecommendationReason.POPULAR
+            DISCOVERY -> RecommendationReason.DISCOVERY
+        })
         val explicit = interests.filter { it.id !in skipped && matches(it).isNotEmpty() }
         val uncovered = selected.toMutableSet()
         val featured = explicit.filter { uncovered.removeAll(matches(it)) }.toMutableList()
@@ -91,12 +99,12 @@ internal object RecommendationMixer {
                     val video = pools.getValue(source).firstOrNull {
                         it.id !in used && (allowSkips || it.id !in skipped) && (!requireDiversity || diverse(it))
                     }
-                    if (video != null) return Pick(video, source)
+                    if (video != null) return pick(video, source)
                 }
                 return null
             }
             // Different chosen categories may share generic tags. Keep both in the opening pair.
-            val pick = if (index < minOf(2, featured.size)) Pick(featured[index], INTEREST) else
+            val pick = if (index < minOf(2, featured.size)) pick(featured[index], INTEREST) else
                 choose(false, true) ?: choose(false, false) ?: choose(true, true) ?: choose(true, false)
                     ?: return picks
             used.add(requireNotNull(pick.video.id))

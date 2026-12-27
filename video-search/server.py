@@ -69,7 +69,7 @@ def search():
     current = index
     if current is None:
         abort(503)
-    return jsonify(current.search(text.strip()))
+    return jsonify(current.search(text.strip(), include_moments=body.get("includeMoments") is True))
 
 
 threading.Thread(target=worker, daemon=True).start()

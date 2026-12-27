@@ -33,6 +33,50 @@ class RecommendationIntegrationTest @Autowired constructor(
     private fun user(name: String) = users.save(User(username = name, passwordHash = "unused"))
 
     @Test
+    fun `reset keeps manual choices and library but forgets old reactions skips and topic penalties`() {
+        val viewer = user("reset-profile")
+        val other = user("unchanged-profile")
+        val old = videos.save(Video(category = "Спорт", tags = "игры, матч")).id!!
+        val suppressed = videos.save(Video(category = "Игры")).id!!
+        val choice = videos.save(Video(category = "Игры")).id!!
+        val similar = videos.save(Video(category = "Спорт", tags = "матч")).id!!
+        library.interests(viewer, listOf("Игры"))
+        videoInteraction.like(old, viewer)
+        videoInteraction.favorite(old, viewer)
+        views.save(VideoView(userId = viewer.id, videoId = old))
+        videoInteraction.notInterested(suppressed, viewer)
+        progress.save(VideoProgress(userId = viewer.id, videoId = choice, positionSec = 2,
+            maxPositionSec = 2, quickExitPenalized = true))
+        preferences.like(other, Video(category = "Спорт"))
+        repeat(2) { assertEquals(listOf("игры"), library.resetLearnedInterests(viewer)) }
+
+        val rows = storedPreferences.findAllByUserIdOrderByScoreDesc(viewer.id)
+        assertEquals(2, rows.size)
+        assertTrue(rows.all { it.selected && it.value == "игры" && it.score == 0 && it.decayPeriodDays == 21.0 })
+        assertEquals(3, storedPreferences.findAllByUserIdOrderByScoreDesc(other.id).single().score)
+        assertNull(other.preferencesResetAt)
+        assertEquals(old, videoLibrary.favorites(1, viewer).single().id)
+        val watched = videoLibrary.history(1, viewer).single()
+        assertTrue(watched.id == old && watched.likedByMe && watched.favoriteByMe)
+        assertNull(watched.recommendationReason)
+        assertTrue(hidden.existsByUserIdAndVideoId(viewer.id, suppressed))
+        assertEquals(2, progress.findByUserIdAndVideoId(viewer.id, choice)?.positionSec)
+        val result = videoRecommendation.recommended(20, viewer)
+        assertEquals(listOf(choice, similar), result.map { it.id })
+        assertEquals(RecommendationReason.SELECTED.label, result.first().recommendationReason)
+        assertEquals(RecommendationReason.POPULAR.label, result.last().recommendationReason)
+
+        videoInteraction.like(old, viewer)
+        videoInteraction.favorite(old, viewer)
+        assertTrue(storedPreferences.findAllByUserIdOrderByScoreDesc(viewer.id).all { it.score == 0 })
+        videoInteraction.like(old, viewer)
+        assertEquals(3, storedPreferences.findByUserIdAndTypeAndValueIgnoreCase(
+            viewer.id, PreferenceType.CATEGORY, "спорт")?.score)
+        assertEquals(RecommendationReason.SIMILAR.label,
+            videoRecommendation.recommendationPage(viewer, null, 0).items.last().recommendationReason)
+    }
+
+    @Test
     fun `onboarding then settings change opening topics despite dominant learned history`() {
         val name = "topic-switch"
         auth.register(name, "topic-switch-123")
@@ -95,8 +139,11 @@ class RecommendationIntegrationTest @Autowired constructor(
             assertEquals(index < 6, page.hasMore)
             assertEquals(if (index < 6) 20 else 7, page.items.size)
             assertTrue(page.items.all { seen.add(it.id) })
+            assertTrue(page.items.all { !it.recommendationReason.isNullOrBlank() })
             if (index == 2) {
-                assertEquals(page.items.map { it.id }, videoRecommendation.recommendationPage(viewer, page.sessionId, index).items.map { it.id })
+                val replay = videoRecommendation.recommendationPage(viewer, page.sessionId, index)
+                assertEquals(page.items.map { it.id to it.recommendationReason },
+                    replay.items.map { it.id to it.recommendationReason })
             }
             if (page.hasMore) page = videoRecommendation.recommendationPage(viewer, page.sessionId, index + 1)
         }
@@ -168,7 +215,7 @@ class RecommendationIntegrationTest @Autowired constructor(
         for (section in listOf("favorites", "history", "continue")) {
             val first = videoLibrary.page(section, 2, null, viewer)
             assertEquals(ids.slice(3..4).reversed(), first.items.map { it.id })
-            if (section == "favorites") favorites.deleteByUserIdAndVideoId(viewer.id, ids[3])
+            if (section == "favorites") favorites.delete(requireNotNull(favorites.findByUserIdAndVideoId(viewer.id, ids[3])))
             val second = videoLibrary.page(section, 2, requireNotNull(first.nextCursor), viewer)
             assertEquals(listOf(ids[2], ids[1]), second.items.map { it.id })
             val last = videoLibrary.page(section, 2, requireNotNull(second.nextCursor), viewer)
@@ -254,6 +301,7 @@ class RecommendationIntegrationTest @Autowired constructor(
         preferences.seedOnboarding(viewer, listOf("Спорт", "Еда"))
         val pair = videoRecommendation.recommended(20, viewer).take(2)
         assertEquals(setOf(sport.id, food.id), pair.map { it.id }.toSet())
+        assertTrue(pair.all { it.recommendationReason == RecommendationReason.SELECTED.label })
         val both = videos.save(Video(category = "Мемы", tags = "спорт, еда"))
         videos.save(Video(category = "Музыка", views = 9000))
         val next = videoRecommendation.recommended(20, viewer).take(2)
@@ -274,6 +322,7 @@ class RecommendationIntegrationTest @Autowired constructor(
         val first = videoRecommendation.recommendationPage(viewer, null, 0)
         assertEquals(unrelated, first.items.first().id)
         val second = videoRecommendation.recommendationPage(viewer, first.sessionId, 1)
+        assertTrue(second.items.all { it.recommendationReason == RecommendationReason.FALLBACK.label })
         val last = videoRecommendation.recommendationPage(viewer, first.sessionId, 2)
         assertEquals(listOf(20, 20, 3), listOf(first, second, last).map { it.items.size })
         assertTrue(first.hasMore && second.hasMore && !last.hasMore)

@@ -7,7 +7,7 @@ import org.springframework.data.repository.query.Param
 
 interface VideoFavoriteRepository : JpaRepository<VideoFavorite, Long> {
     fun existsByUserIdAndVideoId(userId: Long, videoId: Long): Boolean
-    fun deleteByUserIdAndVideoId(userId: Long, videoId: Long)
+    fun findByUserIdAndVideoId(userId: Long, videoId: Long): VideoFavorite?
     fun deleteAllByUserId(userId: Long)
     fun deleteAllByVideoId(videoId: Long)
     fun findAllByUserIdAndVideoIdIn(userId: Long, videoIds: Collection<Long>): List<VideoFavorite>

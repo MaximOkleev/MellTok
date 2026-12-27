@@ -19,6 +19,9 @@ export type VideoDto = {
   qualityScore?: number
   progressSec?: number | null
   progressPercent?: number | null
+  recommendationReason?: string | null
+  matchTimeSec?: number | null
+  matchSource?: 'frame' | 'speech' | 'both' | null
   category?: string | null
   tags?: string | null
   status?: string

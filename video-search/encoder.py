@@ -48,7 +48,7 @@ class Encoder:
         return unit(output)
 
 
-def sample(path):
+def sample(path, *, timed=False):
     # Seek to keyframes and decode only until the desired timestamp.
     formats = {".webm": "matroska", ".mkv": "matroska", ".avi": "avi"}
     with av.open(str(path), options={"protocol_whitelist": "file"},
@@ -64,7 +64,10 @@ def sample(path):
                 container.seek(target, stream=stream)
             for frame in container.decode(stream):
                 if frame.pts is None or frame.pts >= target:
-                    frames.append(frame.to_image())
+                    image = frame.to_image()
+                    pts = frame.pts if frame.pts is not None else target
+                    at = max(0.0, float((pts - (stream.start_time or 0)) * stream.time_base))
+                    frames.append((at, image) if timed else image)
                     break
         if not frames:
             raise ValueError("No frames")

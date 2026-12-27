@@ -8,6 +8,7 @@ from unittest.mock import Mock, patch
 import numpy as np
 from PIL import Image
 from indexer import Index, rank
+from scenes import select
 from topics import PROMPTS, SCENES, Topics
 
 
@@ -32,31 +33,48 @@ class SearchTests(unittest.TestCase):
             sample.assert_called_once_with(path)
 
     def test_best_frame_and_stable_ties(self):
-        rows = [("b", np.array([[0.05], [0.35]])), ("a", np.array([[0.35]])),
-                ("c", np.array([[0.15]]))]
+        rows = [("b", (np.array([[0.05], [0.1], [0.2], [0.35]]), [0, 3.456])),
+                ("a", (np.array([[0.35], [0.25]]), [0])),
+                ("c", (np.array([[0.15], [0.1]]), [1]))]
         self.assertEqual(["a", "b"], rank(rows, np.array([1.0])))
+        self.assertEqual([dict(name="a", atSec=0.0, source="frame"),
+                          dict(name="b", atSec=3.456, source="frame")],
+                         rank(rows, np.ones(1), include_moments=True))
+
+    def test_scene_selection_respects_anchors_spacing_and_budget(self):
+        changes = [(0.01, 0, None), (0.25, 1, None), (0.4, 1.1, None), (0.2, 2, None),
+                   (0.3, 3, None), (0.1, 4, None), (0.09, 5, None)]
+        self.assertEqual([1.1, 3, 4], [at for at, _ in select(changes, [2.05], 6)])
 
     def test_no_forced_results(self):
         for scores in ([], [0.1], [0.25] * 6, [0.27] * 250):
-            self.assertEqual([], rank([(str(i), np.array([[v]])) for i, v in enumerate(scores)], np.ones(1)))
+            rows = [(str(i), (np.array([[v]]), [0])) for i, v in enumerate(scores)]
+            self.assertEqual([], rank(rows, np.ones(1)))
 
     def test_large_catalog_keeps_distinctive_matches(self):
-        rows = [(str(i), np.array([[s]])) for i, s in enumerate([0.3, 0.29] + [0.22] * 248)]
+        rows = [(str(i), (np.array([[s]]), [0])) for i, s in enumerate([0.3, 0.29] + [0.22] * 248)]
         self.assertEqual(["0", "1"], rank(rows, np.ones(1)))
 
-    @patch("indexer.sample")
-    def test_cache_survives_restart_and_tracks_file_changes(self, sample):
+    @patch("indexer.encode")
+    def test_cache_survives_restart_and_tracks_file_changes(self, encode):
         with tempfile.TemporaryDirectory() as folder, sqlite3.connect(":memory:") as conn:
-            conn.execute("create table clips(name text primary key, stamp text, vectors blob)")
             path = Path(folder) / "clip.mp4"
             path.write_bytes(b"first")
             encoder = Mock()
-            encoder.frames.return_value = np.ones((3, 512), dtype=np.float32)
+            vectors = np.ones((8, 512), dtype=np.float32)
+            ticks = np.array([1.5, 3.0, 4.5, 0.0], dtype=np.float32)
+            encode.return_value = vectors[:3], ticks, vectors
             index = Index(encoder, Path(folder))
             index.sync(conn)
             index = Index(encoder, Path(folder))
             index.sync(conn)
-            self.assertEqual(1, sample.call_count)
+            self.assertEqual(1, encode.call_count)
+            np.testing.assert_array_equal(index.timelines[path.name][1], ticks)
+            with conn:
+                conn.execute("update clips set ticks=x'00'")
+            index = Index(encoder, Path(folder))
+            index.sync(conn)
+            self.assertEqual(2, encode.call_count)
             self.assertEqual((3, 512), index.rows[path.name].shape)
             self.assertGreater(index.last_sync, 0)
             index.topics = Mock()
@@ -65,16 +83,18 @@ class SearchTests(unittest.TestCase):
             self.assertIsNone(index.classify("../clip.mp4", fresh=True))
             path.write_bytes(b"second")
             self.assertIsNone(index.classify("clip.mp4"))
-            sample.side_effect = ValueError()
+            encode.side_effect = ValueError()
             index.sync(conn)
             self.assertEqual(1, index.errors)
             self.assertNotIn(path.name, index.rows)
-            sample.side_effect = None
+            self.assertNotIn(path.name, index.timelines)
+            encode.side_effect = None
             index.sync(conn)
             self.assertIn(path.name, index.rows)
             path.unlink()
             index.sync(conn)
             self.assertEqual({}, index.rows)
+            self.assertEqual({}, index.timelines)
             self.assertEqual(0, conn.execute("select count(*) from clips").fetchone()[0])
 
     def test_only_stable_multiframe_matches_have_topics(self):

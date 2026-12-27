@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import {
-  ListVideo, Bookmark, ChevronLeft, ChevronRight, Flag, Heart, Maximize, Minimize, Pause, Play, Share2,
+  ListVideo, Bookmark, ChevronLeft, ChevronRight, Clock3, Flag, Heart, Maximize, Minimize, Pause, Play, Share2,
   ThumbsDown
 } from 'lucide-react'
 import { useVideoWindow, VideoSlot } from './VideoSlot'
@@ -21,6 +21,8 @@ type Props = {
   setShortsPausedByUser: Setter<boolean>
   videoRef: RefObject<HTMLVideoElement | null>
   collect: () => void
+  watchLater: () => void
+  savingLater: boolean
   share: () => void
   restoreTime: (player: HTMLVideoElement, id: number) => boolean
   navigate: (path: string, replace?: boolean) => void
@@ -32,7 +34,7 @@ type Props = {
 }
 
 export function Shorts({
-  busy, shortsFullscreen, shortsPausedByUser, setShortsPausedByUser, videoRef, collect, share, restoreTime,
+  busy, shortsFullscreen, shortsPausedByUser, setShortsPausedByUser, videoRef, collect, watchLater, savingLater, share, restoreTime,
   navigate, emptyView, playback, actions, pausedByOverlay, feed
 }: Props) {
   const {
@@ -216,6 +218,7 @@ export function Shorts({
               <AppleButton type="button" onClick={() => void favoriteSelected()} disabled={!selectedVideo} aria-pressed={!!selectedVideo.favoriteByMe} aria-label="В избранное" title="В избранное">
                 <Bookmark fill={selectedVideo.favoriteByMe?'currentColor':'none'}/><span>{selectedVideo.favoriteByMe ? 'Да' : 'Сохр.'}</span>
               </AppleButton>
+              <AppleButton type="button" onClick={watchLater} disabled={savingLater} title="Посмотреть позже" aria-label="Посмотреть позже"><Clock3/><span>Позже</span></AppleButton>
               <AppleButton type="button" onClick={collect} aria-label="В коллекцию"><ListVideo/><span>Подборки</span></AppleButton>
               <AppleButton type="button" onClick={openReport} disabled={!selectedVideo} title="Пожаловаться">
                 <Flag/><span>Жалоба</span>
@@ -226,6 +229,8 @@ export function Shorts({
             </div>
 
             <div className="shorts-bottom">
+              {feedMode==='recommended' && selectedVideo.recommendationReason &&
+                <div className="recommendation-reason">{selectedVideo.recommendationReason}</div>}
               <strong>{smartTitle(selectedVideo)}</strong>
 
               <div className="shorts-meta-line">

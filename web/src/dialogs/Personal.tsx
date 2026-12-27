@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Check, ChevronRight, ListVideo, Pencil, Plus, Trash2 } from 'lucide-react'
+import { Check, ChevronRight, Clock3, ListVideo, Pencil, Play, Plus, Trash2 } from 'lucide-react'
 import { personalApi, type Collection } from '../api/personal'
 import { ApiError, getUserErrorMessage } from '../api/errors'
 import { AppleButton } from '../ui/Appearance'
@@ -10,7 +10,7 @@ import './personal.css'
 type Props = {sessionKey:string; close:()=>void}
 
 export function Collections({sessionKey,close,videoId,open,changed}:Props & {
-  videoId?:number; open:(id:number)=>void; changed:(id:number, name?:string)=>void
+  videoId?:number; open:(id:number,resume?:boolean)=>void; changed:(id:number, name?:string)=>void
 }) {
   const api=personalApi(sessionKey)
   const [rows,setRows]=useState<Collection[]>([])
@@ -49,11 +49,11 @@ export function Collections({sessionKey,close,videoId,open,changed}:Props & {
     if(!clean)return
     if(editing){
       await api.rename(editing.id,clean)
-      setRows(rows.map(r=>r.id===editing.id?{...r,name:clean}:r))
+      setRows(await api.collections(videoId))
       changed(editing.id,clean)
     }else{
-      const id=await api.create(clean,videoId)
-      setRows([{id,name:clean,count:videoId?1:0,included:!!videoId},...rows])
+      await api.create(clean,videoId)
+      setRows(await api.collections(videoId))
       setNotice(videoId?'Видео добавлено в «'+clean+'»':'Коллекция создана')
     }
     reset()
@@ -81,7 +81,7 @@ export function Collections({sessionKey,close,videoId,open,changed}:Props & {
       <form className="personal-form" onSubmit={e=>{e.preventDefault();void run(save)}}>
         <label>{editing?'Новое название':'Новая коллекция'}
           <input value={name} onChange={e=>setName(e.target.value)} maxLength={80}
-            placeholder="Например, посмотреть позже" disabled={busy}/></label>
+            placeholder="Например, путешествия" disabled={busy}/></label>
         <div className="pair">
           {editing&&<button type="button" className="soft" onClick={reset}>Отмена</button>}
           <AppleButton type="submit" className="hot" disabled={busy||!name.trim()}>
@@ -92,12 +92,18 @@ export function Collections({sessionKey,close,videoId,open,changed}:Props & {
       {!rows.length&&!busy&&!error&&<p>Здесь появятся ваши подборки. Добавляйте ролики из плеера или Shorts.</p>}
       <div className="personal-list">
         {rows.map(row=><div key={row.id}>
-          <button className="personal-row" disabled={busy} onClick={()=>choose(row)}
-            aria-pressed={videoId?row.included:undefined}>
-            {videoId&&row.included?<Check/>:<ListVideo/>}<span>{row.name}</span>
-            <small>{row.count}</small>{!videoId&&<ChevronRight/>}
-          </button>
-          {!videoId&&<>
+          <div className="personal-entry">
+            <button className="personal-row" disabled={busy} onClick={()=>choose(row)}
+              aria-pressed={videoId?row.included:undefined}>
+              {videoId&&row.included?<Check/>:row.watchLater?<Clock3/>:<ListVideo/>}<span>{row.name}</span>
+              <small>{row.count}</small>{!videoId&&<ChevronRight/>}
+            </button>
+            {!videoId&&row.resumeVideoId!=null&&<button className="personal-resume" disabled={busy}
+              aria-label={'Продолжить просмотр «'+row.name+'»'} onClick={()=>open(row.id,true)}>
+              <Play fill="currentColor"/>Продолжить
+            </button>}
+          </div>
+          {!videoId&&!row.watchLater&&<>
             <button className="icon-btn" disabled={busy} aria-label={'Переименовать '+row.name}
               onClick={()=>{setEditing(row);setName(row.name);setNotice('')}}><Pencil/></button>
             <button className="icon-btn" disabled={busy} aria-label={'Удалить '+row.name}
@@ -113,6 +119,7 @@ export function Collections({sessionKey,close,videoId,open,changed}:Props & {
 export function Interests({sessionKey,close,saved}:Props & {saved:()=>void}){
   const [values,setValues]=useState<string[]>([])
   const [ready,setReady]=useState(false)
+  const [confirmReset,setConfirmReset]=useState(false)
   const [error,setError]=useState('')
   useEffect(()=>{
     personalApi(sessionKey).interests().then(data=>{
@@ -120,13 +127,28 @@ export function Interests({sessionKey,close,saved}:Props & {saved:()=>void}){
       setReady(true)
     }).catch(()=>setError('Не удалось загрузить интересы'))
   },[sessionKey])
-  async function save(){
+  async function submit(reset=false){
     setReady(false)
-    try {await personalApi(sessionKey).save(values);saved()}
-    catch {setError('Не удалось сохранить интересы');setReady(true)}
+    setError('')
+    try {
+      if(reset) await personalApi(sessionKey).resetLearned()
+      else await personalApi(sessionKey).save(values)
+      saved()
+    } catch {
+      setError(reset?'Не удалось сбросить рекомендации':'Не удалось сохранить интересы')
+      setReady(true)
+    }
   }
+  if(confirmReset) return <Dialog title="Сбросить изученные интересы?" close={close}>
+    <p>Лента начнёт учиться заново. История, лайки и сохранённые темы останутся. Скрытые ролики останутся скрытыми.</p>
+    <p>Изменения тем, которые вы ещё не сохранили, пропадут. Отменить сброс нельзя.</p>
+    {error&&<p role="alert">{error}</p>}
+    <div className="pair"><button className="soft" disabled={!ready}
+      onClick={()=>{setConfirmReset(false);setError('')}}>Отмена</button>
+      <AppleButton className="hot" disabled={!ready} onClick={()=>void submit(true)}>Сбросить</AppleButton></div>
+  </Dialog>
   return <Dialog title="Мои интересы" close={close}>
-    <p>Выберите темы, которые хотите чаще видеть в ленте «Для тебя». Можно снять все отметки. История просмотров сохранится.</p>
+    <p>Выберите темы для ленты «Для тебя». Если снять все отметки, лента по-прежнему будет учитывать ваши просмотры и реакции.</p>
     <div className="interest-options">{interestTopics.map(label=>{
       const key=label.toLowerCase()
       const on=values.includes(key)
@@ -136,6 +158,8 @@ export function Interests({sessionKey,close,saved}:Props & {saved:()=>void}){
     })}</div>
     {error&&<p role="alert">{error}</p>}
     <div className="pair"><button className="soft" disabled={!ready||!values.length} onClick={()=>setValues([])}>Снять все</button>
-      <AppleButton className="hot" disabled={!ready} onClick={()=>void save()}>Сохранить</AppleButton></div>
+      <AppleButton className="hot" disabled={!ready} onClick={()=>void submit()}>Сохранить</AppleButton></div>
+    <button className="reset-learned" disabled={!ready}
+      onClick={()=>{setConfirmReset(true);setError('')}}>Сбросить изученные интересы…</button>
   </Dialog>
 }

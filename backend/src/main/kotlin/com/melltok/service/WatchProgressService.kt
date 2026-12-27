@@ -14,6 +14,7 @@ class WatchProgressService(
     private val views: VideoViewRepository,
     private val viewEvents: VideoViewEventRepository,
     private val progress: VideoProgressRepository,
+    private val impressions: VideoImpressionRepository,
     private val mapper: VideoMapperService,
     private val preferences: PreferenceService,
     private val abuse: AbuseProtectionService
@@ -39,6 +40,8 @@ class WatchProgressService(
         val now = Instant.now()
         val row = progress.findByUserIdAndVideoId(user.id, id)
             ?: VideoProgress(userId = user.id, videoId = id, startedAt = now)
+        val previousWatched = row.watchedSec ?: 0.0
+        val wasComplete = row.completed
         row.positionSec = position
         row.durationSec = duration
         row.maxPositionSec = maxOf(row.maxPositionSec, position)
@@ -56,6 +59,20 @@ class WatchProgressService(
         preferences.rewardProgress(user, video, row, engagementPercent)
         progress.save(row)
 
+        // The latest impression on *any* surface wins. A later search or collection
+        // visit must not give an earlier recommendation credit for its outcome.
+        val watched = row.watchedSec ?: 0.0
+        if (!wasComplete && (watched > previousWatched || completedNow)) {
+            val exposure = impressions.findFirstByUserIdAndVideoIdAndShownAtBetweenOrderByShownAtDescIdDesc(
+                user.id, id, now.minusSeconds(1800), now)
+            if (exposure?.algorithmVersion != null && exposure.outcome != "complete") {
+                exposure.outcome = when {
+                    completedNow -> "complete"
+                    watched <= (if ((duration ?: 60) <= 60) 3.0 else 5.0) -> "skip"
+                    else -> "watch"
+                }
+            }
+        }
         recordInitialViewIfEligible(video, user, row, duration)
 
         if (video.durationSec == null && duration != null) {

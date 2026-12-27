@@ -9,6 +9,8 @@ import { type VideoDto as Video, saveVideoProgress as saveVideoProgressRequest }
 import { type AuthResponse as Auth } from '../api/auth-api'
 import { type Setter } from '../app/types'
 import { readAuth } from '../api/session'
+import { personalApi } from '../api/personal'
+import { collectionResumeWriter } from '../feed/collection'
 import { type NetworkStatus, api } from '../api/request'
 
 function queuedProgress(sessionKey = readAuth()?.sessionKey): ProgressQueueItem[] {
@@ -26,12 +28,16 @@ type Options = {
   selectedVideoRef: RefObject<Video | null>
   sessionKeyRef: RefObject<string | undefined>
   feedModeRef: RefObject<FeedMode>
+  collectionId?: number
 }
 
 export function usePlayback({
   auth, setVideos, setMessage, setError, shortsMode, setShortsFullscreen, videoRef,
-  selectedVideoRef, sessionKeyRef, feedModeRef
+  selectedVideoRef, sessionKeyRef, feedModeRef, collectionId
 }: Options) {
+  const [recordCollection]=useState(()=>collectionResumeWriter(async (session,id,videoId)=>{
+    if(session===sessionKeyRef.current) await personalApi(session).resume(id,videoId)
+  }))
   const [networkStatus, setNetworkStatus] = useState<NetworkStatus>(() => ({
     online: navigator.onLine,
     retrying: false,
@@ -229,6 +235,9 @@ export function usePlayback({
     const video = selectedVideoRef.current
     if (document.visibilityState === 'hidden') return
     if (!video || !sessionKeyRef.current) return
+    if (collectionId && feedModeRef.current==='collection') {
+      void recordCollection(sessionKeyRef.current,collectionId,video.id)
+    }
     if (!watchedSecondsRef.current.has(video.id)) {
       rememberRecent(watchedSecondsRef.current, video.id, video.watchedSec ?? 0)
     }

@@ -30,7 +30,12 @@ class VideoRecommendationService(
 ) {
     // The original endpoint remains available to clients using a short exclusion list.
     fun recommended(limit: Int, user: User, excludeIds: Set<Long> = emptySet()): List<VideoDto> =
-        rankRecommendations(user, safeLimit(limit, 50), null, excludeIds).let { mapper.toDtos(it.videos, user, it.scores) }
+        rankRecommendations(user, safeLimit(limit, 50), null, excludeIds).let {
+            mapper.toDtos(it.videos, user, it.scores).withReasons(it.reasons)
+        }
+
+    private fun List<VideoDto>.withReasons(reasons: Map<Long, RecommendationReason?>) =
+        map { it.copy(recommendationReason = reasons[it.id]?.label) }
 
     @Transactional
     fun recommendationPage(user: User, sessionId: UUID?, page: Int): RecommendationPageDto {
@@ -41,15 +46,17 @@ class VideoRecommendationService(
             // A response may be lost after commit. Replaying a page must not consume the next one.
             val issued = deliveries.findByUserIdAndSessionIdAndPageNumberOrderById(user.id, session, page)
             if (issued.isNotEmpty()) {
-                val items = orderedUserVideos(issued.map { it.videoId }, limit, user)
+                val reasons = issued.associate { it.videoId to it.reason }
+                val items = orderedUserVideos(issued.map { it.videoId }, limit, user).withReasons(reasons)
                 return RecommendationPageDto(items, session, page, issued.first().hasMore)
             }
         }
-        val (selected, more, signals) = rankRecommendations(user, limit, session, emptySet())
+        val (selected, more, signals, reasons) = rankRecommendations(user, limit, session, emptySet())
         deliveries.saveAll(selected.map { RecommendationDelivery(
-            userId = user.id, sessionId = session, pageNumber = page, videoId = requireNotNull(it.id), hasMore = more
+            userId = user.id, sessionId = session, pageNumber = page, videoId = requireNotNull(it.id), hasMore = more,
+            reason = reasons.getValue(requireNotNull(it.id))
         ) })
-        return RecommendationPageDto(mapper.toDtos(selected, user, signals), session, page, more)
+        return RecommendationPageDto(mapper.toDtos(selected, user, signals).withReasons(reasons), session, page, more)
     }
 
     @Scheduled(fixedDelay = 3_600_000)
@@ -58,17 +65,22 @@ class VideoRecommendationService(
         deliveries.expire(Instant.now().minus(1, ChronoUnit.DAYS))
     }
 
-    private data class RankedPage(val videos: List<Video>, val more: Boolean, val scores: Map<Long, VideoQualitySignals>)
+    private data class RankedPage(
+        val videos: List<Video>, val more: Boolean, val scores: Map<Long, VideoQualitySignals>,
+        val reasons: Map<Long, RecommendationReason>
+    )
 
     private fun rankRecommendations(user: User, limit: Int, session: UUID?, excludeIds: Set<Long>): RankedPage {
         val started = System.nanoTime()
-        val profile = preferences.recommendationProfile(user.id, hidden.findAllByUserId(user.id))
+        // Old reactions remain visible in the library, but no longer train the new profile.
+        val since = user.preferencesResetAt ?: Instant.EPOCH
+        val profile = preferences.recommendationProfile(user.id, hidden.findAllByUserIdAndCreatedAtAfter(user.id, since))
         val weights = profile.weights
         fun interests(type: PreferenceType, count: Int) = weights.entries
             .filter { it.key.first == type && it.value > 0.25 }.sortedByDescending { it.value }
             .take(count).map { it.key.second }
-        val liked = likes.recentLikedVideos(user.id, org.springframework.data.domain.PageRequest.of(0, 20))
-        val skipped = progress.recentSkips(user.id, Instant.now().minus(7, ChronoUnit.DAYS),
+        val liked = likes.recentLikedVideos(user.id, since, org.springframework.data.domain.PageRequest.of(0, 20))
+        val skipped = progress.recentSkips(user.id, maxOf(since, Instant.now().minus(7, ChronoUnit.DAYS)),
             org.springframework.data.domain.PageRequest.of(0, 100)).toSet()
         val categories = profile.selected + (interests(PreferenceType.CATEGORY, 5) +
             liked.mapNotNull { MetadataNormalizer.interestKey(it.category) }).distinct().take(8)
@@ -132,6 +144,7 @@ class VideoRecommendationService(
             registry.counter("recommendation_selected", "source", source.name.lowercase()).increment(count.toDouble())
         }
         val selected = picks.map { it.video }.toMutableList()
+        val reasons = picks.associateTo(mutableMapOf()) { requireNotNull(it.video.id) to it.reason }
         var more = popular.size > limit
         // Only relax topic penalties. Probe one extra row even on an exactly full page.
         if (!more && disliked.isNotEmpty()) {
@@ -142,14 +155,17 @@ class VideoRecommendationService(
             val needed = limit - selected.size
             val fallback = pool(remaining.and(byRating), needed + 1)
             more = fallback.size > needed
-            selected.addAll(fallback.take(needed))
+            for (video in fallback.take(needed)) {
+                selected += video
+                reasons[requireNotNull(video.id)] = RecommendationReason.FALLBACK
+            }
             if (selected.size > picks.size) {
                 registry.counter("recommendation_selected", "source", "fallback")
                     .increment((selected.size - picks.size).toDouble())
             }
         }
         registry.timer("recommendation_generation_seconds").record(System.nanoTime() - started, TimeUnit.NANOSECONDS)
-        return RankedPage(selected, more, signals)
+        return RankedPage(selected, more, signals, reasons)
     }
 
     private fun matchesInterest(

@@ -1,5 +1,6 @@
 package com.melltok.dto
 
+import com.fasterxml.jackson.annotation.JsonInclude
 import io.swagger.v3.oas.annotations.media.Schema
 import java.time.Instant
 import jakarta.validation.constraints.Max
@@ -76,7 +77,16 @@ data class VideoDto(
     @field:Schema(description = "Источник тегов", example = "AI", allowableValues = ["IMPORT", "AI", "MANUAL"])
     val tagsSource: String,
     @field:Schema(description = "Дата создания записи", type = "string", format = "date-time", example = "2026-07-17T10:35:00Z")
-    val createdAt: Instant
+    val createdAt: Instant,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    @field:Schema(description = "Начало найденного эпизода в секундах", nullable = true, minimum = "0", example = "7.5")
+    val matchTimeSec: Double? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    @field:Schema(description = "Источник совпадения в эпизоде", nullable = true, allowableValues = ["frame", "speech", "both"])
+    val matchSource: String? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    @field:Schema(description = "Почему видео попало в рекомендации", nullable = true, example = "Вы выбрали эту тему")
+    val recommendationReason: String? = null
 )
 
 data class ImportVideoRequest(

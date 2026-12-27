@@ -29,5 +29,8 @@ class User(
     var createdAt: Instant = Instant.now(),
 
     @Column(nullable = false)
-    var tokenVersion: Long = 0
+    var tokenVersion: Long = 0,
+
+    @Column(name = "preferences_reset_at")
+    var preferencesResetAt: Instant? = null
 )

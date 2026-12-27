@@ -88,6 +88,19 @@ class PreferenceService(private val repository: UserPreferenceRepository) {
             .filter { it.selected }.mapNotNull { MetadataNormalizer.interestKey(it.value) }.distinct().sorted()
 
     @Transactional
+    fun resetLearned(account: User) {
+        val now = Instant.now()
+        account.preferencesResetAt = now
+        repository.deleteLearned(account.id)
+        // Explicit choices share their rows with learned bonuses and penalties.
+        for (row in repository.findAllByUserIdOrderByScoreDesc(account.id)) {
+            row.score = 0
+            row.decayPeriodDays = 21.0
+            row.updatedAt = now
+        }
+    }
+
+    @Transactional
     fun seedOnboarding(user: User, interests: List<String>): Int {
         val cleaned = interests.mapNotNull(MetadataNormalizer::interestKey).distinct()
         if (cleaned.size > 12 || interests.any { it.isBlank() || it.trim().length > 50 }) {

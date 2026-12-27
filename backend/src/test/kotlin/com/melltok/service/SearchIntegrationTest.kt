@@ -1,17 +1,24 @@
 package com.melltok.service
 
+import com.fasterxml.jackson.databind.ObjectMapper
 import com.melltok.model.*
 import com.melltok.repository.*
+import com.sun.net.httpserver.HttpServer
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.transaction.annotation.Transactional
+import java.net.InetSocketAddress
 import java.time.Instant
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 @SpringBootTest
 @Transactional
 class SearchIntegrationTest @Autowired constructor(
+    private val json: ObjectMapper,
     private val events: SearchQueryEventRepository,
     private val mapper: VideoMapperService,
     private val videoManagement: VideoManagementService,
@@ -115,34 +122,107 @@ class SearchIntegrationTest @Autowired constructor(
         fun clip(name: String, caption: String = "", category: String = "outdoors") =
             videos.saveAndFlush(Video(storedFileName = name, caption = caption, category = category))
         val exact = clip("exact.mp4", "Закат над морем")
-        val first = clip("first.mp4")
+        val first = clip("first.mp4").also { it.durationSec = 7 }
         val second = clip("second.mp4")
         val hiddenClip = clip("hidden.mp4")
         hidden.save(HiddenVideo(userId = viewer.id, videoId = hiddenClip.id!!))
         clip("unrelated.mp4", category = "inside")
         clip("private.mp4").also { it.status = VideoStatus.QUARANTINED; videos.saveAndFlush(it) }
-        val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.createContext("/search") { exchange ->
-            val json = """["hidden.mp4","private.mp4","unrelated.mp4","first.mp4","exact.mp4","second.mp4"]"""
+            val body = json.readTree(exchange.requestBody)
+            val valid = exchange.requestMethod == "POST" && body["query"]?.textValue() == "закат над морем" &&
+                body["includeMoments"]?.booleanValue() == true && exchange.requestHeaders.getFirst("X-Import-Token") == "local-test"
+            val hits = """[
+                {"name":"hidden.mp4","atSec":1.2,"source":"frame"},
+                "private.mp4","unrelated.mp4",
+                {"name":"first.mp4","atSec":7.5,"source":"both"},
+                {"name":"first.mp4","atSec":3,"source":"frame"},
+                {"name":"exact.mp4","atSec":0,"source":"frame"},
+                {"name":"second.mp4","atSec":4.25,"source":"speech"}
+            ]""".toByteArray()
             exchange.responseHeaders.add("Content-Type", "application/json")
-            exchange.sendResponseHeaders(200, json.length.toLong())
-            exchange.responseBody.use { it.write(json.toByteArray()) }
+            exchange.sendResponseHeaders(if (valid) 200 else 400, hits.size.toLong())
+            exchange.responseBody.use { it.write(hits) }
         }
         server.start()
-        val search = ContentSearch("http://127.0.0.1:${server.address.port}", "local-test",
-            io.micrometer.core.instrument.simple.SimpleMeterRegistry())
+        val search = ContentSearch("http://127.0.0.1:${server.address.port}", "local-test", SimpleMeterRegistry())
         val service = VideoQueryService(videos, events, search, mapper)
         fun page(number: Int) = service.search("ЗАКАТ над морем", "outdoors", null, "relevance", number, 2, viewer)
         try {
             val result = page(0)
             assertEquals(3L, result.total)
             assertEquals(listOf(exact.id, first.id), result.items.map { it.id })
+            assertEquals(listOf(0.0, 7.5), result.items.map { it.matchTimeSec })
+            assertEquals(listOf("frame", "both"), result.items.map { it.matchSource })
+            val serialized = json.writeValueAsString(result)
+            assertFalse(serialized.contains(".mp4"))
+            assertEquals(7.5, json.readTree(serialized)["content"][1]["matchTimeSec"].asDouble())
+            assertFalse(json.readTree(json.writeValueAsString(service.getById(first.id!!, viewer))).has("matchTimeSec"))
             assertTrue(result.hasMore)
-            assertEquals(listOf(second.id), page(1).items.map { it.id })
-            assertFalse(page(1).hasMore)
+            val last = page(1)
+            assertEquals(listOf(second.id), last.items.map { it.id })
+            assertEquals("speech", last.items.single().matchSource)
+            assertEquals(4.25, last.items.single().matchTimeSec)
+            assertFalse(last.hasMore)
         } finally {
             server.stop(0)
         }
-        assertEquals(listOf(exact.id), page(0).items.map { it.id })
+        val literal = page(0).items.single()
+        assertEquals(exact.id, literal.id)
+        assertNull(literal.matchTimeSec)
+        assertNull(literal.matchSource)
+    }
+
+    @Test
+    fun `invalid model data timeouts and server errors preserve literal search`() {
+        val exact = videos.saveAndFlush(Video(storedFileName = "text.mp4", caption = "rain", durationSec = 3))
+        val legacy = videos.saveAndFlush(Video(storedFileName = "legacy.mp4"))
+        videos.saveAndFlush(Video(storedFileName = "invalid.mp4"))
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val release = CountDownLatch(1)
+        var call = 0
+        server.createContext("/search") { exchange ->
+            exchange.requestBody.readBytes()
+            val response = when (++call) {
+                1 -> """["legacy.mp4",null,{"name":"text.mp4","atSec":4,"source":"speech"},
+                    {"name":"invalid.mp4","atSec":-1,"source":"frame"},
+                    {"name":"invalid.mp4","atSec":0,"source":"anything"},
+                    {"name":"invalid.mp4","atSec":"1.0","source":"frame"}]"""
+                2 -> """{"error":"offline"}"""
+                3 -> "[broken"
+                4 -> {
+                    exchange.sendResponseHeaders(503, -1)
+                    exchange.close()
+                    return@createContext
+                }
+                else -> {
+                    release.await(5, TimeUnit.SECONDS)
+                    exchange.close()
+                    return@createContext
+                }
+            }.toByteArray()
+            exchange.responseHeaders.add("Content-Type", "application/json")
+            exchange.sendResponseHeaders(200, response.size.toLong())
+            exchange.responseBody.use { it.write(response) }
+        }
+        server.start()
+        val metrics = SimpleMeterRegistry()
+        val search = ContentSearch("http://127.0.0.1:${server.address.port}", "local-test", metrics)
+        val service = VideoQueryService(videos, events, search, mapper)
+        fun page() = service.search("rain", null, null, "relevance", 0, 20, null).items
+        try {
+            val mixed = page()
+            assertEquals(listOf(exact.id, legacy.id), mixed.map { it.id })
+            assertTrue(mixed.all { it.matchTimeSec == null && it.matchSource == null })
+            repeat(3) { assertEquals(exact.id, page().single().id) }
+            val start = System.nanoTime()
+            assertEquals(exact.id, page().single().id)
+            assertTrue(System.nanoTime() - start < TimeUnit.SECONDS.toNanos(4))
+            assertEquals(4.0, metrics.counter("content_search_fallback").count())
+        } finally {
+            release.countDown()
+            server.stop(0)
+        }
     }
 }

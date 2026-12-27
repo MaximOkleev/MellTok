@@ -28,15 +28,18 @@ class VideoInteractionService(
         abuse.requireAllowed(user.id, "like")
         val video = videos.requireActiveVideo(videoId)
         val id = requireNotNull(video.id)
-        val added = !likes.existsByUserIdAndVideoId(user.id, id)
-        if (added) {
+        val previous = likes.findByUserIdAndVideoId(user.id, id)
+        if (previous == null) {
             likes.save(VideoLike(userId = user.id, videoId = id))
             video.likes += 1
         } else {
-            likes.deleteByUserIdAndVideoId(user.id, id)
+            likes.delete(previous)
             video.likes = (video.likes - 1).coerceAtLeast(0)
         }
-        preferences.like(user, video, added)
+        // Removing a pre-reset reaction must not create a new negative weight.
+        if (previous == null || previous.createdAt > (user.preferencesResetAt ?: Instant.EPOCH)) {
+            preferences.like(user, video, previous == null)
+        }
         return mapper.toDto(videos.save(video), user)
     }
 
@@ -45,14 +48,16 @@ class VideoInteractionService(
         abuse.requireAllowed(user.id, "favorite")
         val video = videos.requireActiveVideo(videoId)
         val id = requireNotNull(video.id)
-        val added = !favorites.existsByUserIdAndVideoId(user.id, id)
-        if (added) {
+        val previous = favorites.findByUserIdAndVideoId(user.id, id)
+        if (previous == null) {
             favorites.save(VideoFavorite(userId = user.id, videoId = id))
             hidden.deleteByUserIdAndVideoId(user.id, id)
         } else {
-            favorites.deleteByUserIdAndVideoId(user.id, id)
+            favorites.delete(previous)
         }
-        preferences.favorite(user, video, added)
+        if (previous == null || previous.createdAt > (user.preferencesResetAt ?: Instant.EPOCH)) {
+            preferences.favorite(user, video, previous == null)
+        }
         return mapper.toDto(video, user)
     }
 
@@ -98,6 +103,7 @@ class VideoInteractionService(
             throw ValidationException("Unknown surface")
         }
         videos.requireActiveVideo(videoId)
-        impressions.save(VideoImpression(userId = user?.id, videoId = videoId, surface = surface))
+        impressions.save(VideoImpression(userId = user?.id, videoId = videoId, surface = surface,
+            algorithmVersion = if (surface == "recommended" && user != null) "v14" else null))
     }
 }

@@ -1,6 +1,7 @@
 package com.melltok.service
 
 import com.melltok.model.PreferenceType
+import com.melltok.model.RecommendationReason
 import com.melltok.model.Video
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
@@ -26,6 +27,9 @@ class RecommendationMixerTest {
         assertEquals(20, result.map { it.video.id }.distinct().size)
         assertEquals(mapOf(Source.INTEREST to 9, Source.SIMILAR to 4, Source.RECENT to 3,
             Source.POPULAR to 2, Source.DISCOVERY to 2), result.groupingBy { it.source }.eachCount())
+        assertEquals(mapOf(RecommendationReason.LEARNED to 9, RecommendationReason.SIMILAR to 4,
+            RecommendationReason.RECENT to 3, RecommendationReason.POPULAR to 2, RecommendationReason.DISCOVERY to 2),
+            result.groupingBy { it.reason }.eachCount())
     }
 
     @Test

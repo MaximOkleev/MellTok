@@ -2,10 +2,11 @@ import { useEffect, useRef, useState, lazy, Suspense } from 'react'
 import { ArrowRight, ChevronLeft, ChevronRight, RotateCw, X } from 'lucide-react'
 import { Collections, Interests } from './dialogs/Personal'
 import { InstallDialog } from './dialogs/Install'
-import { collectionPage } from './api/personal'
+import { collectionPage, personalApi } from './api/personal'
+import { OrganizeCollection } from './dialogs/OrganizeCollection'
 import { Shell } from './site/Shell'
 import { Queue, Details } from './site/Library'
-import { emptyFilters, readRoute, searchPath, titles, videoPath } from './site/navigation'
+import { emptyFilters, readRoute, searchPath, titles, videoPath, type SearchMoment } from './site/navigation'
 import { AppleButton } from './ui/Appearance'
 import { AmbientLight, useGlass } from './ui/Glass'
 import { getRecommendationPage } from './api/recommendation-api'
@@ -37,7 +38,8 @@ export function App() {
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
-  const [collectionName,setCollectionName] = useState('')
+  const [collection,setCollection] = useState<{id:number;name:string;resume:boolean}|null>(null)
+  const [savingLater,setSavingLater] = useState(false)
   const [dialog,setDialog] = useState<DialogMode | null>(null)
   const [cinema,setCinema] = useState(false)
   const [shareTime,setShareTime] = useState(0)
@@ -78,7 +80,7 @@ export function App() {
   } = feed
   const playback = usePlayback({
     auth, setVideos, setMessage, setError, shortsMode, setShortsFullscreen, videoRef,
-    selectedVideoRef, sessionKeyRef, feedModeRef
+    selectedVideoRef, sessionKeyRef, feedModeRef, collectionId:collection?.id
   })
   const { networkStatus, setNetworkStatus, flushCurrentVideo } = playback
   const { form, askLogin, closeDialog } = useAccountForm({
@@ -141,6 +143,7 @@ export function App() {
 
   function clearPersonalFeed(): void {
     savedPages.current.clear()
+    setCollection(null)
     setBusy(false)
     pendingAction.current=null
     pendingTime.current=null
@@ -219,9 +222,27 @@ export function App() {
     if(pending.intent==='favorite' && !selectedVideo.favoriteByMe)void favoriteSelected()
     if(pending.intent==='like' && !selectedVideo.likedByMe)void likeSelected()
     if(pending.intent==='collect')setDialog('collect')
+    if(pending.intent==='watchLater')void watchLater()
     if(pending.intent==='report')setShowReportDialog(true)
     if(pending.intent==='hide')setMessage('Теперь можно скрыть ролик в меню дополнительных действий.')
   },[auth,loadingFeed,dialog,selectedVideo?.id])
+
+  async function watchLater(){
+    if(!auth){askLogin('watchLater');return}
+    if(!selectedVideo || savingLater)return
+    setSavingLater(true)
+    try {
+      const id=await personalApi(auth.sessionKey).watchLater(selectedVideo.id)
+      if(sessionKeyRef.current!==auth.sessionKey)return
+      showUndo('Видео в «Посмотреть позже»',()=>{
+        if(sessionKeyRef.current===auth.sessionKey)navigate('/collections/'+id)
+      },'Открыть')
+    }catch{
+      if(sessionKeyRef.current===auth.sessionKey)setError('Не удалось добавить видео в «Посмотреть позже». Попробуйте ещё раз.')
+    }finally{
+      setSavingLater(false)
+    }
+  }
 
   function share(){
     if(!selectedVideo || !canShare(selectedVideo)) return
@@ -253,28 +274,39 @@ export function App() {
     return true
   }
 
-  function jumpTo(video: Video, shorts: boolean, replace=false, play=false) {
-    if(!replace) rememberPage()
-    if(canShare(video)){
-      const path=videoPath(video.id,shorts)
+  function jumpTo(video: Video, shorts: boolean, {replace=false, play=false, moment=null}: {
+    replace?: boolean; play?: boolean; moment?: SearchMoment | null
+  } = {}) {
+    const path=moment?.href ?? videoPath(video.id,shorts)
+    if(canShare(video) && path!==location.pathname+location.search){
       if(replace) window.history.replaceState(null,'',path)
-      else window.history.pushState(null,'',path)
+      else {
+        rememberPage()
+        window.history.pushState(null,'',path)
+      }
     }
     const active=videoRef.current
     const same=video.id===selectedVideo?.id
-    if(same && shorts!==shortsMode && active) {
+    if(moment) {
+      pendingTime.current={id:video.id,time:moment.time,play}
+      if(same && active && shorts===shortsMode) restoreTime(active,video.id)
+    } else if(same && shorts!==shortsMode && active) {
       pendingTime.current={id:video.id,time:active.currentTime,play:!active.paused}
       flushCurrentVideo()
     }
     if(!same) {
-      pendingTime.current=null
-      if(play && !shorts) playNextRef.current=video.id
+      if(!moment) pendingTime.current=null
+      if(play && !shorts && !moment) playNextRef.current=video.id
       selectVideo(video.id)
     }
     setShortsPausedByUser(false)
     setShortsMode(shorts)
     setShortsFullscreen(false)
     if(!shorts) window.scrollTo(0,0)
+  }
+
+  function selectResult(video:Video, moment:SearchMoment|null) {
+    jumpTo(video,shortsMode,{play:true,moment})
   }
 
   async function openVideo(id:number, shorts:boolean, time:number|null, sessionKey=sessionKeyRef.current) {
@@ -307,6 +339,8 @@ export function App() {
         return [video]
       }
     },sessionKey?'recommended':'feed','Видео недоступно.',sessionKey)
+    // Forward navigation can reuse an already loaded player without a new metadata event.
+    if(time!=null && selectedVideoRef.current?.id===id && videoRef.current) restoreTime(videoRef.current,id)
   }
 
   function leaveSection(){
@@ -360,7 +394,12 @@ export function App() {
       setShortsMode(saved.shorts)
       setShortsPausedByUser(false)
       const latest=new Map(queueRef.current.map(item=>[item.id,item]))
-      setVideos(saved.videos.map(item=>latest.get(item.id)??item))
+      // A moment belongs to the saved query, even if a newer query found the same video.
+      setVideos(saved.videos.map(item=>{
+        const current=latest.get(item.id) ?? item
+        if(current.matchTimeSec===item.matchTimeSec && current.matchSource===item.matchSource) return current
+        return {...current,matchTimeSec:item.matchTimeSec,matchSource:item.matchSource}
+      }))
       setCursor(saved.cursor)
       setSelectedId(saved.id)
       pendingTime.current={id:saved.id,time:saved.time,play:saved.shorts}
@@ -406,10 +445,15 @@ export function App() {
     setShortsMode(false)
     pendingTime.current=null
     if(route.kind==='collection' && sessionKey){
-      setCollectionName('')
+      setCollection(null)
       void loadVideoCollection(async options=>{
-        const page=await collectionPage(route.id,options)
-        if(!options.signal.aborted && sessionKey===sessionKeyRef.current)setCollectionName(page.name)
+        const page=await collectionPage(route.id,options,undefined,route.resume)
+        if(!options.signal.aborted && sessionKey===sessionKeyRef.current) {
+          const first=page.items[0]
+          const resume=route.resume && first?.id===page.resumeVideoId && page.resumeVideoId!=null
+          setCollection({id:route.id,name:page.name,resume})
+          if(resume) pendingTime.current={id:first.id,time:first.completed?0:first.progressSec??0,play:true}
+        }
         return {items:page.items,cursor:page.nextCursor?{kind:'collection',id:route.id,page:page.nextCursor}:null}
       },'collection','В коллекции пока нет доступных видео.')
       return
@@ -434,6 +478,13 @@ export function App() {
   }
 
   useEffect(()=>{
+    // Reopening a collection can keep the current player mounted.
+    if(!loadingFeed && feedMode==='collection' && collection?.resume && selectedVideo && videoRef.current) {
+      restoreTime(videoRef.current,selectedVideo.id)
+    }
+  },[collection,loadingFeed,feedMode])
+
+  useEffect(()=>{
     if(dialog || showOnboarding || showReportDialog || studioOpen){
       videoRef.current?.pause()
       window.clearTimeout(searchTimerRef.current)
@@ -456,7 +507,7 @@ export function App() {
   },[message,error])
 
   const collect=()=>auth?setDialog('collect'):askLogin('collect')
-  const goBack=()=>{if(selectedIndex>0)jumpTo(videos[selectedIndex-1],shortsMode,true,true)}
+  const goBack=()=>{if(selectedIndex>0)jumpTo(videos[selectedIndex-1],shortsMode,{replace:true,play:true})}
   const goForward=()=>moveSelection(1)
   const switchMode=()=>{if(selectedVideo)jumpTo(selectedVideo,!shortsMode);else setShortsMode(false)}
   const stepper=useGlass('selection')
@@ -484,8 +535,9 @@ export function App() {
         <main className={'watch-area'+(cinema&&!shortsMode?' theater':'')+(shortsMode?' is-shorts':'')}>
           <div className="now">
             <div className="section-head">
-              <h2>{shortsMode?'Shorts':missing?'Видео':feedMode==='collection'?collectionName||pageTitle:pageTitle}</h2>
-              {feedMode==='collection' ? <button className="reset-link" onClick={()=>navigate('/collections')}>Коллекции</button> :
+              <h2>{shortsMode?'Shorts':missing?'Видео':feedMode==='collection'?collection?.name||pageTitle:pageTitle}</h2>
+              {feedMode==='collection' && collection?.resume ? <button className="reset-link" onClick={()=>navigate('/collections/'+collection.id)}>С начала</button> :
+              feedMode==='collection' ? <button className="reset-link" onClick={()=>navigate('/collections')}>Коллекции</button> :
               feedMode==='search' ? <button className="reset-link" onClick={()=>navigate('/')}>Сбросить <X/></button> :
                 <AppleButton className="refresh" title="Обновить ленту" aria-label="Обновить ленту" onClick={()=>navigate(feedMode==='recommended'||feedMode==='feed'?'/':'/'+feedMode)} disabled={busy}><RotateCw/></AppleButton>}
               {!shortsMode && selectedVideo && <div className="stepper" ref={stepper}>
@@ -495,7 +547,7 @@ export function App() {
               </div>}
             </div>
             {shortsMode ? (
-              <Shorts collect={collect}
+              <Shorts collect={collect} watchLater={watchLater} savingLater={savingLater}
                 busy={busy} shortsFullscreen={shortsFullscreen} shortsPausedByUser={shortsPausedByUser}
                 setShortsPausedByUser={setShortsPausedByUser} videoRef={videoRef} share={share} restoreTime={restoreTime}
                 navigate={navigate} emptyView={emptyView} playback={playback} actions={actions}
@@ -506,14 +558,16 @@ export function App() {
                 cinema={cinema} setCinema={setCinema} autoNext={autoNext} videoRef={videoRef} restoreTime={restoreTime}
                 goForward={goForward} playback={playback} feed={feed} pausedByOverlay={playerDisabled || showReportDialog}
               />
-              <Details collect={collect} key={'details'+selectedVideo.id} video={selectedVideo} mode={feedMode} admin={auth?.role==='ADMIN'}
+              <Details collect={collect} key={'details'+selectedVideo.id} video={selectedVideo} mode={feedMode} select={selectResult} admin={auth?.role==='ADMIN'}
+                watchLater={watchLater} savingLater={savingLater}
                 like={()=>void likeSelected()} save={()=>void favoriteSelected()} share={share} hide={()=>void notInterestedSelected()}
                 remove={()=>void removeSelectedFromHistory()} report={openReport} destroy={()=>void deleteSelectedVideo()}
                 edit={()=>setDialog('edit')} filter={(key,value)=>navigate(searchPath({...emptyFilters,[key]:value}))}/>
             </> : emptyView}
           </div>
           <Queue videos={videos} id={selectedVideo?.id} durations={localDurations} list={listRef} auto={autoNext}
-            toggle={()=>setAutoNext(!autoNext)} select={id=>{const video=videos.find(v=>v.id===id);if(video)jumpTo(video,shortsMode,false,true)}}
+            organize={auth && feedMode==='collection' && collection && selectedVideo ? ()=>setDialog('organize') : undefined}
+            mode={feedMode} shorts={shortsMode} toggle={()=>setAutoNext(!autoNext)} select={selectResult}
             scroll={()=>{if(!loadMoreError)void loadMore()}}>
             {loadMoreError && <p role="alert">{loadMoreError}</p>}
             {cursor && <AppleButton className="soft load-more" onClick={()=>void loadMore()} disabled={busy || loadingMore}>
@@ -539,11 +593,13 @@ export function App() {
       {(dialog==='collections'||dialog==='collect') && auth &&
         <Collections key={auth.sessionKey} sessionKey={auth.sessionKey}
           videoId={dialog==='collect'?selectedVideo?.id:undefined}
-          close={dialog==='collections'?leaveSection:closeDialog} open={id=>navigate('/collections/'+id,true)}
+          close={dialog==='collections'?leaveSection:closeDialog} open={(id,resume)=>navigate('/collections/'+id+(resume?'?resume=true':''),true)}
           changed={(id,name)=>{
             if(sessionKeyRef.current!==auth.sessionKey)return
-            if(location.pathname==='/collections/'+id)navigate(name?location.pathname:'/',true)
+            if(feedMode==='collection' && collection?.id===id)navigate(name?'/collections/'+id:'/',true)
           }}/>}
+      {dialog==='organize' && auth && collection && feedMode==='collection' &&
+        <OrganizeCollection sessionKey={auth.sessionKey} collection={collection} feed={feed} close={closeDialog}/>}
       {dialog==='share' && selectedVideo && <ShareDialog id={selectedVideo.id} seconds={shareTime} close={closeDialog}/>}
       <VideoDialogs
         studio={studio} dialog={dialog} auth={auth} busy={busy} error={error} message={message}

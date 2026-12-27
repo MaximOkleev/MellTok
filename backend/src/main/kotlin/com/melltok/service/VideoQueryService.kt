@@ -28,13 +28,22 @@ class VideoQueryService(
         val safeSize = size.coerceIn(1, 50)
         val relevance = cleanQuery.isNotEmpty() && sort.equals("relevance", true)
         val filtered = publicSpecification(category, tag).and(searchVisibilityAndRating(user, sort))
+        val matches = if (cleanQuery.isEmpty()) emptyMap() else contentSearch.matches(cleanQuery)
         val specification = if (cleanQuery.isEmpty()) filtered else
-            filtered.and(contentMatches(cleanQuery, contentSearch.matches(cleanQuery), relevance))
+            filtered.and(contentMatches(cleanQuery, matches.keys, relevance))
         val order = if (relevance || sort.equals("rating", true)) Sort.unsorted() else searchSort(sort)
         val pageable = PageRequest.of(safePage, safeSize, order)
         val result = videos.findAll(specification, pageable)
         val visible = result.content
-        val dtos = mapper.toDtos(visible, user)
+        val mapped = mapper.toDtos(visible, user)
+        val dtos = if (matches.isEmpty()) mapped else mapped.mapIndexed { index, dto ->
+            val moment = matches[visible[index].storedFileName] ?: return@mapIndexed dto
+            // Telegram imports truncate fractional durations. The player knows the exact end.
+            if (dto.durationSec != null && (dto.durationSec <= 0 || moment.timeSec >= dto.durationSec + 1.0)) {
+                return@mapIndexed dto
+            }
+            dto.copy(matchTimeSec = moment.timeSec, matchSource = moment.source)
+        }
         searchEvents.save(
             SearchQueryEvent(
                 userId = user?.id,

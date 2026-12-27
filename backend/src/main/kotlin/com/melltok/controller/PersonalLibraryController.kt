@@ -6,6 +6,8 @@ import jakarta.servlet.http.HttpServletRequest
 import org.springframework.web.bind.annotation.*
 
 data class CollectionInput(val name: String, val videoId: Long? = null)
+data class CollectionOrderInput(val direction: String)
+data class CollectionMoveInput(val targetCollectionId: Long)
 data class InterestInput(val interests: List<String>)
 
 @RestController
@@ -32,7 +34,30 @@ class PersonalLibraryController(private val auth: AuthService, private val libra
 
     @GetMapping("/collections/{id}")
     fun getCollection(request: HttpServletRequest, @PathVariable id: Long,
-                      @RequestParam(required = false) before: Long?) = library.page(viewer(request), id, before)
+                      @RequestParam(required = false) before: Long?,
+                      @RequestParam(defaultValue = "false") resume: Boolean) =
+        library.page(viewer(request), id, before, resume)
+
+    @PutMapping("/collections/watch-later/videos/{videoId}")
+    fun watchLater(request: HttpServletRequest, @PathVariable videoId: Long) =
+        library.watchLater(viewer(request), videoId)
+
+    @PutMapping("/collections/{id}/videos/{videoId}/order")
+    @ResponseStatus(org.springframework.http.HttpStatus.NO_CONTENT)
+    fun reorderVideo(request: HttpServletRequest, @PathVariable id: Long, @PathVariable videoId: Long,
+                     @RequestBody body: CollectionOrderInput) =
+        library.reorder(viewer(request), id, videoId, body.direction)
+
+    @PostMapping("/collections/{id}/videos/{videoId}/move")
+    @ResponseStatus(org.springframework.http.HttpStatus.NO_CONTENT)
+    fun moveVideo(request: HttpServletRequest, @PathVariable id: Long, @PathVariable videoId: Long,
+                  @RequestBody body: CollectionMoveInput) =
+        library.move(viewer(request), id, videoId, body.targetCollectionId)
+
+    @PutMapping("/collections/{id}/videos/{videoId}/resume")
+    @ResponseStatus(org.springframework.http.HttpStatus.NO_CONTENT)
+    fun resumeCollection(request: HttpServletRequest, @PathVariable id: Long, @PathVariable videoId: Long) =
+        library.resume(viewer(request), id, videoId)
 
     @PutMapping("/collections/{id}/videos/{videoId}")
     @ResponseStatus(org.springframework.http.HttpStatus.NO_CONTENT)
@@ -50,4 +75,7 @@ class PersonalLibraryController(private val auth: AuthService, private val libra
     @PutMapping("/interests")
     fun setInterests(request: HttpServletRequest, @RequestBody body: InterestInput) =
         library.interests(viewer(request), body.interests)
+
+    @PostMapping("/interests/reset-learned")
+    fun resetLearnedInterests(request: HttpServletRequest) = library.resetLearnedInterests(viewer(request))
 }

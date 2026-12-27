@@ -13,6 +13,7 @@ import org.springframework.http.MediaType
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.get
 import org.springframework.test.web.servlet.post
+import org.springframework.test.web.servlet.put
 import org.springframework.test.web.servlet.delete
 
 @SpringBootTest
@@ -120,6 +121,32 @@ class ApiIntegrationTest @Autowired constructor(
 
     @BeforeEach
     fun clean() = users.deleteAll()
+
+    @Test
+    fun `learned interests reset requires an authenticated write and preserves selected topics`() {
+        val url = "/api/me/interests/reset-learned"
+        mvc.post(url) { header("X-MellTok-Request", "1") }.andExpect { status { isUnauthorized() } }
+        val session = requireNotNull(mvc.post("/api/auth/register") {
+            header("X-MellTok-Request", "1")
+            contentType = MediaType.APPLICATION_JSON
+            content = """{"username":"reset-user","password":"strong-pass-1"}"""
+        }.andExpect { status { isOk() } }.andReturn().response.getCookie("melltok_session"))
+        mvc.put("/api/me/interests") {
+            cookie(session)
+            header("X-MellTok-Request", "1")
+            contentType = MediaType.APPLICATION_JSON
+            content = """{"interests":["Игры"]}"""
+        }.andExpect { status { isOk() } }
+        mvc.post(url) { cookie(session) }.andExpect { status { isForbidden() } }
+        mvc.post(url) {
+            cookie(session)
+            header("X-MellTok-Request", "1")
+        }.andExpect {
+            status { isOk() }
+            jsonPath("$[0]") { value("игры") }
+        }
+        assertTrue(users.findByUsername("reset-user")!!.preferencesResetAt != null)
+    }
 
     @Test
     fun `unicode password exceeding bcrypt bytes is rejected before saving user`() {
