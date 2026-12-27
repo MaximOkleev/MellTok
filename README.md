@@ -2,6 +2,8 @@
 
 MellTok собирает короткие видео из Telegram в одну ленту. Смотреть ролики можно без регистрации.
 
+[План улучшений](docs/improvements.md) · [Безопасное развёртывание](docs/security.md)
+
 ## Разработка с GitHub или из архива
 
 В [репозитории MellTok](https://github.com/MaximOkleev/MellTok) откройте **Code → Codespaces → Create codespace on main**.
