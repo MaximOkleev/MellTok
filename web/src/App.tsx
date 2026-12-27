@@ -80,7 +80,11 @@ export function App() {
   } = feed
   const playback = usePlayback({
     auth, setVideos, setMessage, setError, shortsMode, setShortsFullscreen, videoRef,
-    selectedVideoRef, sessionKeyRef, feedModeRef, collectionId:collection?.id
+    selectedVideoRef, sessionKeyRef, feedModeRef, collectionId:collection?.id,
+    onComplete: () => {
+      if (autoNext && hasNext) moveSelection(1)
+      else if (shortsMode) setShortsPausedByUser(true)
+    }
   })
   const { networkStatus, setNetworkStatus, flushCurrentVideo } = playback
   const { form, askLogin, closeDialog } = useAccountForm({
@@ -555,7 +559,7 @@ export function App() {
               />
             ) : selectedVideo ? <>
               <WatchVideo
-                cinema={cinema} setCinema={setCinema} autoNext={autoNext} videoRef={videoRef} restoreTime={restoreTime}
+                cinema={cinema} setCinema={setCinema} videoRef={videoRef} restoreTime={restoreTime}
                 goForward={goForward} playback={playback} feed={feed} pausedByOverlay={playerDisabled || showReportDialog}
               />
               <Details collect={collect} key={'details'+selectedVideo.id} video={selectedVideo} mode={feedMode} select={selectResult} admin={auth?.role==='ADMIN'}

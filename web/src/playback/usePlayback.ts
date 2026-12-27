@@ -29,11 +29,12 @@ type Options = {
   sessionKeyRef: RefObject<string | undefined>
   feedModeRef: RefObject<FeedMode>
   collectionId?: number
+  onComplete: () => void
 }
 
 export function usePlayback({
   auth, setVideos, setMessage, setError, shortsMode, setShortsFullscreen, videoRef,
-  selectedVideoRef, sessionKeyRef, feedModeRef, collectionId
+  selectedVideoRef, sessionKeyRef, feedModeRef, collectionId, onComplete
 }: Options) {
   const [recordCollection]=useState(()=>collectionResumeWriter(async (session,id,videoId)=>{
     if(session===sessionKeyRef.current) await personalApi(session).resume(id,videoId)
@@ -260,6 +261,15 @@ export function usePlayback({
     if (sessionKeyRef.current) rememberRecent(playbackSamplesRef.current, videoId, playbackSample(player.currentTime))
   }
 
+  function finishPlayback(videoId: number, player: HTMLVideoElement): void {
+    // A late event from the previous slot must never advance the new selection.
+    if (document.hidden || !player.ended || player !== videoRef.current || selectedVideoRef.current?.id !== videoId) return
+    trackPlayback(videoId, player)
+    clearPlaybackTracking(videoId)
+    void saveVideoProgress(videoId, player.duration, player.duration, true)
+    onComplete()
+  }
+
   function flushCurrentVideo(): void {
     const player = videoRef.current
     const currentVideo = selectedVideoRef.current
@@ -360,7 +370,7 @@ export function usePlayback({
   return {
     networkStatus, setNetworkStatus, playerSettingsRef, playbackRate, suppressShortsPauseRef,
     progressSaveAtRef, saveVideoProgress, clearPlaybackTracking,
-    beginPlaybackTracking, trackPlayback, resetPlaybackAfterSeek, flushCurrentVideo, seekVideo,
+    beginPlaybackTracking, trackPlayback, resetPlaybackAfterSeek, finishPlayback, flushCurrentVideo, seekVideo,
     handleVideoDoubleClick, changeVolume, toggleMute, changePlaybackRate, rememberVolume,
     openFullscreen, togglePictureInPicture, clearSamples
   }

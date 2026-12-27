@@ -170,7 +170,7 @@ kbd {border:1px solid #ffffff24;border-radius:6px;font-weight:600;font-family:in
 .deck time {font-variant-numeric:tabular-nums;font-weight:700;font-size:13px;margin-right:auto;white-space:nowrap}
 .deck time span {color:#d0d0d4}
 .seek-line {position:relative;margin:0 4px 3px}
-.deck input[type=range] {display:block;appearance:none;cursor:pointer;width:100%;height:18px;background:transparent;border:0;padding:0;--fill:var(--accent);--track:linear-gradient(90deg,var(--fill) var(--value),#ffffff59 var(--value))}
+.deck input[type=range] {display:block;appearance:none;cursor:pointer;touch-action:none;width:100%;height:18px;background:transparent;border:0;padding:0;--fill:var(--accent);--track:linear-gradient(90deg,var(--fill) var(--value),#ffffff59 var(--value))}
 .deck input[type=range]::-webkit-slider-runnable-track {background:var(--track);height:4px;border-radius:5px}
 .deck input[type=range]::-moz-range-track {background:var(--track);height:4px;border-radius:5px}
 .deck input[type=range]::-webkit-slider-thumb {appearance:none;height:12px;width:12px;background:var(--fill);border-radius:100%;margin-top:-4px}
@@ -201,16 +201,16 @@ kbd {border:1px solid #ffffff24;border-radius:6px;font-weight:600;font-family:in
   .speed-panel {bottom:calc(100% + 32px)}
 }
 @container (max-width:350px) {
-  .deck time.long-video span {display:none}
+  .deck time.long-video span {display:block}
 }
 @container (max-width:320px) {
-  .deck time span {display:none}
   .deck .deck-row {gap:3px}
   .volume-control {min-width:48px}
 }
-@container (max-width:275px) {
-  .deck .deck-row {gap:1px}
-  .deck .deck-row time {margin-left:1px;padding-right:1px}
+@container (max-width:295px) {
+  .deck .deck-row {gap:2px}
+  .deck .deck-row time {margin-left:3px;padding-right:1px}
+  .screen .deck time span {display:block}
 }
 .scrub-tip {pointer-events:none;position:absolute;bottom:25px;background:#101014eb;box-shadow:0 4px 8px #0005;border-radius:8px;text-align:center;transform:translateX(-50%);padding:5px;font-size:12px}
 .scrub-tip div {width:132px;aspect-ratio:16/9;border-radius:6px;margin-bottom:3px}
@@ -281,17 +281,17 @@ body:has(dialog[open],.modal-backdrop,.shorts-stage-fullscreen) {overflow:hidden
 .empty-feed .hot {margin-top:12px}
 
 /* Shorts */
-.shorts-stage {height:calc(100dvh - var(--header) - 102px);min-height:480px;touch-action:pan-x;border-radius:20px;background:#060608}
+.shorts-stage {--controls-space:96px;height:calc(100dvh - var(--header) - 102px);min-height:480px;touch-action:pan-x;border-radius:20px;background:#060608}
 .shorts-stage-fullscreen {height:100dvh;min-height:0;border-radius:0}
 .shorts-position {display:flex;align-items:center;gap:10px;left:14px;right:auto;top:12px;padding:5px 7px}
 .shorts-back {margin:0;border:0;border-radius:50%;padding:5px}
 .shorts-back:hover {background:#ffffff1a}
-.shorts-side-actions {bottom:80px;gap:10px;max-height:calc(100% - 155px);overflow-y:auto;scrollbar-width:none}
+.shorts-side-actions {bottom:var(--controls-space);gap:10px;max-height:calc(100% - var(--controls-space) - 68px);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none}
 .shorts-side-actions button {flex:none;width:54px;height:54px;min-height:54px;display:grid;place-items:center;align-content:center;gap:0;padding:0;border-radius:18px;background:#222229ce;border:1px solid #ffffff16}
 .shorts-side-actions button span {font-size:10px;line-height:1.1;margin-top:3px;max-width:100%;overflow:hidden}
 .shorts-side-actions button:hover {background:#41414b}
 .shorts-side-actions button.is-liked {background:#b91e4f}
-.shorts-bottom {bottom:73px;pointer-events:none}
+.shorts-bottom {bottom:var(--controls-space);pointer-events:none}
 .shorts-bottom strong {font-size:17px;overflow-wrap:anywhere}
 .shorts-meta-line {margin-top:8px}
 .shorts-video {background:#060608}
@@ -449,9 +449,9 @@ body:has(dialog[open],.modal-backdrop,.shorts-stage-fullscreen) {overflow:hidden
   .center-play {width:56px;height:56px}
   .center-play svg.lucide {width:24px;height:24px}
   .screen,.shorts-stage,.empty-feed {border-radius:14px}
-  .shorts-stage {height:calc(100dvh - var(--header) - 82px);min-height:400px}
+  .shorts-stage {--controls-space:82px;height:calc(100dvh - var(--header) - 82px);min-height:400px}
   .shorts-stage-fullscreen {height:100dvh;min-height:0;border-radius:0}
-  .shorts-side-actions {right:8px;bottom:70px;gap:8px}
+  .shorts-side-actions {right:8px;gap:8px}
   .shorts-side-actions button {width:44px;height:44px;min-height:44px;border-radius:50%}
   .shorts-side-actions button span {display:none}
   .shorts-bottom {left:14px;right:58px}
@@ -485,6 +485,16 @@ body:has(dialog[open],.modal-backdrop,.shorts-stage-fullscreen) {overflow:hidden
   .tag-row {gap:6px}
   .toast {font-size:12px;bottom:12px}
   .studio-head .soft {padding-inline:9px;font-size:12px}
+}
+@container shorts (max-height:610px) {
+  .shorts-side-actions {
+    /* Fit all seven actions above the deck. Keep the list scrollable in landscape. */
+    --action-size:clamp(36px,calc((100cqh - var(--controls-space) - 52px) / 7),44px);
+    gap:4px;
+    max-height:calc(100% - var(--controls-space) - 16px);
+  }
+  .shorts-side-actions button {width:var(--action-size);height:var(--action-size);min-height:var(--action-size)}
+  .shorts-side-actions button span {display:none}
 }
 @media (prefers-reduced-motion:reduce) {
   *,*::before,*::after {animation-duration:.01ms!important;transition-duration:.01ms!important}

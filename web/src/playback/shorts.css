@@ -1,5 +1,6 @@
 .shorts-stage {
   position: relative;
+  container: shorts / size;
   width: 100%;
   height: 100%;
   min-height: 0;
@@ -20,15 +21,20 @@
   touch-action: none;
 }
 
-.shorts-video::-webkit-media-controls-fullscreen-button {
-  display: none;
-}
-
 .shorts-stack {
   position: absolute;
   inset: 0;
   display: grid;
   place-items: center;
+}
+
+/* Keep the speed menu above the caption and reactions. */
+.shorts-stack .deck {
+  z-index: 5;
+}
+
+.shorts-stack .waiting {
+  pointer-events: none;
 }
 
 .shorts-item {
@@ -53,12 +59,12 @@
   display: block;
   object-fit: contain;
   background: #000;
+  cursor: pointer;
 }
 
 .shorts-side-actions {
   position: absolute;
   right: 22px;
-  bottom: 116px;
   z-index: 4;
   display: grid;
   gap: 12px;
@@ -119,7 +125,6 @@
   position: absolute;
   left: 24px;
   right: 104px;
-  bottom: 22px;
   z-index: 4;
   max-width: 620px;
   text-shadow: 0 2px 16px rgba(0,0,0,.75);
@@ -180,7 +185,6 @@
 
   .shorts-side-actions {
     right: 10px;
-    bottom: 122px;
     gap: 8px;
   }
 
@@ -194,7 +198,6 @@
   .shorts-bottom {
     left: 14px;
     right: 74px;
-    bottom: 14px;
   }
 
   .shorts-bottom strong {

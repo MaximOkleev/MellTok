@@ -1,12 +1,12 @@
 import React, { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import {
-  ListVideo, Bookmark, ChevronLeft, ChevronRight, Clock3, Flag, Heart, Maximize, Minimize, Pause, Play, Share2,
+  ListVideo, Bookmark, ChevronLeft, ChevronRight, Clock3, Flag, Heart, Share2,
   ThumbsDown
 } from 'lucide-react'
 import { useVideoWindow, VideoSlot } from './VideoSlot'
-import { retryMedia } from './recovery'
+import { Player } from './Player'
 import { AppleButton } from '../ui/Appearance'
-import { PlayLens, useGlass } from '../ui/Glass'
+import { useGlass } from '../ui/Glass'
 import { minimumWatchSeconds } from '../api/playback-tracker'
 import { type Setter } from '../app/types'
 import { canShare, smartTitle, mediaUrl } from '../site/video'
@@ -44,7 +44,7 @@ export function Shorts({
   const {
     playerSettingsRef, playbackRate, suppressShortsPauseRef,
     saveVideoProgress, clearPlaybackTracking, beginPlaybackTracking, trackPlayback,
-    resetPlaybackAfterSeek, rememberVolume, openFullscreen
+    resetPlaybackAfterSeek, rememberVolume, finishPlayback
   } = playback
   const {
     likeSelected, favoriteSelected, notInterestedSelected, openReport
@@ -52,14 +52,11 @@ export function Shorts({
   const slots = useVideoWindow(videos, selectedIndex, videoRef)
   const [unavailable, setUnavailable] = useState(false)
   const shortsWheelAtRef = useRef(0)
-  const shortsTouchStartRef = useRef<number | null>(null)
+  const shortsTouchStartRef = useRef<{ x: number; y: number } | null>(null)
 
   useEffect(() => {
     const player = videoRef.current
     if (!player || !selectedVideo || pausedByOverlay) return
-    player.playbackRate = playbackRate
-    player.volume = playerSettingsRef.current.volume
-    player.muted = playerSettingsRef.current.muted
     if (document.hidden || shortsPausedByUser) {
       player.pause()
       return
@@ -67,9 +64,10 @@ export function Shorts({
     void player.play().catch(error => {
       if (error.name === 'NotAllowedError' && videoRef.current === player) setShortsPausedByUser(true)
     })
-  }, [selectedVideo?.id, playbackRate, shortsPausedByUser, pausedByOverlay])
+  }, [selectedVideo?.id, shortsPausedByUser, pausedByOverlay])
 
   function handleShortsWheel(event: React.WheelEvent<HTMLDivElement>): void {
+    if ((event.target as Element).closest('.deck, .shorts-side-actions')) return
     if (Math.abs(event.deltaY) < 28) return
     // The fullscreen stage locks page scrolling in CSS. React wheel events are passive.
     const now = Date.now()
@@ -79,24 +77,30 @@ export function Shorts({
   }
 
   function handleShortsTouchStart(event: React.TouchEvent<HTMLDivElement>): void {
-    shortsTouchStartRef.current = event.touches[0]?.clientY ?? null
+    // A drag that starts on a slider or in the action list belongs to that control,
+    // even if the finger leaves its bounds before touchend.
+    const touch = event.touches[0]
+    shortsTouchStartRef.current = event.touches.length === 1 &&
+      !(event.target as Element).closest('.deck, .shorts-side-actions, .shorts-position, button')
+      ? { x: touch.clientX, y: touch.clientY } : null
   }
 
   function handleShortsTouchEnd(event: React.TouchEvent<HTMLDivElement>): void {
     const start = shortsTouchStartRef.current
     shortsTouchStartRef.current = null
-    const end = event.changedTouches[0]?.clientY
-    if (start == null || end == null || Math.abs(start - end) < 48) return
-    moveShort(start > end ? 1 : -1)
+    const end = event.changedTouches[0]
+    if (!start || !end) return
+    const dy = start.y - end.clientY
+    if (Math.abs(dy) < 48 || Math.abs(dy) <= Math.abs(start.x - end.clientX)) return
+    moveShort(dy > 0 ? 1 : -1)
   }
 
   const shortsPanel=useGlass('shorts',selectedVideo?.id)
 
   function toggleShortPlayback() {
     const player=videoRef.current
-    if (!player) return
-    if (unavailable) retryMedia(player)
-    else if (player.paused && (!player.error || shortsPausedByUser)) {
+    if (!player || unavailable) return
+    if (player.paused && (!player.error || shortsPausedByUser)) {
       void player.play().catch(()=>{if(videoRef.current===player) setShortsPausedByUser(true)})
     } else {
       setShortsPausedByUser(true)
@@ -114,8 +118,8 @@ export function Shorts({
     >
       {selectedVideo ? (
           <>
-            {selectedVideo.previewUrl && <img className="shorts-aura" src={mediaUrl(selectedVideo.previewUrl)} alt=""/>}
-            <div className="shorts-stack">
+            <Player shorts video={selectedVideo} player={videoRef} playback={playback} unavailable={unavailable}
+              fullscreen={shortsFullscreen} onToggle={toggleShortPlayback}>
               {slots.map(({ video, active: isActive, preload }) => {
                 return (
                     <article
@@ -129,8 +133,9 @@ export function Shorts({
                           onUnavailable={setUnavailable}
                           poster={video.previewUrl ? mediaUrl(video.previewUrl) : undefined}
                           className="shorts-video"
-                          controls
-                          muted={playerSettingsRef.current.muted}
+                          aria-label={smartTitle(video)}
+                          onClick={toggleShortPlayback}
+                          settings={playerSettingsRef.current}
                           onVolumeChange={event => rememberVolume(event.currentTarget)}
                           onReady={(node, recovered) => {
                             const duration = Number.isFinite(node.duration) ? Math.round(node.duration) : video.durationSec || 0
@@ -179,39 +184,14 @@ export function Shorts({
                               void saveVideoProgress(video.id, event.currentTarget.currentTime, event.currentTarget.duration, true)
                             }
                           }}
-                          onEnded={(event) => {
-                            if (document.visibilityState === 'hidden') return
-                            trackPlayback(video.id, event.currentTarget)
-                            clearPlaybackTracking(video.id)
-                            void saveVideoProgress(video.id, event.currentTarget.duration, event.currentTarget.duration, true)
-                            moveShort(1)
-                          }}
+                          onEnded={event => finishPlayback(video.id, event.currentTarget)}
                       />
                     </article>
                 )
               })}
-            </div>
-
-            {unavailable ? <div className="player-problem" role="alert">
-              Видео временно недоступно
-              <button className="soft" type="button" onClick={() => retryMedia(videoRef.current)}>Повторить</button>
-            </div> : shortsPausedByUser && <PlayLens key={selectedVideo.id} shorts resume={toggleShortPlayback}/>}
+            </Player>
             <div className="shorts-side-actions">
               {canShare(selectedVideo)&&<AppleButton onClick={share} aria-label="Поделиться"><Share2/><span>Ссылка</span></AppleButton>}
-              <AppleButton
-                  type="button"
-                  aria-label={shortsFullscreen ? 'Выйти из полноэкранного режима' : 'На весь экран'}
-                  onClick={openFullscreen}
-              >
-                {shortsFullscreen?<Minimize/>:<Maximize/>}<span>{shortsFullscreen ? 'Свернуть' : 'Экран'}</span>
-              </AppleButton>
-              <AppleButton
-                  type="button"
-                  aria-label={shortsPausedByUser ? 'Продолжить воспроизведение' : 'Пауза'}
-                  onClick={toggleShortPlayback}
-              >
-                {shortsPausedByUser ? <Play/> : <Pause/>}<span>{shortsPausedByUser ? 'Играть' : 'Пауза'}</span>
-              </AppleButton>
               <AppleButton type="button" className={selectedVideo.likedByMe ? 'is-liked' : ''} aria-pressed={Boolean(selectedVideo.likedByMe)} onClick={() => void likeSelected()} disabled={!selectedVideo} aria-label="Лайк" title={selectedVideo.likedByMe ? 'Убрать лайк' : 'Лайк'}>
                 <Heart fill={selectedVideo.likedByMe?'currentColor':'none'}/><span>{selectedVideo.likes}</span>
               </AppleButton>

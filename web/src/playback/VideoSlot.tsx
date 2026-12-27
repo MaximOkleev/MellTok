@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject, type VideoHTMLAttributes } from 'react'
 import type { VideoDto } from '../api/video-api'
+import type { PlayerSettings } from '../api/player-settings'
 import { mediaUrl } from '../site/video'
 import { hasHeadroom, preloadMode, releaseVideo, type Connection, type PreloadMode } from './preload'
 import { attachRecovery } from './recovery'
@@ -75,6 +76,7 @@ type SlotProps = VideoHTMLAttributes<HTMLVideoElement> & {
   video: VideoDto
   active: boolean
   player: PlayerRef
+  settings: PlayerSettings
   blocked: boolean
   onUnavailable: (failed: boolean) => void
   onReady: (node: HTMLVideoElement, recovered: boolean) => void
@@ -82,7 +84,7 @@ type SlotProps = VideoHTMLAttributes<HTMLVideoElement> & {
 
 // A slot stays keyed by video ID during promotion. Never reassign its src or
 // call load() on a normal handoff: the browser can play the existing buffer.
-export function VideoSlot({ video, active, player, preload, blocked, onUnavailable, onReady, ...props }: SlotProps) {
+export function VideoSlot({ video, active, player, settings, preload, blocked, onUnavailable, onReady, ...props }: SlotProps) {
   const ref = useRef<HTMLVideoElement>(null)
   const recovery = useRef<ReturnType<typeof attachRecovery> | null>(null)
   const blockedRef = useRef(blocked)
@@ -95,6 +97,11 @@ export function VideoSlot({ video, active, player, preload, blocked, onUnavailab
     const node = ref.current!
     if (!active) return
     player.current = node
+    // Unmuting a preloaded slot queues volumechange. Restore the user's level
+    // before that event can persist the new element's default volume of 100%.
+    node.volume = settings.volume
+    node.muted = settings.muted
+    node.playbackRate = settings.rate
     recovery.current = attachRecovery(node, () => blockedRef.current, onUnavailable)
     onUnavailable(false)
     if (node.error) node.load()
@@ -106,7 +113,7 @@ export function VideoSlot({ video, active, player, preload, blocked, onUnavailab
     }
   }, [active, player])
 
-  return <video {...(active ? props : { hidden: true, muted: true, tabIndex: -1 })}
+  return <video {...(active ? props : { hidden: true, tabIndex: -1 })} muted={!active || settings.muted}
     ref={ref} playsInline preload={preload} src={mediaUrl(video.url)}
     onLoadedMetadata={active ? event => onReady(event.currentTarget, recovery.current?.restore() ?? false) : undefined}/>
 }

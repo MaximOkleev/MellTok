@@ -1,6 +1,7 @@
 // Standalone Chromium playback bench. Only ever serves the local build and a synthetic MP4.
 // Node 20+, playwright, Chrome. See docs/performance.md for setup and reproducible commands.
 const { chromium } = require('playwright')
+const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
 const http = require('node:http')
@@ -10,7 +11,7 @@ const { values: args } = parseArgs({options: {
   dist:{type:'string', default:'web/dist'}, clip:{type:'string', default:'build/shorts/synthetic.mp4'},
   output:{type:'string', default:'build/shorts/results.json'}, switches:{type:'string', default:'200'},
   seconds:{type:'string', default:'1800'}, desktop:{type:'boolean'}, watch:{type:'boolean'},
-  kbps:{type:'string'}, latency:{type:'string', default:'0'}, steady:{type:'boolean'}
+  kbps:{type:'string'}, latency:{type:'string', default:'0'}, steady:{type:'boolean'}, controls:{type:'boolean'}
 }})
 const switches = Number(args.switches), duration = Number(args.seconds) * 1000
 if (!Number.isInteger(switches) || switches < 4 || switches >= 250 || !Number.isFinite(duration) || duration <= 0) {
@@ -22,7 +23,7 @@ const build = fs.readFileSync(path.join(root,'index.html'),'utf8').match(/\/asse
 const active = args.watch ? 'video.preview-video' : '.shorts-item.active video'
 const next = args.watch ? 'button[aria-label="Следующее видео"]' : '.shorts-position button[aria-label="Следующее видео"]'
 const viewport = args.desktop ? {width:1440,height:900} : {width:390,height:844}
-const report = { build,viewport,watch:!!args.watch,requested:{switches,seconds:duration/1000},clipBytes:clip.length,
+const report = { build,viewport,watch:!!args.watch,requested:args.controls?{controls:true}:{switches,seconds:duration/1000},clipBytes:clip.length,
   rangeRequests:0, bytesServed:0, memory:[], failures:[], probes:[], switches:[], apiPages:[],errors:[] }
 if (args.kbps) {
   const kbps = Number(args.kbps), latency = Number(args.latency)
@@ -196,9 +197,64 @@ async function run(browser, url) {
   }
   async function pause(paused){
     if((await state()).paused===paused)return
-    if(args.watch)await page.evaluate(()=>document.querySelector('button[aria-label="Пауза"],button[aria-label="Играть"]').click())
-    else await page.locator('.shorts-side-actions button[aria-label="'+(paused?'Пауза':'Продолжить воспроизведение')+'"]').click({timeout:1500})
-    await sleep(160)
+    const button=page.locator('.deck').getByRole('button',{name:paused?'Пауза':'Играть',exact:true})
+    if(args.desktop)await button.click()
+    else await button.tap()
+    await page.waitForFunction(value=>bench.current().paused===value,paused)
+  }
+  async function controls(){
+    const stage=page.locator(args.watch?'.screen':'.shorts-stage')
+    const deck=stage.locator('.deck')
+    const video=page.locator(active)
+    const toggle=page.getByRole('switch',{name:'Автопереход'})
+    const timeline=deck.getByRole('slider',{name:'Позиция видео'})
+    const volume=deck.getByRole('slider',{name:'Громкость'})
+    // Let the next slot warm up so promotion exercises the muted -> active transition.
+    await page.locator('video[hidden]').waitFor({state:'attached'})
+    await pause(true)
+    await deck.getByRole('button',{name:'Играть'}).waitFor()
+    assert.equal(await video.evaluate(v=>v.controls),false)
+    if(!args.watch){
+      assert.equal(await stage.getByRole('button',{name:/^(Играть|Пауза|Продолжить воспроизведение|Воспроизвести видео)$/}).count(),1)
+    }
+    assert.ok(await deck.locator('time span').isVisible())
+    assert.ok(await timeline.isVisible() && await volume.isVisible())
+    if(!args.watch && !args.desktop){
+      // The finger leaves the track by more than the Shorts swipe threshold.
+      const {x,y,width,height}=await timeline.boundingBox()
+      const drag=(type,fraction,dy)=>cdp.send('Input.dispatchTouchEvent',{type,
+        touchPoints:[{x:x+width*fraction,y:y+height/2+dy}]})
+      await drag('touchStart',.1,0)
+      await drag('touchMove',.35,-15)
+      await drag('touchMove',.7,-65)
+      await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
+      await page.waitForFunction(()=>bench.current().currentTime>bench.current().duration/2)
+      assert.equal((await state()).id,startingId)
+    }
+    await volume.press('Home')
+    await volume.press('ArrowRight')
+    await page.waitForFunction(()=>bench.current().volume===.01)
+    await deck.getByRole('button',{name:'Выключить звук'}).click()
+    assert.ok(await video.evaluate(v=>v.muted))
+    await deck.getByRole('button',{name:'Включить звук'}).click()
+    await deck.locator('.speed').click()
+    await deck.getByRole('menuitemradio',{name:'1.25×',exact:true}).click()
+    assert.ok(await video.evaluate(v=>!v.muted && v.paused && v.playbackRate===1.25))
+    await toggle.uncheck()
+    const end=()=>video.evaluate(v=>{v.currentTime=v.duration-.25;return v.play()})
+    await end()
+    await page.waitForFunction(()=>bench.current().ended)
+    await deck.getByRole('button',{name:'Играть'}).waitFor()
+    assert.equal((await state()).id,startingId)
+    await toggle.check()
+    await pause(false)
+    await waitPlaying()
+    await end()
+    await page.waitForFunction(id=>bench.current().src.endsWith('/'+id+'/file'),startingId-1)
+    await waitPlaying(.2)
+    assert.ok(await video.evaluate(v=>!v.muted && v.volume===.01 && v.playbackRate===1.25))
+    report.probes.push({kind:'controls',ok:true})
+    console.log('Playback controls passed')
   }
   async function actions(){
     await pause(true)
@@ -237,11 +293,12 @@ async function run(browser, url) {
     if(!result.ok)report.failures.push('offline-seek')
   }
   const offlineIndex = Math.min(7,switches-1)
-  fault.id = args.steady ? null : startingId-offlineIndex
+  fault.id = args.steady || args.controls ? null : startingId-offlineIndex
   await page.goto(url+(args.watch?'/watch/':'/shorts/')+startingId)
   await page.waitForSelector(active)
   if(args.watch)await page.evaluate(()=>bench.current().play())
   await waitPlaying(.2)
+  if(args.controls)return controls()
   const start = performance.now()
   report.startUTC=new Date().toISOString()
   const elapsed=()=>Math.round(performance.now()-start)
@@ -299,8 +356,11 @@ async function main(){
     report.chrome=browser.version()
     console.log(report.chrome,build,viewport)
     await run(browser,'http://127.0.0.1:'+server.address().port)
-    if(report.errors.length||report.failures.length||report.summary.distinct!==switches||
-       report.summary.peaks.dom>2||report.summary.peaks.playing>1)process.exitCode=1
+    if(report.errors.length||report.failures.length||!args.controls&&(
+       report.summary.distinct!==switches||report.summary.peaks.dom>2||report.summary.peaks.playing>1))process.exitCode=1
+  }catch(error){
+    report.failures.push(error.message)
+    throw error
   }finally{
     save();await browser?.close();server.close();server.closeAllConnections()
   }
