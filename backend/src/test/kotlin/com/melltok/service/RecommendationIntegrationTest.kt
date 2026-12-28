@@ -33,6 +33,20 @@ class RecommendationIntegrationTest @Autowired constructor(
     private fun user(name: String) = users.save(User(username = name, passwordHash = "unused"))
 
     @Test
+    fun `offline transfer advances resume without replaying engagement or overwriting newer progress`() {
+        val viewer = user("offline-merge")
+        val id = videos.save(Video(durationSec = 120)).id!!
+        for (sec in listOf(70, 5, 70)) {
+            watchProgress.saveProgress(id, viewer, VideoProgressRequest(sec, offlineResume = true))
+        }
+        val row = progress.findByUserIdAndVideoId(viewer.id, id)!!
+        assertEquals(70, row.positionSec)
+        assertEquals(0, row.maxPositionSec)
+        assertFalse(row.completed)
+        assertTrue(library.learned(viewer).isEmpty())
+    }
+
+    @Test
     fun `reset keeps manual choices and library but forgets old reactions skips and topic penalties`() {
         val viewer = user("reset-profile")
         val other = user("unchanged-profile")

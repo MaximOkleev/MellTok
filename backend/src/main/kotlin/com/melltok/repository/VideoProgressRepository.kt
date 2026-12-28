@@ -12,6 +12,10 @@ interface VideoProgressRepository : JpaRepository<VideoProgress, Long> {
     fun recentSkips(@Param("userId") userId: Long, @Param("since") since: java.time.Instant,
                     pageable: org.springframework.data.domain.Pageable): List<Long>
 
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("select p from VideoProgress p where p.userId = :uid and p.videoId = :vid")
+    fun lockResume(@Param("uid") uid: Long, @Param("vid") vid: Long): VideoProgress?
+
     fun findByUserIdAndVideoId(userId: Long, videoId: Long): VideoProgress?
     fun findAllByUserIdAndVideoIdIn(userId: Long, videoIds: Collection<Long>): List<VideoProgress>
     fun findAllByVideoIdIn(videoIds: Collection<Long>): List<VideoProgress>

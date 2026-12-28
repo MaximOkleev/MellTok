@@ -159,6 +159,15 @@ async function check(browser,width,height) {
     (await (await caches.open(key)).keys()).map(r=>new URL(r.url).pathname)))).flat())
   assert.deepEqual(paths.sort(),['/mell-192.png','/offline.html','/offline.js'])
   await next.goto(base+'/offline.html?save=44')
+  await next.getByText('Загрузить в эту вкладку').waitFor()
+  if (await next.getByLabel(/Сжать копию/).isVisible() || width>600) {
+    await next.getByLabel(/Сжать копию/).check()
+    await next.getByText('Загрузить в эту вкладку').click()
+    await next.getByText('Доступно до закрытия вкладки').waitFor({timeout:65000})
+    await next.waitForFunction(()=>document.querySelector('video').currentTime>0.1)
+    assert(await next.evaluate(()=>Math.min(document.querySelector('video').videoWidth,document.querySelector('video').videoHeight)<=480))
+    await next.reload()
+  }
   await next.getByText('Загрузить в эту вкладку').click()
   await next.waitForFunction(()=>document.querySelector('video').readyState>=2)
   await next.reload()
@@ -170,6 +179,11 @@ async function check(browser,width,height) {
   await next.getByLabel('Оставить на устройстве').check()
   await next.getByText('Сохранить на устройстве').click()
   await next.getByText(/Загрузка не завершена/).waitFor()
+  loggedIn=false
+  await next.reload()
+  await next.getByRole('button',{name:/Продолжить загрузку/}).click()
+  await next.getByText(/Загрузку начал другой пользователь/).waitFor()
+  loggedIn=true
   await next.reload()
   await next.getByRole('button',{name:/Продолжить загрузку/}).click()
   await next.getByText('Сохранено на устройстве').waitFor()
@@ -184,7 +198,9 @@ async function check(browser,width,height) {
   await next.waitForFunction(()=>document.querySelector('video').currentTime>5)
   await context.setOffline(false)
   next.once('dialog',dialog=>dialog.accept())
+  const resume=next.waitForRequest(request=>request.url()===base+'/api/videos/44/progress' && request.method()==='POST')
   await next.getByText('Передать позицию в аккаунт').click()
+  assert.equal((await resume).postDataJSON().offlineResume,true)
   await next.getByText('Позиция передана').waitFor()
   await context.setOffline(true)
   assert(await next.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))

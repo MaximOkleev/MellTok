@@ -152,7 +152,8 @@ data class VideoProgressRequest(
     val watchedSec: Double? = null,
     val impressionId: java.util.UUID? = null,
     val impressionSurface: String? = null,
-    val impressionSession: java.util.UUID? = null
+    val impressionSession: java.util.UUID? = null,
+    val offlineResume: Boolean = false
 )
 
 @Schema(description = "Запрос создания жалобы на видео")

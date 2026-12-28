@@ -38,6 +38,19 @@ class WatchProgressService(
             throw ValidationException("positionSec cannot exceed durationSec")
         }
         val position = request.positionSec.coerceAtLeast(0).let { duration?.let(it::coerceAtMost) ?: it }
+        if (request.offlineResume) {
+            val now = Instant.now()
+            val resume = progress.lockResume(user.id, id)
+                ?: VideoProgress(userId = user.id, videoId = id, startedAt = now)
+            if (position > resume.positionSec && !resume.completed) {
+                resume.positionSec = position
+                resume.durationSec = duration
+                resume.updatedAt = now
+                resume.lastOpenedAt = now
+                progress.save(resume)
+            }
+            return mapper.toDto(video, user)
+        }
         // Progress can reach us first when the browser reconnects or closes.
         val linked = if (request.impressionId != null && request.impressionSurface != null)
             interactions.recordImpression(id, user, request.impressionSurface, request.impressionSession, request.impressionId)

@@ -100,6 +100,7 @@ export interface VideoProgressRequest {
   "impressionId"?: string
   "impressionSurface"?: string
   "impressionSession"?: string
+  "offlineResume": boolean
 }
 
 export interface RecommendationPageDto {
@@ -270,7 +271,7 @@ export interface AccountAudit {
   "id": number
   "actorId": number
   "targetId": number
-  "action": "ROLE_ADMIN" | "ROLE_USER" | "DELETE_ACCOUNT" | "FACTOR_CONFIRMED" | "REVOKE_OTHERS"
+  "action": "ROLE_ADMIN" | "ROLE_USER" | "DELETE_ACCOUNT" | "FACTOR_CONFIRMED" | "REVOKE_OTHERS" | "VIDEO_UPLOAD" | "VIDEO_ACTIVE" | "VIDEO_HIDDEN" | "VIDEO_QUARANTINED" | "VIDEO_DELETE" | "VIDEO_EDIT"
   "occurredAt": string
 }
 

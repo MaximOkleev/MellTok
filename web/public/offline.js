@@ -8,6 +8,10 @@ let db, playing, controller
 const limit = 500 * 1048576
 const publicFetch = (url, options) => fetch(url, {credentials:'omit', cache:'no-store', redirect:'error', ...options})
 const keep = get('keep')
+const compact = get('compact')
+const format = 'video/webm;codecs=vp8,opus'
+get('compact-option').hidden = !(player.captureStream && player.requestVideoFrameCallback &&
+  window.MediaRecorder?.isTypeSupported(format) && HTMLCanvasElement.prototype.captureStream)
 const temporaryNotice = get('notice').textContent
 function mode() {
   get('notice').textContent = keep.checked
@@ -109,10 +113,10 @@ get('sync').onclick = async () => {
       statusText.textContent = 'Войдите в аккаунт, из которого сохранён ролик'
       return
     }
-    if (playing !== row || !confirm('Заменить позицию просмотра в аккаунте ' + user.username + ' на ' + row.position + ' с?')) return
+    if (playing !== row || !confirm('Передать позицию ' + row.position + ' с в аккаунт ' + user.username + '? Если вы уже посмотрели дальше, позиция в аккаунте сохранится.')) return
     const response = await fetch('/api/videos/' + row.id + '/progress', {
       method:'POST', redirect:'error', headers:{'Content-Type':'application/json','X-MellTok-Request':'1','X-MellTok-User':String(user.id)},
-      body:JSON.stringify({positionSec:row.position,impressionId:crypto.randomUUID()})
+      body:JSON.stringify({positionSec:row.position,offlineResume:true})
     })
     if (!response.ok) throw Error()
     statusText.textContent = 'Позиция передана'
@@ -130,12 +134,12 @@ async function show() {
     const play = document.createElement('button')
     play.textContent = (row.partial ? 'Продолжить загрузку · ' : '▶  ') + row.title
     const size = document.createElement('small')
-    size.textContent = mb(row.size)
+    size.textContent = mb(row.size) + (row.compressed ? ' · до 480p' : '')
     play.append(size)
     play.onclick = async () => {
       if (row.partial) {
         if (row.id !== id) location.assign('/offline.html?save=' + row.id)
-        else { keep.checked = true; mode(); get('save').click() }
+        else { keep.checked = true; compact.checked = !!row.compact; mode(); get('save').click() }
         return
       }
       try {
@@ -174,7 +178,7 @@ function checkpoint(file, row, signal) {
     req.onsuccess = () => {
       const current = req.result.find(item => item.id === id)
       const used = req.result.reduce((n,r) => n + (r.id === id ? 0 : r.size), 0)
-      if (signal.aborted || (current && !current.partial) || used + row.total > limit) {
+      if (signal.aborted || (current && (!current.partial || current.owner !== row.owner)) || used + row.total > limit) {
         if (used + row.total > limit) reject(new DOMException('Full','QuotaExceededError'))
         tx.abort()
         return
@@ -185,12 +189,75 @@ function checkpoint(file, row, signal) {
   })
 }
 
+// Only the local blob is played. Never open a microphone or camera.
+async function compress(file, signal) {
+  const source = document.createElement('video')
+  source.playsInline = source.muted = true
+  const url = URL.createObjectURL(file)
+  let stream, captured, recorder, timer, cancel, callback
+  try {
+    return await new Promise((resolve,reject)=>{
+      const fail = () => reject(Error('compression'))
+      cancel = fail
+      signal.addEventListener('abort',cancel,{once:true})
+      timer = setTimeout(fail, 15000)
+      source.onerror = fail
+      source.onloadeddata = () => {
+        try {
+          if (!Number.isFinite(source.duration) || source.duration <= 0 || source.duration > 300) return fail()
+          clearTimeout(timer)
+          timer = setTimeout(fail, source.duration * 1250 + 10000)
+          const canvas = document.createElement('canvas')
+          const scale = Math.min(1,480/Math.min(source.videoWidth,source.videoHeight),854/Math.max(source.videoWidth,source.videoHeight))
+          canvas.width = 2*Math.max(1,Math.round(source.videoWidth*scale/2))
+          canvas.height = 2*Math.max(1,Math.round(source.videoHeight*scale/2))
+          const context = canvas.getContext('2d')
+          const draw = () => {
+            context.drawImage(source,0,0,canvas.width,canvas.height)
+            get('meter').value = source.currentTime
+            callback = source.requestVideoFrameCallback(draw)
+          }
+          get('meter').max = source.duration
+          draw()
+          captured = source.captureStream()
+          stream = canvas.captureStream(24)
+          for (const track of captured.getAudioTracks()) stream.addTrack(track)
+          recorder = new MediaRecorder(stream,{mimeType:format,videoBitsPerSecond:650000,audioBitsPerSecond:96000})
+          const chunks = []
+          recorder.ondataavailable = event => chunks.push(event.data)
+          recorder.onerror = fail
+          recorder.onstop = () => {
+            const copy = new Blob(chunks,{type:format})
+            if (!source.ended || !copy.size) return fail()
+            resolve(copy.size<file.size ? copy : file)
+          }
+          source.onended = () => {if(recorder.state!=='inactive')recorder.stop()}
+          recorder.start(1000)
+          source.play().catch(fail)
+        } catch { fail() }
+      }
+      source.src = url
+    })
+  } finally {
+    clearTimeout(timer)
+    signal.removeEventListener('abort',cancel)
+    if (callback) source.cancelVideoFrameCallback(callback)
+    if (recorder && recorder.state!=='inactive') recorder.stop()
+    for (const media of [stream,captured]) media?.getTracks().forEach(track=>track.stop())
+    source.pause()
+    source.removeAttribute('src')
+    source.load()
+    URL.revokeObjectURL(url)
+  }
+}
+
 async function download(title) {
   if (controller) return
   const persist = keep.checked
   controller = new AbortController()
   const signal = controller.signal
-  get('save').disabled = keep.disabled = true
+  get('save').disabled = keep.disabled = compact.disabled = true
+  const shrink = compact.checked && !get('compact-option').hidden
   get('meter').hidden = get('pause').hidden = false
   get('meter').value = 0
   statusText.textContent = 'Загрузка…'
@@ -207,6 +274,10 @@ async function download(title) {
     }
     const owner = persist ? (await account())?.id : undefined
     const previous = persist && tag && await transaction(['titles'],'readonly', store => store('titles').get(id))
+    if (previous?.partial && previous.owner !== owner) {
+      statusText.textContent = 'Загрузку начал другой пользователь. Войдите в исходный аккаунт или удалите незавершённую копию.'
+      return
+    }
     let file = new Blob([], {type})
     if (previous?.partial && previous.tag === tag && previous.total === total && previous.owner === owner) {
       const part = await transaction(['files'],'readonly', store => store('files').get(id))
@@ -224,8 +295,18 @@ async function download(title) {
       if (part.size !== end + 1 - file.size || signal.aborted) throw Error()
       file = new Blob([file,part], {type})
       get('meter').value = file.size
-      if (persist) await checkpoint(file, {id,title,owner,tag,total,size:file.size,
+      if (persist && (!shrink || file.size < total)) await checkpoint(file, {id,title,owner,tag,total,size:file.size,compact:shrink,
         saved:Date.now(),partial:file.size < total}, signal)
+    }
+    if (shrink && !signal.aborted) {
+      statusText.textContent = 'Сжимаем видео. Оставьте вкладку открытой.'
+      try { file = await compress(file,signal) }
+      catch {
+        statusText.textContent = signal.aborted ? 'Загрузка остановлена' : 'Не удалось сжать видео. Снимите отметку сжатия и сохраните оригинал.'
+        return
+      }
+      if (persist && !signal.aborted) await checkpoint(file,{id,title,owner,tag,total:file.size,size:file.size,
+        saved:Date.now(),compressed:file.size<total,partial:false},signal)
     }
     if (signal.aborted) return
     if (!persist) {
@@ -241,7 +322,7 @@ async function download(title) {
       : 'Загрузка не завершена. Проверьте соединение и повторите.'
   } finally {
     controller = null
-    get('save').disabled = keep.disabled = false
+    get('save').disabled = keep.disabled = compact.disabled = false
     get('meter').hidden = get('pause').hidden = true
     await show()
   }
