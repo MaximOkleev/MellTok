@@ -5,6 +5,12 @@ import { loadSource } from './load-source.mjs'
 const { readRoute, videoPath, emptyFilters, searchPath, searchMoment, clock } = await loadSource('site/navigation.ts')
 const route = path => readRoute(new URL(path, 'https://test.invalid'))
 
+test('strict visual search survives navigation with other filters', () => {
+  const filters = {...emptyFilters,q:'море',strict:true,sort:'latest'}
+  assert.deepEqual(route(searchPath(filters)).filters,filters)
+  assert.equal(route('/search?q=test&strict=false').filters.strict,undefined)
+})
+
 test('video and Shorts URLs contain only ID and an optional playback time', () => {
   assert.equal(videoPath(42, false, 12.9), '/watch/42?t=12')
   assert.deepEqual(route(videoPath(42, true)), {kind:'video', id:42, shorts:true, time:null})

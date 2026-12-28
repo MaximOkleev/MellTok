@@ -348,6 +348,16 @@ def import_database(dump, container, db="melltok"):
 def test_account(container):
     """Second round trip, in isolated databases only. Do not contaminate the recovered copy."""
     account = "restore_" + secrets.token_hex(8)
+    ordered = int(query(SCHEMA, container)) >= 17
+    ordering = """
+        UPDATE collection_items SET resume_point=true, sort_position=11
+        WHERE collection_id IN (SELECT c.id FROM video_collections c JOIN users u ON u.id=c.user_id
+                                WHERE u.username='{account}');
+        INSERT INTO collection_items(collection_id,video_id,sort_position)
+        SELECT c.id,(SELECT max(id) FROM videos WHERE status='ACTIVE'),22
+        FROM video_collections c JOIN users u ON u.id=c.user_id
+        WHERE u.username='{account}' AND (SELECT count(*) FROM videos WHERE status='ACTIVE') > 1;
+    """.format(account=account) if ordered else ""
     query(f"""
         BEGIN;
         INSERT INTO users(username,password_hash,role) VALUES ('{account}', 'disabled', 'USER');
@@ -356,6 +366,7 @@ def test_account(container):
         INSERT INTO collection_items(collection_id,video_id)
             SELECT c.id,(SELECT min(id) FROM videos WHERE status='ACTIVE') FROM video_collections c
             JOIN users u ON u.id=c.user_id WHERE u.username='{account}';
+        {ordering}
         INSERT INTO video_progress(user_id,video_id,position_sec,max_position_sec)
             SELECT id,(SELECT min(id) FROM videos WHERE status='ACTIVE'),7,10 FROM users WHERE username='{account}';
         INSERT INTO user_preferences(user_id,type,value,score,selected)
@@ -376,6 +387,15 @@ def test_account(container):
           AND f.type='CATEGORY' AND f.value='спорт' AND f.score=4 AND f.selected
     """, container, "roundtrip")
     require(count == "1", "Test account round trip failed")
+    if ordered:
+        positions = query(f"""
+            SELECT string_agg(i.sort_position::text || '/' || i.resume_point::int, ',' ORDER BY i.sort_position DESC)
+            FROM users u JOIN video_collections c ON c.user_id=u.id JOIN collection_items i ON i.collection_id=c.id
+            WHERE u.username='{account}'
+        """, container, "roundtrip")
+        expected = "22/0,11/1" if int(query("SELECT count(*) FROM videos WHERE status='ACTIVE'", container)) > 1 else "11/1"
+        require(positions == expected, "Order or resume marker lost")
+        print("Collection order and resume marker verified.", flush=True)
     print("Round trip passed: collection item, playback 7/10, selected interest and score.", flush=True)
 
 

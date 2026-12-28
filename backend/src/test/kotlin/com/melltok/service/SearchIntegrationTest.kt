@@ -133,7 +133,7 @@ class SearchIntegrationTest @Autowired constructor(
             val body = json.readTree(exchange.requestBody)
             val valid = exchange.requestMethod == "POST" && body["query"]?.textValue() == "закат над морем" &&
                 body["includeMoments"]?.booleanValue() == true && exchange.requestHeaders.getFirst("X-Import-Token") == "local-test"
-            val hits = """[
+            val hits = if (body.path("strict").asBoolean()) "[]".toByteArray() else """[
                 {"name":"hidden.mp4","atSec":1.2,"source":"frame"},
                 "private.mp4","unrelated.mp4",
                 {"name":"first.mp4","atSec":7.5,"source":"both"},
@@ -165,6 +165,9 @@ class SearchIntegrationTest @Autowired constructor(
             assertEquals("speech", last.items.single().matchSource)
             assertEquals(4.25, last.items.single().matchTimeSec)
             assertFalse(last.hasMore)
+            val strict = service.search("ЗАКАТ над морем", "outdoors", null, "relevance", 0, 2, viewer, strict = true)
+            assertEquals(exact.id, strict.items.single().id)
+            assertNull(strict.items.single().matchTimeSec)
         } finally {
             server.stop(0)
         }

@@ -21,14 +21,15 @@ class VideoQueryService(
         sort: String,
         page: Int,
         size: Int,
-        user: User?
+        user: User?,
+        strict: Boolean = false
     ): VideoPageDto {
         val cleanQuery = query.trim().lowercase().replace(Regex("\\s+"), " ")
         val safePage = page.coerceAtLeast(0)
         val safeSize = size.coerceIn(1, 50)
         val relevance = cleanQuery.isNotEmpty() && sort.equals("relevance", true)
         val filtered = publicSpecification(category, tag).and(searchVisibilityAndRating(user, sort))
-        val matches = if (cleanQuery.isEmpty()) emptyMap() else contentSearch.matches(cleanQuery)
+        val matches = if (cleanQuery.isEmpty()) emptyMap() else contentSearch.matches(cleanQuery, strict)
         val specification = if (cleanQuery.isEmpty()) filtered else
             filtered.and(contentMatches(cleanQuery, matches.keys, relevance))
         val order = if (relevance || sort.equals("rating", true)) Sort.unsorted() else searchSort(sort)

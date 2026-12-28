@@ -33,5 +33,12 @@ class VideoImpression(
     var algorithmVersion: String? = null,
 
     @Column(length = 12)
-    var outcome: String? = null
+    var outcome: String? = null,
+
+    @Enumerated(EnumType.STRING)
+    @Column(length = 24)
+    var reason: RecommendationReason? = null,
+
+    @Column(name = "watched_at_show")
+    var watchedAtShow: Double? = null
 )

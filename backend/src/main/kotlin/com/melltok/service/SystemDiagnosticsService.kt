@@ -9,6 +9,8 @@ import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.stereotype.Service
 import org.springframework.web.client.RestTemplate
 import java.nio.file.Files
+import java.nio.file.Path
+import java.util.Properties
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -39,6 +41,8 @@ class SystemDiagnosticsService(
         val ollama = health("${ollamaUrl.trimEnd('/')}/api/tags")
         val storage = storage()
         return SystemDiagnosticsDto(
+            backup = maintenance("backup"),
+            integrity = maintenance("integrity"),
             backend = DependencyHealthDto("UP"),
             database = database,
             importer = importer,
@@ -47,6 +51,21 @@ class SystemDiagnosticsService(
             observability = observability(storage)
         )
     }
+
+    private fun maintenance(name: String): DependencyHealthDto = runCatching {
+        val state = Properties()
+        Files.newBufferedReader(Path.of("/maintenance", "$name.properties")).use { state.load(it) }
+        val success = state.getProperty("success")?.takeIf { it.isNotBlank() }?.let(Instant::parse)
+        val failure = state.getProperty("error").orEmpty()
+        val status = when {
+            failure.isNotBlank() -> "DOWN"
+            success == null || success.isBefore(Instant.now().minus(26, ChronoUnit.HOURS)) -> "STALE"
+            else -> "UP"
+        }
+        val message = listOfNotNull(success?.let { "Последний успех $it" },
+            failure.ifBlank { null }, state.getProperty("details")?.ifBlank { null }).joinToString(" · ")
+        DependencyHealthDto(status, message)
+    }.getOrElse { DependencyHealthDto("UNKNOWN", "Нет отчёта. Проверьте расписание.") }
 
     private fun health(url: String): DependencyHealthDto = runCatching {
         restTemplate.getForEntity(url, String::class.java)

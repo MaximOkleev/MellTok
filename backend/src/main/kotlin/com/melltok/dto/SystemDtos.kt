@@ -31,6 +31,8 @@ data class ObservabilityStatsDto(
 )
 
 data class SystemDiagnosticsDto(
+    val backup: DependencyHealthDto,
+    val integrity: DependencyHealthDto,
     val backend: DependencyHealthDto,
     val database: DependencyHealthDto,
     val importer: DependencyHealthDto,

@@ -66,9 +66,10 @@ class WatchProgressService(
             val exposure = impressions.findFirstByUserIdAndVideoIdAndShownAtBetweenOrderByShownAtDescIdDesc(
                 user.id, id, now.minusSeconds(1800), now)
             if (exposure?.algorithmVersion != null && exposure.outcome != "complete") {
+                val elapsed = watched - (exposure.watchedAtShow ?: 0.0)
                 exposure.outcome = when {
                     completedNow -> "complete"
-                    watched <= (if ((duration ?: 60) <= 60) 3.0 else 5.0) -> "skip"
+                    elapsed <= (if ((duration ?: 60) <= 60) 3.0 else 5.0) -> "skip"
                     else -> "watch"
                 }
             }

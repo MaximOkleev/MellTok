@@ -10,6 +10,7 @@ export type VideoPageDto = {
 }
 
 export type SearchVideosParams = {
+  strict?: boolean
   q?: string
   category?: string
   tag?: string
@@ -27,6 +28,7 @@ export function searchVideos(params: SearchVideosParams, options: ApiRequestOpti
     page: String(params.page ?? 0),
     size: String(params.size ?? 20)
   })
+  if (params.strict) query.set('strict','true')
   return apiClient.request<VideoPageDto>('GET', `/api/videos/search?${query}`, options)
 }
 

@@ -9,6 +9,8 @@ import java.time.Instant
 import java.util.UUID
 
 interface RecommendationDeliveryRepository : JpaRepository<RecommendationDelivery, Long> {
+    fun findByUserIdAndSessionIdAndVideoId(userId: Long, sessionId: UUID, videoId: Long): RecommendationDelivery?
+
     fun findByUserIdAndSessionIdAndPageNumberOrderById(
         userId: Long, sessionId: UUID, pageNumber: Int
     ): List<RecommendationDelivery>

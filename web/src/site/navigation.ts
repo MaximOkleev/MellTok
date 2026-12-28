@@ -1,7 +1,7 @@
 import type { VideoDto } from '../api/video-api'
 
 export type FeedMode = 'feed' | 'recommended' | 'popular' | 'latest' | 'favorites' | 'history' | 'continue' | 'search' | 'collection'
-export type Filters = { q: string; tag: string; category: string; sort: string }
+export type Filters = { q: string; tag: string; category: string; sort: string; strict?: boolean }
 export const emptyFilters: Filters = { q: '', tag: '', category: '', sort: 'relevance' }
 export const adminTabs = ['filters','editor','telegram','ai','stats','system','users','reports'] as const
 export type AdminTab = typeof adminTabs[number]
@@ -11,6 +11,7 @@ export const titles: Record<FeedMode,string> = {
 }
 export function searchPath(filters: Filters) {
   const params = new URLSearchParams()
+  if (filters.strict) params.set('strict','true')
   for (const key of ['q','category','tag','sort'] as const) {
     const value = filters[key].trim()
     if (value && value !== emptyFilters[key]) params.set(key, value)
@@ -53,6 +54,7 @@ export function readRoute(url: URL) {
     const param = (key: string) => url.searchParams.get(key)?.trim() ?? ''
     const sort = param('sort')
     return {kind:'search', filters:{q:param('q'), category:param('category'), tag:param('tag'),
+      ...(param('strict') === 'true' ? {strict:true} : {}),
       sort:['latest','views','likes','oldest','rating'].includes(sort) ? sort : 'relevance'}} as const
   }
   const section = (['popular','latest','continue','favorites','history'] as const).find(item => path === '/' + item)

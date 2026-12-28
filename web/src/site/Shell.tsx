@@ -49,7 +49,7 @@ export function Shell({ auth,mode,filters,setFilters,shorts,canSwitch,navigate,t
   const query = filters.q.trim().toLowerCase()
   const suggestions = suggesting && !filtersOpen && query && !filters.category
     ? topics.filter(([name])=>name.toLowerCase().includes(query)).slice(0,4) : []
-  const activeFilters = Boolean(filters.tag || filters.category || filters.sort !== 'relevance')
+  const activeFilters = Boolean(filters.strict || filters.tag || filters.category || filters.sort !== 'relevance')
   useEffect(() => {
     function close(e:PointerEvent) {
       if (!(e.target as Element).closest('.site-search')) setFiltersOpen(false)
@@ -120,6 +120,11 @@ export function Shell({ auth,mode,filters,setFilters,shorts,canSwitch,navigate,t
         </div>}
         {filtersOpen && <form ref={popup} className="pop filters" onSubmit={e=>{e.preventDefault();go(searchPath({...draft,q:filters.q}))}}>
           <h3>Фильтры</h3>
+          <label style={{display:'flex',alignItems:'center',gap:8}}>
+            <input type="checkbox" style={{width:18,height:18,flexShrink:0}} checked={!!draft.strict}
+              onChange={e=>setDraft({...draft,strict:e.target.checked})}/>
+            Строже отбирать совпадения по кадрам
+          </label>
           <label>Категория<select value={draft.category} onChange={e=>setDraft({...draft,category:e.target.value})}>
             <option value="">Все категории</option>{topics.map(([name])=><option key={name}>{name}</option>)}</select></label>
           <label>Тег<input value={draft.tag} placeholder="Название тега" onChange={e=>setDraft({...draft,tag:e.target.value.replace(/^#/,'')})}/></label>

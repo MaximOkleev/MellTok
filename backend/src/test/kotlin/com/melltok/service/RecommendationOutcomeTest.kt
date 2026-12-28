@@ -20,6 +20,7 @@ class RecommendationOutcomeTest @Autowired constructor(
     private val videos: VideoRepository,
     private val impressions: VideoImpressionRepository,
     private val interactions: VideoInteractionService,
+    private val recommendations: VideoRecommendationService,
     private val playback: WatchProgressService
 ) {
     @Test
@@ -28,7 +29,7 @@ class RecommendationOutcomeTest @Autowired constructor(
         val id = videos.saveAndFlush(Video(durationSec = 20)).id!!
         interactions.recordImpression(id, user, "recommended")
         val item = impressions.findAll().single { it.videoId == id }
-        assertEquals("v14", item.algorithmVersion)
+        assertEquals("v15", item.algorithmVersion)
         fun watch(sec: Int) = playback.saveProgress(id, user, VideoProgressRequest(sec, 20, sec.toDouble()))
         watch(2)
         assertEquals("skip", item.outcome)
@@ -40,6 +41,26 @@ class RecommendationOutcomeTest @Autowired constructor(
         val search = impressions.findAll().single { it.videoId == id && it.surface == "search" }
         assertNull(search.algorithmVersion)
         assertNull(search.outcome)
+    }
+
+    @Test
+    fun `a repeat impression starts a new interval and keeps only its own reason`() {
+        val user = users.save(User(username = "metrics-repeat", passwordHash = "unused"))
+        val id = videos.saveAndFlush(Video(durationSec = 20)).id!!
+        fun watch(sec: Int) = playback.saveProgress(id, user, VideoProgressRequest(sec, 20, sec.toDouble()))
+        watch(4)
+        val page = recommendations.recommendationPage(user, null, 0)
+        val label = requireNotNull(page.items.single { it.id == id }.recommendationReason)
+        interactions.recordImpression(id, user, "recommended", page.sessionId)
+        val current = impressions.findAll().single { it.videoId == id }
+        assertEquals(label, current.reason?.label)
+        watch(6)
+        assertEquals("skip", current.outcome)
+        watch(8)
+        assertEquals("watch", current.outcome)
+        val other = users.save(User(username = "other-viewer", passwordHash = "unused"))
+        interactions.recordImpression(id, other, "recommended", page.sessionId)
+        assertNull(impressions.findAll().single { it.userId == other.id }.reason)
     }
 
     @Test

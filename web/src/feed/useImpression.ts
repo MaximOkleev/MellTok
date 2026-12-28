@@ -14,11 +14,12 @@ type Options = {
 export function useImpression({ videoRef, feed, auth, shortsMode, disabled }: Options) {
   const { selectedVideo, feedMode, impressionRef } = feed
   const id = selectedVideo?.id
+  const sessionId = feedMode === 'recommended' ? selectedVideo?.recommendationSession : undefined
 
   useEffect(() => {
     const player = videoRef.current
     if (!player || !id || disabled) return
-    const impressionKey = JSON.stringify([auth?.username, feedMode, id])
+    const impressionKey = JSON.stringify([auth?.sessionKey, feedMode, id, sessionId])
     if (impressionRef.current === impressionKey) return
     let visible = false
     let timer: number | undefined
@@ -30,7 +31,7 @@ export function useImpression({ videoRef, feed, auth, shortsMode, disabled }: Op
         if (document.hidden || videoRef.current !== player || player.error) return
         sent = true
         impressionRef.current = impressionKey
-        void recordImpression(id, feedMode, auth?.sessionKey).catch(() => undefined)
+        void recordImpression(id, feedMode, auth?.sessionKey, sessionId).catch(() => undefined)
       }, 1000)
     }
     const observer = new IntersectionObserver(([entry]) => {
@@ -46,5 +47,5 @@ export function useImpression({ videoRef, feed, auth, shortsMode, disabled }: Op
       player.removeEventListener('loadeddata', schedule)
       document.removeEventListener('visibilitychange', schedule)
     }
-  }, [id, feedMode, auth?.sessionKey, auth?.username, shortsMode, disabled, videoRef, impressionRef])
+  }, [id, feedMode, auth?.sessionKey, sessionId, shortsMode, disabled, videoRef, impressionRef])
 }

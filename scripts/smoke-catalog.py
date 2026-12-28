@@ -138,6 +138,7 @@ def check_sessions():
     auth = BASE + "auth/"
     pw = "Test1!" + secrets.token_hex(12)
     first, second = login("device", pw, True), login("device", pw)
+    assert first.get(auth + "me", timeout=10).json()["expiresAt"] > 0
     sessions = first.get(auth + "sessions", timeout=10).json()
     assert len(sessions) == 2 and sum(s["current"] for s in sessions) == 1
     before = first.cookies.copy()
@@ -159,6 +160,19 @@ def check_sessions():
     assert second.get(auth + "me", timeout=10).status_code == 200
     assert len(second.get(auth + "sessions", timeout=10).json()) == 1
     print("PostgreSQL: logout, remote revocation, rotation and independent sessions passed")
+
+
+def check_exposure():
+    client = login("exposure", "Test1!" + secrets.token_hex(12), True)
+    page = client.post(BASE + "videos/recommended/page", json={}, timeout=10).json()
+    item = next(v for v in page["items"] if v["id"] != 1)
+    url = BASE + "videos/" + str(item["id"])
+    for watched in (2, 4):
+        client.post(url + "/impression", params=dict(surface="recommended", sessionId=page["sessionId"]),
+                    timeout=10).raise_for_status()
+        client.post(url + "/progress", json=dict(positionSec=watched, watchedSec=watched),
+                    timeout=10).raise_for_status()
+    print("Two recommendation impressions during playback")
 
 
 async def check_capacity():
@@ -206,6 +220,8 @@ if sys.argv[1] == "import":
     asyncio.run(check_import())
 elif sys.argv[1] == "sessions":
     check_sessions()
+elif sys.argv[1] == "exposure":
+    check_exposure()
 elif sys.argv[1] == "capacity":
     asyncio.run(check_capacity())
 elif sys.argv[1] == "interests":

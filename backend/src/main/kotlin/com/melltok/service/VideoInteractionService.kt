@@ -9,6 +9,7 @@ import org.springframework.beans.factory.annotation.Value
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.time.Instant
+import java.util.UUID
 
 @Service
 class VideoInteractionService(
@@ -18,6 +19,8 @@ class VideoInteractionService(
     private val reports: VideoReportRepository,
     private val hidden: HiddenVideoRepository,
     private val impressions: VideoImpressionRepository,
+    private val deliveries: RecommendationDeliveryRepository,
+    private val progress: VideoProgressRepository,
     private val mapper: VideoMapperService,
     private val preferences: PreferenceService,
     private val abuse: AbuseProtectionService,
@@ -98,12 +101,17 @@ class VideoInteractionService(
         return mapOf("status" to "reported", "openReports" to openReports, "videoStatus" to video.status.name)
     }
 
-    fun recordImpression(videoId: Long, user: User?, surface: String) {
+    @Transactional
+    fun recordImpression(videoId: Long, user: User?, surface: String, sessionId: UUID? = null) {
         if (surface !in setOf("feed", "recommended", "search", "latest", "popular", "favorites", "history", "continue", "collection")) {
             throw ValidationException("Unknown surface")
         }
         videos.requireActiveVideo(videoId)
+        val viewer = user?.takeIf { surface == "recommended" }
+        val delivery = if (viewer != null && sessionId != null)
+            deliveries.findByUserIdAndSessionIdAndVideoId(viewer.id, sessionId, videoId) else null
         impressions.save(VideoImpression(userId = user?.id, videoId = videoId, surface = surface,
-            algorithmVersion = if (surface == "recommended" && user != null) "v14" else null))
+            algorithmVersion = viewer?.let { "v15" }, reason = delivery?.reason,
+            watchedAtShow = viewer?.let { progress.findByUserIdAndVideoId(it.id, videoId)?.watchedSec ?: 0.0 }))
     }
 }

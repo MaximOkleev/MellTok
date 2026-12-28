@@ -1,0 +1,105 @@
+// Run from the repository root with the same Chrome, clip and NODE_PATH as shorts-bench.
+const { chromium } = require('playwright')
+const { handler, video } = require('./shorts-bench.cjs')
+const http = require('node:http')
+const fs = require('node:fs')
+const assert = require('node:assert/strict')
+const sessionId = '207a624b-736a-4721-9ae2-6af67c140297'
+let revision = 1, expiresAt, loggedIn, impression, checks
+const server = http.createServer((req, res) => {
+  const url = new URL(req.url, 'http://localhost')
+  const json = (body, status=200) => {
+    res.writeHead(status, {'Content-Type':'application/json','Cache-Control':'no-store'})
+    res.end(JSON.stringify(body))
+  }
+  switch(url.pathname) {
+    case '/admin/system': req.url = '/'; break
+    case '/sw.js':
+      res.writeHead(200, {'Content-Type':'application/javascript','Cache-Control':'no-store'})
+      return res.end(fs.readFileSync('web/dist/sw.js','utf8') + '\n// revision ' + revision)
+    case '/api/auth/me': return loggedIn ? json({id:9,username:'tester',role:'ADMIN',expiresAt}) : json({},401)
+    case '/api/auth/logout': loggedIn=false; return json({})
+    case '/api/admin/videos': return json({items:[],total:0,page:0})
+    case '/api/videos/search': return json({items:[video(11)],page:0,size:20,total:1,hasMore:false})
+    case '/api/admin/system': {
+      checks++
+      const up = {status:'UP',message:'Последний успех 2026-12-27T18:10:00Z'}
+      return json({backend:up,database:up,importer:up,ollama:up,backup:up,
+        integrity:checks===1?{status:'DOWN',message:'Обнаружены расхождения · Нет видео из каталога — 1'}:up,
+        storage:{},observability:{frequentErrors:[]}})
+    }
+    case '/api/videos/recommended/page': return json({items:[{...video(44),recommendationReason:'Для разнообразия'}],sessionId,page:0,hasMore:false})
+    case '/api/videos/44/impression': impression=url.searchParams.get('sessionId');return json({})
+    case '/api/videos/44/progress': return json(video(44))
+  }
+  handler(req,res)
+})
+
+async function check(browser,width,height) {
+  loggedIn=true
+  expiresAt=Math.floor(Date.now()/1000)+120
+  checks=0
+  impression=null
+  const context=await browser.newContext({viewport:{width,height},isMobile:width<600,hasTouch:width<600})
+  const page=await context.newPage()
+  const errors=[]
+  page.on('pageerror', e=>errors.push(e.message))
+  page.setDefaultTimeout(12000)
+  const base='http://127.0.0.1:'+server.address().port
+  await page.goto(base+'/admin/system')
+  await page.getByText(/Нет видео из каталога/).waitFor()
+  await page.screenshot({path:'build/shorts/system-'+width+'.png'})
+  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
+  await page.getByRole('button',{name:'Обновить',exact:true}).click()
+  await page.getByText(/Нет видео из каталога/).waitFor({state:'hidden'})
+  assert(checks>=2)
+  await page.evaluate(async()=>{ await navigator.serviceWorker.ready })
+  await page.goto(base)
+  await page.getByLabel('Поиск видео').fill('лес')
+  await page.getByLabel('Поиск видео').press('Enter')
+  await page.getByRole('button',{name:'Фильтры',exact:true}).click()
+  await page.getByLabel('Строже отбирать совпадения по кадрам').check()
+  const search = page.waitForRequest(r=>r.url().includes('/api/videos/search?') && r.url().includes('strict=true'))
+  await page.getByRole('button',{name:'Применить',exact:true}).click()
+  await search
+  await page.goto(base)
+  await page.getByRole('button',{name:'Меню профиля'}).click()
+  await page.getByText('Выйти',{exact:true}).click()
+  await page.locator('.login-trigger').waitFor()
+  assert(!loggedIn)
+  loggedIn=true
+  expiresAt=Math.floor(Date.now()/1000)+7
+  await page.reload()
+  await page.getByText('Для разнообразия',{exact:true}).first().waitFor()
+  await page.locator('video').first().evaluate(v=>v.play())
+  await page.waitForFunction(()=>document.querySelector('video')?.currentTime>1.3)
+  await page.locator('.login-trigger').waitFor()
+  assert.equal(impression,sessionId)
+  assert.equal(await page.locator('.recommendation-reason').count(),0)
+  assert.equal(await page.locator('video[src*="/44/"]').count(),0)
+  revision++
+  await page.evaluate(async()=>{const reg=await navigator.serviceWorker.ready;await reg.update()})
+  await page.waitForFunction(async()=>!!(await navigator.serviceWorker.ready).waiting)
+  await page.close()
+  const next=await context.newPage()
+  loggedIn=false
+  await next.goto(base)
+  await next.waitForFunction(async()=>!(await navigator.serviceWorker.ready).waiting && !!navigator.serviceWorker.controller)
+  const paths=await next.evaluate(async()=> (await Promise.all((await caches.keys()).map(async key=>
+    (await (await caches.open(key)).keys()).map(r=>new URL(r.url).pathname)))).flat())
+  assert.deepEqual(paths.sort(),['/mell-192.png','/offline.html'])
+  await context.setOffline(true)
+  await next.goto(base+'/settings')
+  await next.getByText('Нет соединения с MellTok').waitFor()
+  assert.deepEqual(errors,[])
+  console.log(width,height,'diagnostics, logout, playback expiry, impression, service worker update, offline and cache passed')
+  await context.close()
+}
+
+async function main(){
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
+  const browser=await chromium.launch({channel:process.env.CHROME_CHANNEL||'chrome',args:['--autoplay-policy=no-user-gesture-required','--mute-audio']})
+  try { await check(browser,1440,900);await check(browser,390,844) }
+  finally {await browser.close()}
+}
+main().catch(e=>{console.error(e);process.exitCode=1}).finally(()=>{server.close();server.closeAllConnections()})

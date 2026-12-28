@@ -965,6 +965,14 @@ button.top-stat-row b {
   border-color: rgba(239,68,68,.55);
 }
 
+.studio .system-health-card.status-down strong[role="alert"] {
+  color: #ff8189;
+}
+
+.studio .system-health-card small {
+  overflow-wrap: anywhere;
+}
+
 .content-tabs {
   overflow-x: auto;
   grid-template-columns: repeat(8, minmax(100px, 1fr));

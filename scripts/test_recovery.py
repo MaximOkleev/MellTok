@@ -12,6 +12,8 @@ import unittest
 from unittest.mock import patch
 
 import recovery as r
+import maintenance as m
+from datetime import datetime
 
 spec = importlib.util.spec_from_file_location("check_media", Path(__file__).with_name("check-media.py"))
 audit = importlib.util.module_from_spec(spec)
@@ -19,6 +21,26 @@ spec.loader.exec_module(audit)
 
 
 class RecoveryTests(unittest.TestCase):
+    def test_scheduled_catch_up_retry_and_post_import_check(self):
+        self.assertEqual("2026-12-27", m.cycle(datetime(2026, 12, 28, 3, 14), "03:15"))
+        with patch.object(m, "REPORTS", self.root / "reports"), patch.object(m, "journal", return_value="1") as journal, \
+                patch.object(m.audit, "main", return_value=0) as check, patch.object(r, "backup") as backup:
+            backup.side_effect = FileNotFoundError("sensitive path")
+            self.assertEqual(1, m.tick("03:15", 14))
+            self.assertNotIn("sensitive", str(m.read("backup")))
+            backup.side_effect = None
+            self.assertEqual(0, m.tick("03:15", 14))
+            self.assertTrue(m.read("backup")["success"])
+            self.assertEqual(0, m.tick("03:15", 14))
+            self.assertEqual(2, backup.call_count)
+            self.assertEqual(1, check.call_count)
+            journal.return_value = "2"
+            previous = m.read("integrity")["success"]
+            check.side_effect = lambda issues: issues.update(postgres_missing=1) or 1
+            self.assertEqual(1, m.tick("03:15", 14))
+            self.assertEqual(previous, m.read("integrity")["success"])
+            self.assertIn("Нет видео из каталога — 1", m.read("integrity")["details"])
+
     def setUp(self):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)

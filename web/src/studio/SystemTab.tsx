@@ -10,6 +10,16 @@ export function SystemTab({ busy, systemDiagnostics, loadSystemDiagnostics }: St
         <button className="btn btn-secondary" type="button" onClick={() => void loadSystemDiagnostics()} disabled={busy}>Обновить</button>
       </div>
       <div className="system-health-grid">
+        {(['backup', 'integrity'] as const).map(name => {
+          const check = systemDiagnostics?.[name]
+          const status = check?.status ?? 'UNKNOWN'
+          const labels: Record<string,string> = { UP:'В порядке', DOWN:'Ошибка', STALE:'Данные устарели', UNKNOWN:'Нет данных' }
+          return <div key={name} className={`system-health-card status-${status === 'UP' ? 'up' : 'down'}`}>
+            <span>{name === 'backup' ? 'Резервная копия' : 'Сверка каталога'}</span>
+            <strong role={status === 'DOWN' || status === 'STALE' ? 'alert' : undefined}>{labels[status]}</strong>
+            <small>{check?.message?.replace(/\d{4}-\d\d-\d\dT[\d:]+Z/g, time => new Date(time).toLocaleString('ru-RU'))}</small>
+          </div>
+        })}
         {(['backend', 'database', 'importer', 'ollama'] as const).map((name) => (
             <div key={name} className={`system-health-card status-${systemDiagnostics?.[name].status?.toLowerCase() ?? 'unknown'}`}>
               <span>{name}</span>

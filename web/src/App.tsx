@@ -109,6 +109,8 @@ export function App() {
     const handleAuthExpired = (event: Event) => {
       const sessionKey = (event as CustomEvent<{ sessionKey?: string }>).detail?.sessionKey
       if (!sessionKey || sessionKey !== sessionKeyRef.current) return
+      videoRef.current?.pause()
+      playback.clearSamples()
       sessionKeyRef.current = undefined
       saveAuth(null)
       setAuth(null)
@@ -120,6 +122,23 @@ export function App() {
     window.addEventListener('melltok:auth-expired', handleAuthExpired)
     return () => window.removeEventListener('melltok:auth-expired', handleAuthExpired)
   }, [])
+  useEffect(() => {
+    if (!auth?.expiresAt) return
+    const expires = auth.expiresAt * 1000
+    let timer: number
+    const check = () => {
+      window.clearTimeout(timer)
+      const delay = expires - Date.now()
+      if (delay > 0) timer = window.setTimeout(check, Math.min(delay, 2_147_483_647))
+      else window.dispatchEvent(new CustomEvent('melltok:auth-expired', { detail: { sessionKey: auth.sessionKey } }))
+    }
+    check()
+    document.addEventListener('visibilitychange', check)
+    return () => {
+      window.clearTimeout(timer)
+      document.removeEventListener('visibilitychange', check)
+    }
+  }, [auth])
   shortsModeRef.current = shortsMode
 
   useEffect(() => {

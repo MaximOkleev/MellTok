@@ -6,17 +6,20 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $python = Join-Path $root 'telegram-importer\.venv\Scripts\python.exe'
 if (-not (Test-Path -LiteralPath $python)) { $python = (Get-Command python.exe).Source }
-$scriptPath = Join-Path $PSScriptRoot 'recovery.py'
+$windowless = Join-Path (Split-Path -Parent $python) 'pythonw.exe'
+if (Test-Path -LiteralPath $windowless) { $python = $windowless }
+$scriptPath = Join-Path $PSScriptRoot 'maintenance.py'
 $name = 'MellTok-Daily-Backup'
-$arguments = '-B "{0}" backup --retention {1}' -f $scriptPath,$RetentionDays
+$arguments = '-B "{0}" --retention {1} --at {2}' -f $scriptPath,$RetentionDays,$At
 $existing = Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
-if ($existing -and -not $existing.Actions.Arguments.Contains($scriptPath)) {
+if ($existing -and -not $existing.Actions.Arguments.Contains($scriptPath) -and
+    -not $existing.Actions.Arguments.Contains((Join-Path $PSScriptRoot 'recovery.py'))) {
     throw 'Task name already used by another installation.'
 }
 $action = New-ScheduledTaskAction -Execute $python -Argument $arguments -WorkingDirectory $root
-$trigger = New-ScheduledTaskTrigger -Daily -At ([datetime]::ParseExact($At,'HH:mm',$null))
+$trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 5)
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew `
-    -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 20) -ExecutionTimeLimit (New-TimeSpan -Hours 2)
+    -ExecutionTimeLimit (New-TimeSpan -Hours 2)
 $principal = New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) `
     -LogonType Interactive -RunLevel Limited
 Register-ScheduledTask -TaskName $name -Action $action -Trigger $trigger -Settings $settings `

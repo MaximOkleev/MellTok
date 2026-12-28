@@ -61,6 +61,7 @@ data class SessionDto(
 
 @Schema(description = "Текущий пользователь")
 data class CurrentUserDto(
+    val expiresAt: Long,
     @field:Schema(description = "Уникальный идентификатор пользователя", example = "7")
     val id: Long,
     @field:Schema(description = "Логин пользователя", example = "demo_user")

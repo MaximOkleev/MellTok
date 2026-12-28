@@ -305,4 +305,5 @@ async function main(){
     save();await browser?.close();server.close();server.closeAllConnections()
   }
 }
-main().catch(e=>{console.error(e);process.exitCode=1})
+if (require.main === module) main().catch(e=>{console.error(e);process.exitCode=1})
+else module.exports = { handler, video }

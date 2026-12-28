@@ -14,7 +14,7 @@ LOG = logging.getLogger("gunicorn.error")
 EXTENSIONS = {".mp4", ".webm", ".mov", ".mkv", ".m4v", ".avi"}
 
 
-def rank(timelines, query, *, include_moments=False):
+def rank(timelines, query, *, include_moments=False, calibrated=False, minimum=0.14):
     hits = []
     for name, (vectors, ticks) in timelines:
         values = vectors @ query
@@ -25,13 +25,13 @@ def rank(timelines, query, *, include_moments=False):
         return []
     hits.sort(key=lambda hit: (-hit[1], hit[0]))
     best = hits[0][1]
-    cutoff = max(0.14, best - 0.025)
+    cutoff = max(0.104 if calibrated else minimum, best - 0.025)
     values = np.array([s for _, s, _ in hits])
     if len(hits) >= 20:
         baseline, spread = values.mean(), max(0.008, values.std())
         z = (best - baseline) / spread
         # In a short list the maximum attainable standardized score is smaller.
-        if z < (2.7 if len(hits) >= 100 else 2.4):
+        if z < (3.0 if calibrated else 2.7 if len(hits) >= 100 else 2.4):
             return []
         cutoff = max(cutoff, baseline + 2 * spread)
     elif len(hits) >= 3:
@@ -53,12 +53,16 @@ class Index:
         self.topics = Topics(encoder)
         self.total = self.errors = 0
 
-    def search(self, text, *, include_moments=False):
+    def search(self, text, *, include_moments=False, strict=False):
         # Discount visual features common to many unrelated topic descriptions.
-        query = self.encoder.query(text) - 0.6 * self.topics.queries.mean(axis=0)
         with self.lock:
             snapshot = list(self.timelines.items())
-        return rank(snapshot, query, include_moments=include_moments)
+        # The stricter policy was calibrated on 250 clips. For small catalogs
+        # keep the original score scale and demand a stronger absolute match.
+        calibrated = strict and len(snapshot) >= 100
+        query = self.encoder.query(text) - (0.8 if calibrated else 0.6) * self.topics.queries.mean(axis=0)
+        return rank(snapshot, query, include_moments=include_moments, calibrated=calibrated,
+                    minimum=0.16 if strict and not calibrated else 0.14)
 
     def classify(self, name, *, fresh=False, include_frames=False):
         if (not name or name.startswith(".") or Path(name).name != name or "\\" in name

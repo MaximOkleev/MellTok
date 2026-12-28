@@ -16,6 +16,7 @@ export function getRecommendationPage(
   const params = new URLSearchParams({ page: String(page) })
   if (sessionId) params.set('sessionId', sessionId)
   return apiClient.request<RecommendationPage>('POST', `/api/videos/recommended/page?${params}`, options)
+    .then(result => ({ ...result, items: result.items.map(item => ({ ...item, recommendationSession: result.sessionId })) }))
 }
 
 export function getRecommendedVideos(

@@ -40,7 +40,7 @@ def postgres():
     return [json.loads(line) for line in data.splitlines()]
 
 
-def main():
+def main(issues=None):
     with closing(sqlite3.connect(STATE.as_uri() + "?mode=ro", uri=True)) as db:
         db.row_factory = sqlite3.Row
         if db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
@@ -123,6 +123,11 @@ def main():
     print("Catalog images:", len(images), "other JPEGs:", len(other_images),
           "matching duplicate jobs by name:", len(other_images & copy_images))
     incomplete = len(jobs) - len(ready) - paused
+    errors["unfinished_jobs"] = incomplete
+    errors["duplicate_files"] = len(copies)
+    errors["orphan_images"] = len(other_images)
+    if issues is not None:
+        issues.update(+errors)
     print("Historical READY receipts:", historical, "paused jobs:", paused, "other non-ready jobs:", incomplete)
     print("Inconsistencies:", dict(+errors))
     return int(bool(+errors) or incomplete != 0)

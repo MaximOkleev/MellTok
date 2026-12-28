@@ -192,12 +192,15 @@ class AuthService(
     fun optionalUser(authHeader: String?): User? = if (authHeader.isNullOrBlank()) null else requireUser(authHeader)
 
     fun currentUser(authHeader: String?): CurrentUserDto {
-        val user = requireUser(authHeader)
+        val active = activeSession(authHeader)
+        val user = active.user
+        val session = sessions.findById(active.id).orElseThrow { UnauthorizedException("Session expired or revoked") }
         return CurrentUserDto(
             id = user.id,
             username = user.username,
             role = user.role.name,
-            createdAt = user.createdAt.toString()
+            createdAt = user.createdAt.toString(),
+            expiresAt = session.expiresAt.epochSecond
         )
     }
 

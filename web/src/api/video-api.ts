@@ -20,6 +20,7 @@ export type VideoDto = {
   progressSec?: number | null
   progressPercent?: number | null
   recommendationReason?: string | null
+  recommendationSession?: string
   matchTimeSec?: number | null
   matchSource?: 'frame' | 'speech' | 'both' | null
   category?: string | null
@@ -54,8 +55,8 @@ export function getLatestVideos(limit = 50, options: ApiRequestOptions = {}, aft
   return apiClient.request<VideoDto[]>('GET', `/api/videos/latest?${params}`, options)
 }
 
-export function recordImpression(videoId: number, surface: string, sessionKey?: string): Promise<void> {
-  return apiClient.recordImpression({ path: { id: videoId }, query: { surface } }, { sessionKey })
+export function recordImpression(videoId: number, surface: string, sessionKey?: string, sessionId?: string): Promise<void> {
+  return apiClient.recordImpression({ path: { id: videoId }, query: { surface, sessionId } }, { sessionKey })
 }
 
 export type LibrarySection = 'favorites' | 'history' | 'continue'

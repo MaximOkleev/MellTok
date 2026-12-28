@@ -40,9 +40,18 @@ def main():
 
     try:
         compose("up", "-d", "--wait", "--no-build", "backend")
-        for mode in ("import", "feed", "interests", "analytics", "sessions", "capacity"):
+        for mode in ("import", "feed", "interests", "analytics", "sessions", "exposure", "capacity"):
             compose("run", "--rm", "--no-deps", "-T", "telegram-importer", "python", "-B", "-", mode,
                     input=(ROOT / "scripts/smoke-catalog.py").read_bytes())
+            if mode == "exposure":
+                compose("exec", "-T", "postgres", "psql", "-v", "ON_ERROR_STOP=1",
+                        "-U", "melltok", "-d", "melltok", input=b"""
+                    DO $$ BEGIN
+                      IF (SELECT count(*) FROM video_impressions WHERE algorithm_version='v15'
+                          AND reason IS NOT NULL AND outcome='skip') <> 2
+                      THEN RAISE EXCEPTION 'impression attribution failed'; END IF;
+                    END $$;
+                """ + (ROOT / "scripts/recommendation-stats.sql").read_bytes())
             if mode == "feed":
                 compose("exec", "-T", "postgres", "psql", "-v", "ON_ERROR_STOP=1",
                         "-U", "melltok", "-d", "melltok", input="""

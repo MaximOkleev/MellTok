@@ -105,6 +105,8 @@ export type StorageState = {
 }
 
 export type SystemDiagnostics = {
+  backup: { status: string; message?: string | null }
+  integrity: { status: string; message?: string | null }
   backend: { status: string; message?: string | null }
   database: { status: string; message?: string | null }
   importer: { status: string; message?: string | null }

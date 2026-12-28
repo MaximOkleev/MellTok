@@ -69,8 +69,9 @@ class VideoController(
     fun impression(
         @PathVariable id: Long,
         @RequestParam surface: String,
+        @RequestParam(required = false) sessionId: UUID?,
         @RequestHeader("Authorization", required = false) authorization: String?
-    ) = videoInteraction.recordImpression(id, authService.optionalUser(authorization), surface)
+    ) = videoInteraction.recordImpression(id, authService.optionalUser(authorization), surface, sessionId)
 
     @Operation(summary = "Получить основную ленту видео", operationId = "getVideoFeed")
     @GetMapping("/feed")
@@ -151,10 +152,11 @@ class VideoController(
         @RequestParam(required = false) category: String?,
         @RequestParam(required = false) tag: String?,
         @RequestParam(defaultValue = "relevance") sort: String,
+        @RequestParam(defaultValue = "false") strict: Boolean,
         @RequestParam(defaultValue = "0") @Min(0) page: Int,
         @RequestParam(defaultValue = "20") @Min(1) @Max(50) size: Int,
         @RequestHeader("Authorization", required = false) authorization: String?
-    ): VideoPageDto = videoQuery.search(q, category, tag, sort, page, size, authService.optionalUser(authorization))
+    ): VideoPageDto = videoQuery.search(q, category, tag, sort, page, size, authService.optionalUser(authorization), strict)
 
     @Operation(summary = "Получить видео по категории", operationId = "getVideosByCategory")
     @GetMapping("/category")

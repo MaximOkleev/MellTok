@@ -55,6 +55,12 @@ class SearchTests(unittest.TestCase):
         rows = [(str(i), (np.array([[s]]), [0])) for i, s in enumerate([0.3, 0.29] + [0.22] * 248)]
         self.assertEqual(["0", "1"], rank(rows, np.ones(1)))
 
+    def test_calibrated_search_rejects_weak_outlier_in_large_catalog(self):
+        rows = [(str(i), (np.array([[v]]), [0])) for i, v in enumerate([0.143] + [0.12] * 249)]
+        self.assertEqual([], rank(rows, np.ones(1), calibrated=True))
+        rows[0] = ("0", (np.array([[0.16]]), [0]))
+        self.assertEqual(["0"], rank(rows, np.ones(1), calibrated=True))
+
     @patch("indexer.encode")
     def test_cache_survives_restart_and_tracks_file_changes(self, encode):
         with tempfile.TemporaryDirectory() as folder, sqlite3.connect(":memory:") as conn:

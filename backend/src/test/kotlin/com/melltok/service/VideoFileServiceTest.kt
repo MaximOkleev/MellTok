@@ -170,6 +170,13 @@ class VideoFileServiceTest {
 
         assertEquals("video", Files.readString(directory.resolve("clip.mp4")))
         assertEquals("preview", Files.readString(staged.moves.last().second))
+
+        Files.delete(directory.resolve("preview.jpg/blocker"))
+        Files.delete(directory.resolve("preview.jpg"))
+        files.restore(staged)
+        assertEquals("preview", Files.readString(directory.resolve("preview.jpg")))
+        assertEquals("video", Files.readString(directory.resolve("clip.mp4")))
+        assertTrue(entries(directory.resolve(".trash")).isEmpty())
     }
 
     @Test

@@ -31,7 +31,7 @@ def legacy_rank(rows, query):
     return [name for name, score in scores[:100] if score >= cutoff]
 
 
-def evaluate(index, ids, cases, legacy):
+def evaluate(index, ids, cases, legacy, strict=False):
     rows = list(index.rows.items())
     timings, warm = [], []
     found = missed = absent = incorrect = timed = reached = 0
@@ -46,7 +46,7 @@ def evaluate(index, ids, cases, legacy):
             if legacy:
                 names = legacy_rank(rows, index.encoder.query(query))
             else:
-                hits = index.search(query, include_moments=True)
+                hits = index.search(query, include_moments=True, strict=strict)
                 names = [h["name"] for h in hits]
             latencies.append((time.perf_counter_ns() - start) / 1e6)
         if not expected:
@@ -84,9 +84,9 @@ def main():
         with Path(__file__).with_name(filename).open(encoding="utf-8-sig") as file:
             cases = list(csv.DictReader(file, delimiter=";"))
         for split in dict.fromkeys(q["split"] for q in cases):
-            for legacy in (True, False):
-                result = evaluate(index, ids, [q for q in cases if q["split"] == split], legacy)
-                print(filename, split, "v1" if legacy else "v2", json.dumps(result))
+            for mode in ("v1", "v2", "strict"):
+                result = evaluate(index, ids, [q for q in cases if q["split"] == split], mode=="v1", mode=="strict")
+                print(filename, split, mode, json.dumps(result))
 
 
 if __name__ == "__main__":

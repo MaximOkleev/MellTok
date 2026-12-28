@@ -25,10 +25,10 @@ class ContentSearch(
     })
 
     // Keep insertion order for the SQL ranking. A null value is a legacy filename-only hit.
-    fun matches(text: String): Map<String, SearchMoment?> {
+    fun matches(text: String, strict: Boolean = false): Map<String, SearchMoment?> {
         if (url.isBlank() || token.isBlank() || text.length !in 2..255 || text.none { it.isLetter() }) return emptyMap()
         return try {
-            val request = org.springframework.http.HttpEntity(mapOf("query" to text, "includeMoments" to true),
+            val request = org.springframework.http.HttpEntity(mapOf("query" to text, "includeMoments" to true, "strict" to strict),
                 org.springframework.http.HttpHeaders().apply { set("X-Import-Token", token) })
             val rows = client.postForObject("$url/search", request, JsonNode::class.java)
             if (rows == null || !rows.isArray) return fallback()

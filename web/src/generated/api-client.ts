@@ -240,6 +240,7 @@ export interface SessionDto {
 }
 
 export interface CurrentUserDto {
+  "expiresAt": number
   "id": number
   "username": string
   "role": "USER" | "ADMIN"
@@ -282,6 +283,8 @@ export interface StorageHealthDto {
 }
 
 export interface SystemDiagnosticsDto {
+  "backup": DependencyHealthDto
+  "integrity": DependencyHealthDto
   "backend": DependencyHealthDto
   "database": DependencyHealthDto
   "importer": DependencyHealthDto
@@ -610,7 +613,7 @@ export class ApiClient {
     return this.request<VideoDto>("POST", buildUrl("/api/videos/{id}/like", args), { ...options })
   }
 
-  async recordImpression(args: { path: { "id": number }; query?: { "surface": string } } = {} as { path: { "id": number }; query?: { "surface": string } }, options: RequestOptions = {}): Promise<void> {
+  async recordImpression(args: { path: { "id": number }; query?: { "surface": string; "sessionId"?: string } } = {} as { path: { "id": number }; query?: { "surface": string; "sessionId"?: string } }, options: RequestOptions = {}): Promise<void> {
     return this.request<void>("POST", buildUrl("/api/videos/{id}/impression", args), { ...options })
   }
 
@@ -734,7 +737,7 @@ export class ApiClient {
     return this.request<Array<VideoDto>>("GET", buildUrl("/api/videos/tag", args), { ...options })
   }
 
-  async searchVideos(args: { query?: { "q"?: string; "category"?: string; "tag"?: string; "sort"?: string; "page"?: number; "size"?: number } } = {} as { query?: { "q"?: string; "category"?: string; "tag"?: string; "sort"?: string; "page"?: number; "size"?: number } }, options: RequestOptions = {}): Promise<VideoPageDto> {
+  async searchVideos(args: { query?: { "q"?: string; "category"?: string; "tag"?: string; "sort"?: string; "strict"?: boolean; "page"?: number; "size"?: number } } = {} as { query?: { "q"?: string; "category"?: string; "tag"?: string; "sort"?: string; "strict"?: boolean; "page"?: number; "size"?: number } }, options: RequestOptions = {}): Promise<VideoPageDto> {
     return this.request<VideoPageDto>("GET", buildUrl("/api/videos/search", args), { ...options })
   }
 

@@ -44,6 +44,7 @@ services:
       MAX_UPLOAD_SIZE: ${MAX_UPLOAD_SIZE:-500MB}
     volumes:
       - ./storage/videos:/videos
+      - ./storage/maintenance:/maintenance:ro
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://localhost:8080/actuator/health | grep -q UP"]
       interval: 10s
