@@ -86,6 +86,7 @@ class MediaResponseFactory(private val registry: MeterRegistry) {
     ): ResponseEntity.BodyBuilder {
         builder.header(HttpHeaders.CONTENT_DISPOSITION, "inline")
             .header(HttpHeaders.ACCEPT_RANGES, "bytes")
+            .eTag("\"${Files.size(path)}-${Files.getLastModifiedTime(path).toMillis()}\"")
             .header("Referrer-Policy", "no-referrer")
             .contentType(videoMediaType(path.fileName.toString()))
         if (privateContent) builder.cacheControl(CacheControl.noStore().cachePrivate())

@@ -6,6 +6,7 @@ const fs = require('node:fs')
 const assert = require('node:assert/strict')
 const sessionId = '207a624b-736a-4721-9ae2-6af67c140297'
 let revision = 1, expiresAt, loggedIn, impression, checks, retryIds
+let failPart, starts
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost')
   const json = (body, status=200) => {
@@ -13,6 +14,15 @@ const server = http.createServer((req, res) => {
     res.end(JSON.stringify(body))
   }
   switch(url.pathname) {
+    case '/api/videos/44/file':
+      if (starts && req.headers.range) {
+        starts.push(req.headers.range)
+        if (failPart && req.headers.range.startsWith('bytes=1048576-')) {
+          failPart=false
+          return json({},503)
+        }
+      }
+      break
     case '/admin/system': req.url = '/'; break
     case '/sw.js':
       res.writeHead(200, {'Content-Type':'application/javascript','Cache-Control':'no-store'})
@@ -105,8 +115,22 @@ async function check(browser,width,height) {
     (await (await caches.open(key)).keys()).map(r=>new URL(r.url).pathname)))).flat())
   assert.deepEqual(paths.sort(),['/mell-192.png','/offline.html','/offline.js'])
   await next.goto(base+'/offline.html?save=44')
+  await next.getByText('Загрузить в эту вкладку').click()
+  await next.waitForFunction(()=>document.querySelector('video').readyState>=2)
+  await next.reload()
+  assert.equal(await next.locator('article').count(),0)
+  loggedIn=true
+  expiresAt=Math.floor(Date.now()/1000)+120
+  starts=[]
+  failPart=true
+  await next.getByLabel('Оставить на устройстве').check()
   await next.getByText('Сохранить на устройстве').click()
+  await next.getByText(/Загрузка не завершена/).waitFor()
+  await next.reload()
+  await next.getByRole('button',{name:/Продолжить загрузку/}).click()
   await next.getByText('Сохранено на устройстве').waitFor()
+  assert.equal(starts.filter(s=>s.startsWith('bytes=0-')).length,1)
+  starts=null
   await context.setOffline(true)
   await next.goto(base+'/settings')
   await next.getByText('Нет соединения с MellTok').waitFor()
@@ -114,9 +138,14 @@ async function check(browser,width,height) {
   await next.waitForFunction(()=>document.querySelector('video').currentTime>0.2)
   await next.evaluate(()=>{ document.querySelector('video').currentTime=5 })
   await next.waitForFunction(()=>document.querySelector('video').currentTime>5)
+  await context.setOffline(false)
+  next.once('dialog',dialog=>dialog.accept())
+  await next.getByText('Передать позицию в аккаунт').click()
+  await next.getByText('Позиция передана').waitFor()
+  await context.setOffline(true)
   assert(await next.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
   next.once('dialog',dialog=>dialog.accept())
-  await next.getByRole('button',{name:'Удалить'}).click()
+  await next.getByRole('button',{name:'Удалить',exact:true}).click()
   await next.getByText('Копия удалена').waitFor()
   await next.reload()
   await next.getByText(/Здесь появятся ролики/).waitFor()

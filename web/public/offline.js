@@ -4,7 +4,37 @@ const player = document.querySelector('video')
 const statusText = get('status')
 const id = Number(new URLSearchParams(location.search).get('save'))
 const mb = bytes => (bytes / 1048576).toFixed(1) + ' МБ'
-let db, playing
+let db, playing, controller
+const limit = 500 * 1048576
+const publicFetch = (url, options) => fetch(url, {credentials:'omit', cache:'no-store', redirect:'error', ...options})
+const keep = get('keep')
+const temporaryNotice = get('notice').textContent
+function mode() {
+  get('notice').textContent = keep.checked
+    ? 'Видео, незавершённые загрузки и позиции останутся доступны всем в этом браузере после выхода. Лимит 100 МБ на ролик и 500 МБ на библиотеку.'
+    : temporaryNotice
+  get('save').textContent = keep.checked ? 'Сохранить на устройстве' : 'Загрузить в эту вкладку'
+}
+keep.onchange = mode
+get('pause').onclick = () => controller?.abort()
+get('close').onclick = stop
+function lock() {
+  controller?.abort()
+  stop()
+}
+window.addEventListener('storage', e => { if (e.key === 'melltok_offline_lock') lock() })
+window.addEventListener('pagehide', lock)
+get('clear').onclick = async () => {
+  if (!confirm('Удалить все полные и частичные копии в этом браузере для всех пользователей?')) return
+  lock()
+  try {
+    await transaction(['titles','files'], 'readwrite', store => {
+      store('files').clear()
+      return store('titles').clear()
+    })
+    location.reload()
+  } catch { statusText.textContent = 'Не удалось очистить библиотеку' }
+}
 
 function openLibrary() {
   return new Promise((resolve, reject) => {
@@ -29,35 +59,88 @@ function transaction(stores, mode, action) {
 }
 
 function stop() {
+  playing = null
   player.pause()
   if (player.src) URL.revokeObjectURL(player.src)
   player.removeAttribute('src')
   player.load()
   player.hidden = true
-  playing = null
+  get('close').hidden = get('sync').hidden = true
+}
+
+async function playFile(file, row) {
+  stop()
+  player.src = URL.createObjectURL(file)
+  playing = row
+  if (row?.position) player.currentTime = row.position
+  player.hidden = get('close').hidden = false
+  get('sync').hidden = !row?.owner
+  player.scrollIntoView({block:'nearest'})
+  try { await player.play() } catch { statusText.textContent = 'Нажмите кнопку воспроизведения' }
+}
+
+player.ontimeupdate = () => {
+  const row = playing
+  const position = Math.floor(player.currentTime)
+  if (!row || !position || row.position === position) return
+  row.position = position
+  const tx = db.transaction('titles', 'readwrite')
+  const titles = tx.objectStore('titles')
+  const req = titles.get(row.id)
+  req.onsuccess = () => {
+    if (req.result?.saved === row.saved) titles.put({...req.result, position}, row.id)
+  }
+  tx.onabort = () => { statusText.textContent = 'Не удалось сохранить позицию' }
+}
+
+async function account() {
+  const res = await fetch('/api/auth/me', {cache:'no-store', redirect:'error'})
+  if (res.status === 401) return null
+  if (!res.ok) throw Error()
+  return res.json()
+}
+
+get('sync').onclick = async () => {
+  const row = playing
+  if (!row?.owner || !row.position) return
+  try {
+    const user = await account()
+    if (!user || user.id !== row.owner) {
+      statusText.textContent = 'Войдите в аккаунт, из которого сохранён ролик'
+      return
+    }
+    if (playing !== row || !confirm('Заменить позицию просмотра в аккаунте ' + user.username + ' на ' + row.position + ' с?')) return
+    const response = await fetch('/api/videos/' + row.id + '/progress', {
+      method:'POST', redirect:'error', headers:{'Content-Type':'application/json','X-MellTok-Request':'1','X-MellTok-User':String(user.id)},
+      body:JSON.stringify({positionSec:row.position,impressionId:crypto.randomUUID()})
+    })
+    if (!response.ok) throw Error()
+    statusText.textContent = 'Позиция передана'
+  } catch { statusText.textContent = 'Позиция осталась на устройстве. Повторите при подключении.' }
 }
 
 async function show() {
   const rows = await transaction(['titles'], 'readonly', store => store('titles').getAll())
-  get('info').textContent = rows.length ? 'Занято ' + mb(rows.reduce((n,r) => n + r.size, 0))
+  get('clear').hidden = !rows.length
+  get('info').textContent = rows.length ? 'Занято ' + mb(rows.reduce((n,r) => n + r.size, 0)) + ' из 500 МБ · Доступно всем в этом браузере'
     : 'Здесь появятся ролики, которые вы сохраните через меню «Поделиться».'
   get('list').replaceChildren()
   for (const row of rows.sort((a,b) => b.saved - a.saved)) {
     const article = document.createElement('article')
     const play = document.createElement('button')
-    play.textContent = '▶  ' + row.title
+    play.textContent = (row.partial ? 'Продолжить загрузку · ' : '▶  ') + row.title
     const size = document.createElement('small')
     size.textContent = mb(row.size)
     play.append(size)
     play.onclick = async () => {
+      if (row.partial) {
+        if (row.id !== id) location.assign('/offline.html?save=' + row.id)
+        else { keep.checked = true; mode(); get('save').click() }
+        return
+      }
       try {
         const file = await transaction(['files'], 'readonly', store => store('files').get(row.id))
-        stop()
-        player.src = URL.createObjectURL(file)
-        playing = row.id
-        player.hidden = false
-        player.scrollIntoView({block:'nearest'})
-        await player.play()
+        await playFile(file, row)
       } catch { statusText.textContent = 'Не удалось запустить видео. Попробуйте открыть его в плеере.' }
     }
     const remove = document.createElement('button')
@@ -69,7 +152,8 @@ async function show() {
           store('titles').delete(row.id)
           return store('files').delete(row.id)
         })
-        if (playing === row.id) stop()
+        if (playing?.id === row.id) stop()
+        if (row.id === id) controller?.abort()
         statusText.textContent = 'Копия удалена'
         await show()
       } catch { statusText.textContent = 'Не удалось удалить копию' }
@@ -77,34 +161,90 @@ async function show() {
     article.append(play, remove)
     get('list').append(article)
   }
-  return rows.some(row => row.id === id)
+  return rows.some(row => row.id === id && !row.partial)
+}
+
+function checkpoint(file, row, signal) {
+  return new Promise((resolve,reject) => {
+    const tx = db.transaction(['files','titles'], 'readwrite')
+    const titles = tx.objectStore('titles')
+    const req = titles.getAll()
+    tx.oncomplete = resolve
+    tx.onabort = () => reject(tx.error || Error('changed'))
+    req.onsuccess = () => {
+      const current = req.result.find(item => item.id === id)
+      const used = req.result.reduce((n,r) => n + (r.id === id ? 0 : r.size), 0)
+      if (signal.aborted || (current && !current.partial) || used + row.total > limit) {
+        if (used + row.total > limit) reject(new DOMException('Full','QuotaExceededError'))
+        tx.abort()
+        return
+      }
+      tx.objectStore('files').put(file, id)
+      titles.put(row, id)
+    }
+  })
 }
 
 async function download(title) {
-  get('save').disabled = true
+  if (controller) return
+  const persist = keep.checked
+  controller = new AbortController()
+  const signal = controller.signal
+  get('save').disabled = keep.disabled = true
+  get('meter').hidden = get('pause').hidden = false
+  get('meter').value = 0
   statusText.textContent = 'Загрузка…'
   try {
-    const response = await fetch('/api/videos/' + id + '/file', {credentials:'omit', cache:'no-store', redirect:'error'})
-    const size = Number(response.headers.get('Content-Length'))
-    if (response.status !== 200 || !size || !response.headers.get('Content-Type')?.startsWith('video/'))
-      throw Error('unavailable')
-    if (size > 100 * 1048576) {
-      await response.body?.cancel()
+    const url = '/api/videos/' + id + '/file'
+    const head = await publicFetch(url, {method:'HEAD',signal})
+    const total = Number(head.headers.get('Content-Length'))
+    const tag = head.headers.get('ETag')
+    const type = head.headers.get('Content-Type')
+    if (!head.ok || !Number.isSafeInteger(total) || total <= 0 || !type?.startsWith('video/')) throw Error()
+    if (total > 100 * 1048576) {
       statusText.textContent = 'Видео больше 100 МБ'
       return
     }
-    const file = await response.blob()
-    if (file.size !== size) throw Error('incomplete')
-    await transaction(['titles','files'], 'readwrite', store => {
-      store('files').put(file, id)
-      return store('titles').put({id, title, size, saved:Date.now()}, id)
-    })
+    const owner = persist ? (await account())?.id : undefined
+    const previous = persist && tag && await transaction(['titles'],'readonly', store => store('titles').get(id))
+    let file = new Blob([], {type})
+    if (previous?.partial && previous.tag === tag && previous.total === total && previous.owner === owner) {
+      const part = await transaction(['files'],'readonly', store => store('files').get(id))
+      if (part?.size === previous.size && part.size < total) file = part
+    }
+    get('meter').max = total
+    while (file.size < total) {
+      const end = tag ? Math.min(file.size + 1048576, total) - 1 : total - 1
+      const headers = tag ? {Range:'bytes=' + file.size + '-' + end} : {}
+      const response = await publicFetch(url, {headers, signal})
+      const range = 'bytes ' + file.size + '-' + end + '/' + total
+      if (tag ? response.status !== 206 || response.headers.get('ETag') !== tag ||
+          response.headers.get('Content-Range') !== range : response.status !== 200) throw Error()
+      const part = await response.blob()
+      if (part.size !== end + 1 - file.size || signal.aborted) throw Error()
+      file = new Blob([file,part], {type})
+      get('meter').value = file.size
+      if (persist) await checkpoint(file, {id,title,owner,tag,total,size:file.size,
+        saved:Date.now(),partial:file.size < total}, signal)
+    }
+    if (signal.aborted) return
+    if (!persist) {
+      statusText.textContent = 'Доступно до закрытия вкладки'
+      await playFile(file, null)
+      return
+    }
     get('offer').hidden = true
     statusText.textContent = 'Сохранено на устройстве'
-    await show()
   } catch (error) {
-    statusText.textContent = error.name === 'QuotaExceededError' ? 'Освободите место на устройстве' : 'Загрузка не завершена. Проверьте соединение и повторите.'
-  } finally { get('save').disabled = false }
+    statusText.textContent = signal.aborted ? 'Загрузка остановлена'
+      : error.name === 'QuotaExceededError' ? 'Освободите место на устройстве'
+      : 'Загрузка не завершена. Проверьте соединение и повторите.'
+  } finally {
+    controller = null
+    get('save').disabled = keep.disabled = false
+    get('meter').hidden = get('pause').hidden = true
+    await show()
+  }
 }
 
 async function init() {

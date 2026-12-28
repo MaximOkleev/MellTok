@@ -51,7 +51,7 @@ function handler(req,res) {
     const from = match ? Number(match[1]) : 0
     const to = match && match[2] ? Math.min(Number(match[2]),clip.length-1) : clip.length-1
     if(from > to){ res.writeHead(416); res.end(); return }
-    const headers={'Content-Type':'video/mp4','Accept-Ranges':'bytes','Content-Length':to-from+1,
+    const headers={'Content-Type':'video/mp4','Accept-Ranges':'bytes','Content-Length':to-from+1,'ETag':'"synthetic-1"',
       'Cache-Control':'no-store'}
     if(match){ headers['Content-Range']='bytes '+from+'-'+to+'/'+clip.length; report.rangeRequests++ }
     res.writeHead(match?206:200,headers)

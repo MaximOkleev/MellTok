@@ -12,15 +12,24 @@ button:disabled{opacity:.6}section{background:#1b1b22;padding:18px;border-radius
 #save{background:#ff668d;color:#210713}video{width:100%;max-height:58dvh;border-radius:18px;background:black}
 article{border-top:1px solid #35353e;padding:12px 0}article button:first-child{flex:1;text-align:left;background:none;padding-left:0;overflow-wrap:anywhere}
 small{display:block;font-weight:400}#status{color:#ffacbf}strong{overflow-wrap:anywhere}
+label{display:block;padding:10px 0}input{width:20px;height:20px;vertical-align:middle}
+progress{display:block;width:100%;margin:12px 0;accent-color:#ff668d}
+[hidden]{display:none}button{max-width:100%;overflow-wrap:anywhere}
 </style><script src="/offline.js" defer></script></head>
 <body><main>
 <nav><a href="/"><img src="/mell-192.png" width="36" height="36" alt="">MellTok</a><a href="/" id="back">К ленте</a></nav>
 <h1>Без сети</h1>
 <section hidden id="offer"><strong id="title"></strong>
-<p>Копия останется в этом браузере после выхода из аккаунта. Её смогут смотреть другие пользователи этого устройства. Лимит на ролик — 100 МБ.</p>
-<button id="save">Сохранить на устройстве</button></section>
+<label><input id="keep" type="checkbox"> Оставить на устройстве</label>
+<p id="notice">Для общего устройства. Видео доступно только в этой вкладке до закрытия или обновления страницы.</p>
+<button id="save">Загрузить в эту вкладку</button>
+<progress hidden id="meter" aria-label="Загрузка"></progress>
+<button hidden id="pause">Остановить</button></section>
 <p role="status" id="status"></p>
 <video hidden controls playsinline></video>
+<button hidden id="close">Закрыть видео</button>
+<button hidden id="sync">Передать позицию в аккаунт</button>
 <h2>На устройстве</h2>
 <p id="info"></p><div id="list"></div>
+<button hidden id="clear">Удалить все копии</button>
 </main></body></html>

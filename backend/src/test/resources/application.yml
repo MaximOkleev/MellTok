@@ -1,3 +1,9 @@
+# Cached test contexts share a PostgreSQL schema. Only the test that queues
+# a job should claim it via runNext(), never another context's scheduler.
+ai:
+  jobs:
+    initial-delay-ms: 3600000
+
 spring:
   datasource:
     url: jdbc:h2:mem:melltok;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH;NON_KEYWORDS=VALUE

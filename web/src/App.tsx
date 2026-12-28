@@ -117,6 +117,7 @@ export function App() {
       playback.clearSamples()
       sessionKeyRef.current = undefined
       saveAuth(null)
+      try { localStorage.setItem('melltok_offline_lock', String(Date.now())) } catch { /* Storage blocked */ }
       setAuth(null)
       clearPersonalFeed()
       void loadHome(null)
@@ -230,6 +231,7 @@ export function App() {
 
     sessionKeyRef.current = undefined
     saveAuth(null)
+    try { localStorage.setItem('melltok_offline_lock', String(Date.now())) } catch { /* Storage blocked */ }
     setAuth(null)
     clearPersonalFeed()
     playback.clearSamples()
