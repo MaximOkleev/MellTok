@@ -72,6 +72,9 @@ class PersonalLibraryController(private val auth: AuthService, private val libra
     @GetMapping("/interests")
     fun getInterests(request: HttpServletRequest) = library.interests(viewer(request))
 
+    @GetMapping("/interests/learned")
+    fun learned(request: HttpServletRequest) = library.learned(viewer(request))
+
     @PutMapping("/interests")
     fun setInterests(request: HttpServletRequest, @RequestBody body: InterestInput) =
         library.interests(viewer(request), body.interests)

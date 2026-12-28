@@ -1,5 +1,11 @@
 import type { VideoDto } from '../api/video-api'
 
+export function filterCollections<T extends {name:string}>(rows:T[], query:string) {
+  const normalize=(text:string)=>text.toLowerCase().replace(/ё/g,'е')
+  const words=normalize(query).split(/\s+/).filter(Boolean)
+  return words.length?rows.filter(row=>words.every(word=>normalize(row.name).includes(word))):rows
+}
+
 // Keep the server's cursor. Only swap positions within pages we already have.
 export function reorderVideos(videos:VideoDto[], id:number, direction:'up'|'down') {
   const index=videos.findIndex(video=>video.id===id)

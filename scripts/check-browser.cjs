@@ -15,6 +15,9 @@ const server = http.createServer((req, res) => {
     res.end(JSON.stringify(body))
   }
   switch(url.pathname) {
+    case '/api/me/interests': return json(['игры'])
+    case '/api/me/interests/learned': return json(['спорт','матч'])
+    case '/api/me/collections': return json(['Полёт','Горы'].map((name,id)=>({id:id+1,name,count:1})))
     case '/api/auth/factor': return json({available:true,enabled:false})
     case '/api/auth/factor/setup': return json({secret:'TEST-ONLY',codes:['synthetic-backup']})
     case '/api/auth/factor/confirm': res.writeHead(204); return res.end()
@@ -31,6 +34,12 @@ const server = http.createServer((req, res) => {
         }
       }
       break
+    case '/api/admin/users': return json([])
+    case '/api/admin/users/audit': return json([{id:1,actorId:9,targetId:9,action:'FACTOR_CONFIRMED',
+      occurredAt:'2026-12-27T18:10:00Z'}])
+    case '/admin/users':
+    case '/interests':
+    case '/collections':
     case '/admin/system': req.url = '/'; break
     case '/sw.js':
       res.writeHead(200, {'Content-Type':'application/javascript','Cache-Control':'no-store'})
@@ -71,6 +80,16 @@ async function check(browser,width,height) {
   page.on('pageerror', e=>errors.push(e.message))
   page.setDefaultTimeout(12000)
   const base='http://127.0.0.1:'+server.address().port
+  await page.goto(base+'/interests')
+  await page.getByText(/спорт, матч/).waitFor()
+  await page.goto(base+'/collections')
+  await page.getByLabel('Поиск по коллекциям').fill('полет')
+  await page.locator('.personal-row').filter({hasText:'Полёт'}).waitFor()
+  assert.equal(await page.locator('.personal-row').count(),1)
+  await page.goto(base+'/admin/users')
+  await page.getByText(/Журнал аккаунтов/).click()
+  await page.getByText(/инициатор №9/).waitFor()
+  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
   await page.goto(base+'/admin/system')
   await page.getByText(/Нет видео из каталога/).waitFor()
   await page.screenshot({path:'build/shorts/system-'+width+'.png'})

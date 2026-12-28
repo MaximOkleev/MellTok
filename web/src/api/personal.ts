@@ -26,6 +26,7 @@ export function personalApi(sessionKey:string) {
       request<void>('POST','collections/'+id+'/videos/'+videoId+'/move',{targetCollectionId}),
     resume:(id:number,videoId:number)=>request<void>('PUT','collections/'+id+'/videos/'+videoId+'/resume'),
     resetLearned:()=>request<string[]>('POST','interests/reset-learned'),
+    learned:()=>request<string[]>('GET','interests/learned'),
     interests:()=>request<string[]>('GET','interests'),
     save:(interests:string[])=>request<string[]>('PUT','interests',{interests})
   }

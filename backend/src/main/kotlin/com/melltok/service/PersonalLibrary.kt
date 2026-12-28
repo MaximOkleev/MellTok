@@ -29,6 +29,7 @@ class PersonalLibrary(
     private val items: CollectionItemRepository,
     private val videos: VideoRepository,
     private val mapper: VideoMapperService,
+    private val hidden: HiddenVideoRepository,
     private val preferences: PreferenceService
 ) {
     private fun lock(user: User) = users.lockAccount(user.id) ?: throw NotFoundException("User not found")
@@ -143,6 +144,17 @@ class PersonalLibrary(
             preferences.seedOnboarding(user, replacement)
         }
         return preferences.selectedInterests(user)
+    }
+
+    @Transactional(readOnly = true)
+    fun learned(user: User): List<String> {
+        val since = user.preferencesResetAt ?: java.time.Instant.EPOCH
+        val profile = preferences.recommendationProfile(user.id, hidden.findAllByUserIdAndCreatedAtAfter(user.id, since))
+        val selected = preferences.selectedInterests(user).toSet()
+        return profile.weights.entries.filter { it.value > 0.25 && it.key.second !in selected }
+            .sortedWith(compareByDescending<Map.Entry<Pair<PreferenceType, String>, Double>> { it.value }
+                .thenBy { it.key.second })
+            .map { it.key.second }.distinct().take(5)
     }
 
     fun resetLearnedInterests(user: User): List<String> {

@@ -6,6 +6,13 @@ import { loadSource } from './load-source.mjs'
 
 const { readRoute } = await loadSource('site/navigation.ts')
 const { reorderVideos, afterMove, collectionResumeWriter } = await loadSource('feed/collection.ts')
+test('collection filter keeps server order and accepts partial words in any order', async()=>{
+  const {filterCollections}=await loadSource('feed/collection.ts')
+  const rows=[{name:'Мой полёт'},{name:'Горы'},{name:'Полёты домой'}]
+  assert.deepEqual(filterCollections(rows,'  ПОЛЕТ мой '),[rows[0],rows[2]])
+  assert.equal(filterCollections(rows,' '),rows)
+})
+
 const route = path => readRoute(new URL(path, 'https://example.test'))
 const asset = path => readFile(new URL('../public/'+path, import.meta.url))
 

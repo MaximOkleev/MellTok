@@ -48,7 +48,10 @@ class RecommendationIntegrationTest @Autowired constructor(
         progress.save(VideoProgress(userId = viewer.id, videoId = choice, positionSec = 2,
             maxPositionSec = 2, quickExitPenalized = true))
         preferences.like(other, Video(category = "Спорт"))
+        assertEquals(listOf("спорт", "матч"), library.learned(viewer))
+        assertEquals(listOf("спорт"), library.learned(other))
         repeat(2) { assertEquals(listOf("игры"), library.resetLearnedInterests(viewer)) }
+        assertTrue(library.learned(viewer).isEmpty())
 
         val rows = storedPreferences.findAllByUserIdOrderByScoreDesc(viewer.id)
         assertEquals(2, rows.size)

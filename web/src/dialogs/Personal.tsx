@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Check, ChevronRight, Clock3, ListVideo, Pencil, Play, Plus, Trash2 } from 'lucide-react'
+import { filterCollections } from '../feed/collection'
 import { personalApi, type Collection } from '../api/personal'
 import { ApiError, getUserErrorMessage } from '../api/errors'
 import { AppleButton } from '../ui/Appearance'
@@ -14,6 +15,8 @@ export function Collections({sessionKey,close,videoId,open,changed}:Props & {
 }) {
   const api=personalApi(sessionKey)
   const [rows,setRows]=useState<Collection[]>([])
+  const [query,setQuery]=useState('')
+  const visible=filterCollections(rows,query)
   const [busy,setBusy]=useState(true)
   const [error,setError]=useState('')
   const [name,setName]=useState('')
@@ -56,6 +59,7 @@ export function Collections({sessionKey,close,videoId,open,changed}:Props & {
       setRows(await api.collections(videoId))
       setNotice(videoId?'Видео добавлено в «'+clean+'»':'Коллекция создана')
     }
+    setQuery('')
     reset()
   }
   function choose(row:Collection){
@@ -90,8 +94,13 @@ export function Collections({sessionKey,close,videoId,open,changed}:Props & {
         </div>
       </form>
       {!rows.length&&!busy&&!error&&<p>Здесь появятся ваши подборки. Добавляйте ролики из плеера или Shorts.</p>}
+      {(rows.length>1||query)&&<div className="personal-form">
+        <label>Поиск по коллекциям<input type="search" value={query} placeholder="Название"
+          onChange={event=>setQuery(event.target.value)}/></label>
+      </div>}
+      {rows.length>0&&!visible.length&&<p>Совпадений нет. Измените запрос.</p>}
       <div className="personal-list">
-        {rows.map(row=><div key={row.id}>
+        {visible.map(row=><div key={row.id}>
           <div className="personal-entry">
             <button className="personal-row" disabled={busy} onClick={()=>choose(row)}
               aria-pressed={videoId?row.included:undefined}>
@@ -118,6 +127,13 @@ export function Collections({sessionKey,close,videoId,open,changed}:Props & {
 
 export function Interests({sessionKey,close,saved}:Props & {saved:()=>void}){
   const [values,setValues]=useState<string[]>([])
+  const [learned,setLearned]=useState<string[]>([])
+  useEffect(()=>{
+    let active=true
+    setLearned([])
+    personalApi(sessionKey).learned().then(data=>{if(active)setLearned(data)}).catch(()=>{})
+    return ()=>{active=false}
+  },[sessionKey])
   const [ready,setReady]=useState(false)
   const [confirmReset,setConfirmReset]=useState(false)
   const [error,setError]=useState('')
@@ -159,6 +175,7 @@ export function Interests({sessionKey,close,saved}:Props & {saved:()=>void}){
     {error&&<p role="alert">{error}</p>}
     <div className="pair"><button className="soft" disabled={!ready||!values.length} onClick={()=>setValues([])}>Снять все</button>
       <AppleButton className="hot" disabled={!ready} onClick={()=>void submit()}>Сохранить</AppleButton></div>
+    {learned.length>0&&<p>По просмотрам и реакциям вам могут быть интересны {learned.join(', ')}.</p>}
     <button className="reset-learned" disabled={!ready}
       onClick={()=>{setConfirmReset(true);setError('')}}>Сбросить изученные интересы…</button>
   </Dialog>
