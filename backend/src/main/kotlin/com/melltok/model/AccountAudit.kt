@@ -3,7 +3,10 @@ package com.melltok.model
 import jakarta.persistence.*
 import java.time.Instant
 
-enum class AccountAction { ROLE_ADMIN, ROLE_USER, DELETE_ACCOUNT, FACTOR_CONFIRMED, REVOKE_OTHERS }
+enum class AccountAction {
+    ROLE_ADMIN, ROLE_USER, DELETE_ACCOUNT, FACTOR_CONFIRMED, REVOKE_OTHERS,
+    VIDEO_UPLOAD, VIDEO_ACTIVE, VIDEO_HIDDEN, VIDEO_QUARANTINED, VIDEO_DELETE, VIDEO_EDIT
+}
 
 // No FK: the limited audit record survives deletion of the target account.
 @Entity

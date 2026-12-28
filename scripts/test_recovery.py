@@ -22,6 +22,16 @@ spec.loader.exec_module(audit)
 
 
 class RecoveryTests(unittest.TestCase):
+    def test_journal_preserves_failure_without_sensitive_message(self):
+        @r.audited("backup")
+        def fail():
+            raise ValueError("private-path")
+        with self.assertRaises(ValueError):
+            fail()
+        records = [path.read_text() for path in (self.root / ".operations").glob("*.json")]
+        self.assertEqual({"started", "failed"}, {json.loads(row)["state"] for row in records})
+        self.assertNotIn("private-path", "".join(records))
+
     def test_independent_plan_is_local_and_rejects_extra_or_corrupt_content(self):
         with patch.object(r, "BACKUPS", self.root):
             self.assertFalse(backup_plan.plan(self.source)["transferred"])
@@ -82,6 +92,7 @@ class RecoveryTests(unittest.TestCase):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name).resolve()
+        self.enterContext(patch.object(r, "BACKUPS", self.root))
         self.source = self.root / "source"
         self.destination = self.root / "output"
         self.snapshot(self.source)

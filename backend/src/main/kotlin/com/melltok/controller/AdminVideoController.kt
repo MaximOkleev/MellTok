@@ -112,8 +112,7 @@ class AdminVideoController(
         @PathVariable id: Long,
         @RequestHeader("Authorization", required = false) authorization: String?
     ): Map<String, Any> {
-        authService.requireAdmin(authorization)
-        videoManagement.deleteVideo(id)
+        videoManagement.deleteVideo(id, authService.requireAdmin(authorization).id)
         return mapOf("status" to "deleted")
     }
 
@@ -123,8 +122,8 @@ class AdminVideoController(
         @RequestHeader("Authorization", required = false) authorization: String?,
         @Valid @RequestBody request: BulkVideoIdsRequest
     ): Map<String, Any> {
-        authService.requireAdmin(authorization)
-        return mapOf("status" to "deleted", "deleted" to videoManagement.deleteVideos(request.ids))
+        val actor = authService.requireAdmin(authorization)
+        return mapOf("status" to "deleted", "deleted" to videoManagement.deleteVideos(request.ids, actor.id))
     }
 
     @Operation(summary = "Массово обновить метаданные видео", operationId = "bulkUpdateVideoMetadata")
@@ -133,8 +132,9 @@ class AdminVideoController(
         @RequestHeader("Authorization", required = false) authorization: String?,
         @Valid @RequestBody request: BulkVideoMetaRequest
     ): Map<String, Any> {
-        authService.requireAdmin(authorization)
+        val actor = authService.requireAdmin(authorization)
         val updated = videoManagement.bulkUpdateMeta(
+            actor = actor.id,
             videoIds = request.ids,
             category = request.category,
             tagToAdd = request.tagToAdd,

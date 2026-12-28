@@ -4,6 +4,8 @@ import { apiClient } from '../api/client'
 import { readAuth } from '../api/session'
 
 const labels = {
+  VIDEO_UPLOAD:'Загрузка видео', VIDEO_EDIT:'Правка видео', VIDEO_ACTIVE:'Публикация видео',
+  VIDEO_QUARANTINED:'Карантин видео', VIDEO_HIDDEN:'Скрытие видео', VIDEO_DELETE:'Удаление видео',
   ROLE_ADMIN:'Назначение администратора', ROLE_USER:'Назначение пользователя',
   DELETE_ACCOUNT:'Удаление аккаунта', FACTOR_CONFIRMED:'Подключение второго фактора',
   REVOKE_OTHERS:'Завершение остальных сеансов'
@@ -26,10 +28,10 @@ function AuditLog() {
     return ()=>request.abort()
   },[open])
   return <details onToggle={event=>setOpen(event.currentTarget.open)}>
-    <summary>Журнал аккаунтов · последние 100 действий</summary>
+    <summary>Журнал аккаунтов и видео · последние 100 действий</summary>
     {error ? <p role="alert">Не удалось загрузить журнал</p> : !rows ? <p>Загрузка…</p> :
       !rows.length ? <p>Событий пока нет</p> : rows.map(row=><p key={row.id}>
-        {new Date(row.occurredAt).toLocaleString('ru-RU')} · {labels[row.action]} · инициатор №{row.actorId} · аккаунт №{row.targetId}
+        {new Date(row.occurredAt).toLocaleString('ru-RU')} · {labels[row.action]} · инициатор №{row.actorId} · {row.action.startsWith('VIDEO_')?'видео':'аккаунт'} №{row.targetId}
       </p>)}
   </details>
 }

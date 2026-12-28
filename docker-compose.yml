@@ -22,6 +22,11 @@ services:
       timeout: 5s
       retries: 20
 
+  upload-check:
+    extends:
+      file: docker-compose.hardening.yml
+      service: upload-check
+
   backend:
     <<: *restricted
     networks: [default, database, media, monitoring]
@@ -31,9 +36,13 @@ services:
     container_name: melltok-backend
     restart: unless-stopped
     depends_on:
+      upload-check:
+        condition: service_started
       postgres:
         condition: service_healthy
     environment:
+      APP_ISOLATED_DECODE: "true"
+      APP_QUARANTINE_UPLOADS: "true"
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-melltok}
       SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-melltok}
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
@@ -50,6 +59,8 @@ services:
       MIN_FREE_STORAGE_BYTES: ${MIN_FREE_STORAGE_BYTES:-5368709120}
       MAX_UPLOAD_SIZE: ${MAX_UPLOAD_SIZE:-500MB}
     volumes:
+      - incoming:/incoming
+      - verdicts:/verdicts
       - ./storage/videos:/videos
       - ./storage/maintenance:/maintenance:ro
     healthcheck:
@@ -178,6 +189,8 @@ networks:
   monitoring: {}
 
 volumes:
+  incoming:
+  verdicts:
   postgres_data:
     name: ${MELLTOK_POSTGRES_VOLUME:-melltok_postgres_data}
   prometheus_data:

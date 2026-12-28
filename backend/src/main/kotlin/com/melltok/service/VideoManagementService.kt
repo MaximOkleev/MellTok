@@ -32,8 +32,13 @@ class VideoManagementService(
     private val mapper: VideoMapperService,
     private val files: VideoFileService,
     @org.springframework.beans.factory.annotation.Value("\${app.quarantine-uploads:false}")
-    private val quarantineUploads: Boolean = false
+    private val quarantineUploads: Boolean = false,
+    private val entityManager: jakarta.persistence.EntityManager? = null
 ) {
+    private fun record(actor: Long, video: Video, action: AccountAction) {
+        entityManager?.persist(AccountAudit(actorId = actor, targetId = requireNotNull(video.id), action = action))
+    }
+
     @Transactional
     fun updateMeta(videoId: Long, request: UpdateVideoMetaRequest, user: User): VideoDto {
         val video = videos.lockAllByIdIn(listOf(videoId)).singleOrNull() ?: throw NotFoundException("Video not found")
@@ -47,6 +52,7 @@ class VideoManagementService(
             video.tagsSource = MetadataSource.MANUAL
         }
         video.updatedAt = Instant.now()
+        record(user.id, video, AccountAction.VIDEO_EDIT)
         return mapper.toDto(videos.save(video), user)
     }
 
@@ -56,6 +62,7 @@ class VideoManagementService(
         val status = parseStatus(statusName)
         if (status == VideoStatus.DELETED) throw ValidationException("Use the delete endpoint for permanent deletion")
         video.status = status
+        record(user.id, video, AccountAction.valueOf("VIDEO_" + status.name))
         video.updatedAt = Instant.now()
         return mapper.toDto(videos.save(video), user)
     }
@@ -74,7 +81,8 @@ class VideoManagementService(
         category: String?,
         tagToAdd: String?,
         tagToRemove: String? = null,
-        status: String? = null
+        status: String? = null,
+        actor: Long? = null
     ): Int {
         val nextStatus = status?.takeIf { it.isNotBlank() }?.let(::parseStatus)
         if (nextStatus == VideoStatus.DELETED) {
@@ -94,6 +102,8 @@ class VideoManagementService(
                 video.tagsSource = MetadataSource.MANUAL
             }
             if (nextStatus != null) video.status = nextStatus
+            if (actor != null) record(actor, video, nextStatus?.let { AccountAction.valueOf("VIDEO_" + it.name) }
+                ?: AccountAction.VIDEO_EDIT)
             video.updatedAt = Instant.now()
         }
         videos.saveAll(rows)
@@ -186,6 +196,7 @@ class VideoManagementService(
                     processingStatus = VideoProcessingStatus.READY
                 )
             )
+            record(user.id, video, AccountAction.VIDEO_UPLOAD)
             return mapper.toDto(video, user)
         } catch (error: Exception) {
             try {
@@ -198,12 +209,13 @@ class VideoManagementService(
     }
 
     @Transactional
-    fun deleteVideo(videoId: Long) {
+    fun deleteVideo(videoId: Long, actor: Long? = null) {
         val video = videos.requireVideo(videoId)
         val id = requireNotNull(video.id)
         val staged = files.stageDelete(listOf(video.storedFileName, video.previewFileName, video.thumbnailSheetFileName))
         registerFileFinalization(staged)
         video.status = VideoStatus.DELETED
+        if (actor != null) record(actor, video, AccountAction.VIDEO_DELETE)
         videos.save(video)
         likes.deleteAllByVideoId(id)
         views.deleteAllByVideoId(id)
@@ -217,11 +229,11 @@ class VideoManagementService(
     }
 
     @Transactional
-    fun deleteVideos(videoIds: List<Long>): Int {
+    fun deleteVideos(videoIds: List<Long>, actor: Long? = null): Int {
         var deleted = 0
         videoIds.distinct().take(100).forEach { id ->
             if (videos.existsById(id)) {
-                deleteVideo(id)
+                deleteVideo(id, actor)
                 deleted++
             }
         }

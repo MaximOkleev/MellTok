@@ -92,7 +92,9 @@ export function useCatalog({
       setSelectedId(uploaded.id)
       setUploadFile(null)
       setUploadCaption('')
-      setMessage('Видео загружено.')
+      setMessage(uploaded.status==='QUARANTINED'
+        ? 'Видео прошло проверку и находится в карантине. Для публикации откройте редактор.'
+        : 'Видео загружено.')
       await loadStats(auth.sessionKey)
     } catch (err) {
       if (sessionKeyRef.current !== auth.sessionKey || !adminActive.current) return

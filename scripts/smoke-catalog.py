@@ -216,7 +216,19 @@ async def check_capacity():
         await importer.process_message(common.db(), SimpleNamespace(id=503, download_media=download),
                                        dict(downloaded=0, registered=0, skipped=0, previewed=0))
     assert storage.status(common.VIDEO_DIR, quota, floor)["reservedBytes"] == 0
-    upload().raise_for_status()
+    if "hardened" in sys.argv:
+        before = set(common.VIDEO_DIR.glob("upload_*"))
+        broken = admin.post(BASE + "admin/videos/upload", timeout=20,
+                            files={"file": ("bad.mp4", original[:32], "video/mp4")})
+        assert broken.status_code in (400, 422), broken.status_code
+        assert set(common.VIDEO_DIR.glob("upload_*")) == before
+    uploaded = upload()
+    uploaded.raise_for_status()
+    if "hardened" in sys.argv:
+        assert uploaded.json()["status"] == "QUARANTINED"
+        audit = admin.get(BASE + "admin/users/audit", timeout=10).json()
+        assert audit[0]["action"] == "VIDEO_UPLOAD" and audit[0]["targetId"] == uploaded.json()["id"]
+        print("Isolated decode rejected truncated MP4 and quarantined valid MP4")
     assert not list(common.VIDEO_DIR.glob(".*.part*"))
     print("Shared capacity: partial Telegram write, admin HTTP 507, playback 206, retry passed")
 

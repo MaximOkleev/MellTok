@@ -3,6 +3,7 @@ import argparse
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 import hashlib
+import functools
 import json
 import os
 from pathlib import Path
@@ -234,6 +235,34 @@ def prune(days):
             path.rmdir()
 
 
+def audited(action):
+    """Local operation journal. No paths, credentials, exception messages or catalog data."""
+    def wrap(operation):
+        @functools.wraps(operation)
+        def run(*args, **kwargs):
+            folder = BACKUPS / ".operations"
+            folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+            require(folder.resolve() == folder.absolute(), "Invalid operation journal")
+            ident = secrets.token_hex(16)
+
+            def event(state):
+                record = dict(action=action, state=state, utc=datetime.now(timezone.utc).isoformat())
+                with (folder / f"{ident}-{state}.json").open("x", encoding="utf8") as file:
+                    json.dump(record, file)
+
+            event("started")
+            try:
+                result = operation(*args, **kwargs)
+            except BaseException:
+                event("failed")
+                raise
+            event("completed")
+            return result
+        return run
+    return wrap
+
+
+@audited("backup")
 def backup(destination, retention, *, defer_prune=False):
     BACKUPS.mkdir(mode=0o700, exist_ok=True)
     label = ("auto-" if retention else "manual-") + time.strftime("%Y%m%d-%H%M%S-") + secrets.token_hex(4)
@@ -310,12 +339,12 @@ def unpack(archive, target):
 
 
 @contextmanager
-def temporary_postgres():
+def temporary_postgres(*, password=None):
     # No ports, host files or access to the project network. No production credentials.
     name = "melltok-restore-" + secrets.token_hex(8)
     docker("run", "--pull=never", "--rm", "-d", "--network", "none", "--name", name,
            "-e", "POSTGRES_DB=melltok", "-e", "POSTGRES_PASSWORD", "postgres:16-alpine",
-           env={**os.environ, "POSTGRES_PASSWORD": secrets.token_hex(32)}, stdout=subprocess.DEVNULL)
+           env={**os.environ, "POSTGRES_PASSWORD": password or secrets.token_hex(32)}, stdout=subprocess.DEVNULL)
     try:
         for _ in range(90):
             probe = subprocess.run(["docker", "exec", name, "pg_isready", "-h", "127.0.0.1",
@@ -419,6 +448,7 @@ with sqlite3.connect(idx.db) as db:
 """)
 
 
+@audited("restore-or-verify")
 def restore(folder, destination=None, override=None, digest=None, verify_only=False,
             test_user=False, reindex=False):
     start = time.monotonic()

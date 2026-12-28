@@ -33,6 +33,7 @@ def main():
 
     project = "melltok_verify_" + secrets.token_hex(8)
     env = os.environ.copy()
+    env["UPLOAD_CHECK_IMAGE"] = "melltok-telegram-importer:verify"
     for key in ("POSTGRES_PASSWORD", "JWT_SECRET", "IMPORT_TOKEN", "ADMIN_PASSWORD"):
         env["SMOKE_" + key] = secrets.token_hex(32)
 
@@ -51,6 +52,7 @@ def main():
             (ROOT / "build/openapi-verify.json").write_bytes(data)
         for mode in ("import", "feed", "interests", "analytics", "sessions", "exposure", "capacity"):
             compose("run", "--rm", "--no-deps", "-T", "telegram-importer", "python", "-B", "-", mode,
+                    *(["hardened"] if args.hardened else []),
                     input=(ROOT / "scripts/smoke-catalog.py").read_bytes())
             if mode == "exposure":
                 compose("exec", "-T", "postgres", "psql", "-v", "ON_ERROR_STOP=1",

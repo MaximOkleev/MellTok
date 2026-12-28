@@ -18,7 +18,8 @@ data class StagedFiles(val moves: List<Pair<Path, Path>>)
 class VideoFileService(
     @Value("\${app.video-dir:/videos}") videoDirectory: String,
     @Value("\${app.max-storage-bytes:0}") maxStorageBytes: Long,
-    @Value("\${app.min-free-storage-bytes:0}") minFreeStorageBytes: Long = 0
+    @Value("\${app.min-free-storage-bytes:0}") minFreeStorageBytes: Long = 0,
+    @Value("\${app.isolated-decode:false}") private val isolatedDecode: Boolean = false
 ) {
     val baseDir: Path = Path.of(videoDirectory).toAbsolutePath().normalize().also { Files.createDirectories(it) }
     internal val capacity = StorageCapacity(baseDir, maxStorageBytes, minFreeStorageBytes)
@@ -38,7 +39,29 @@ class VideoFileService(
             ?.lowercase()?.takeIf { it in setOf("mp4", "mov", "mkv", "webm", "avi", "m4v") } ?: "mp4"
         val fileName = "upload_${UUID.randomUUID()}.$extension"
         val destination = safeResolve(fileName)
-        capacity.store(file.size, { file.inputStream }, destination)
+        if (isolatedDecode) {
+            capacity.status().requireSpace(file.size)
+            val incoming = Path.of("/incoming", fileName)
+            val partial = incoming.resolveSibling(".$fileName.part")
+            val verdict = Path.of("/verdicts", fileName)
+            try {
+                file.inputStream.use { Files.copy(it, partial) }
+                Files.setPosixFilePermissions(partial, java.nio.file.attribute.PosixFilePermissions.fromString("r--r--r--"))
+                Files.move(partial, incoming, StandardCopyOption.ATOMIC_MOVE)
+                val deadline = System.nanoTime() + 180_000_000_000L
+                while (!Files.isRegularFile(verdict, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                    if (System.nanoTime() >= deadline) throw ValidationException("Video check timed out")
+                    Thread.sleep(150)
+                }
+                if (Files.size(verdict) != 2L || Files.readString(verdict) != "ok")
+                    throw ValidationException("Video could not be decoded")
+                capacity.store(file.size, { Files.newInputStream(incoming) }, destination)
+            } finally {
+                Files.deleteIfExists(partial)
+                Files.deleteIfExists(incoming)
+                Files.deleteIfExists(verdict)
+            }
+        } else capacity.store(file.size, { file.inputStream }, destination)
         return fileName to destination
     }
 
