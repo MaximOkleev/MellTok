@@ -63,6 +63,7 @@ class SearchTests(unittest.TestCase):
             dict(source="speech", text="футбол")])
         self.assertTrue(result["reviewNeeded"])
         self.assertEqual("Другое", result["category"])
+        self.assertIn("спорт", result["tags"])
         self.assertEqual("спорт", result["sceneTags"][0])
         self.assertEqual(["спорт"], result["tagSources"]["speech"])
         self.assertNotIn("private", str(result))

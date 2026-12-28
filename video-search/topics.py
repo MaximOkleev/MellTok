@@ -60,9 +60,14 @@ class Topics:
         # Normalize prompts independently: e.g. "person" is common in meme edits.
         if len(clips) < 100:
             self.thresholds = None
+            self.genre_limits = None
             return
-        scores = np.stack([frames.mean(axis=0) for frames in clips]) @ self.scenes.T
+        means = np.stack([frames.mean(axis=0) for frames in clips])
+        scores = means @ self.scenes.T
         self.thresholds = np.maximum(0.20, scores.mean(axis=0) + 2.4 * np.maximum(0.01, scores.std(axis=0)))
+        # A recognizable setting can be present even when the main genre is comedy.
+        genres = (means @ self.queries.T).reshape(len(means), len(PROMPTS), -1).max(axis=2)
+        self.genre_limits = np.maximum(0.21, genres.mean(axis=0) + 2.0 * np.maximum(0.01, genres.std(axis=0)))
 
     def classify(self, frames, parts=()):
         similarities = (frames @ self.queries.T).reshape(len(frames), len(PROMPTS), -1)
@@ -85,6 +90,10 @@ class Topics:
         if getattr(self, "thresholds", None) is not None:
             extra = scene_votes.mean(axis=0) - self.thresholds
             details.extend(list(SCENES)[i] for i in np.argsort(-extra)[:2] if extra[i] > 0)
+        if getattr(self, "genre_limits", None) is not None:
+            strength = similarities.mean(axis=0).max(axis=1) - self.genre_limits
+            details.extend(list(PROMPTS)[i].lower() for i in np.argsort(-strength)[:2]
+                           if strength[i] > 0 and list(PROMPTS)[i] != "Мемы")
         groups = {"город": "места", "природа": "места", "питомцы": "животные", "кухня": "еда"}
         details.extend(groups[x] for x in tuple(details) if x in groups)
         sources = topic_sources(details, parts)
@@ -94,6 +103,6 @@ class Topics:
         tags = list(dict.fromkeys([category.lower(), tag, *secondary]))
         return dict(category=category if certain else "Другое",
                     tagSources=sources, reviewNeeded=not certain or gap < 0.035,
-                    tags=", ".join(tags[:8]) if certain else "видео", sceneTags=secondary[:6],
+                    tags=", ".join(tags[:8]) if certain else ", ".join(["видео", *secondary[:3]]), sceneTags=secondary[:6],
                     confidence=round(min(0.90, 0.45 + gap * 5), 3) if certain else 0.0,
                     score=round(score, 4), margin=round(gap, 4), agreement=round(agreement, 3))

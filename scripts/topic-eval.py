@@ -27,6 +27,8 @@ topics = Topics(Encoder())
 
 with sqlite3.connect("file:/work/clip-v2.sqlite?mode=ro", uri=True) as db:
     topics.calibrate([Index._cached(db, name)[0] for name in old.values()])
+    results = [topics.classify(Index._cached(db, name)[0]) for name in old.values()]
+    print("Scene labels per clip:", round(sum(len(row["sceneTags"]) for row in results) / len(results), 2))
     for label, ids in SCENES.items():
         matches = 0
         for number in ids:
