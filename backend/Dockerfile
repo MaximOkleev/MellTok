@@ -5,7 +5,7 @@ COPY . .
 RUN gradle clean test bootJar --no-daemon --max-workers=2 --console=plain \
     && find /app/build/libs -maxdepth 1 -name 'melltok-backend-*.jar' ! -name '*-plain.jar' -exec cp {} /app/app.jar \;
 
-FROM eclipse-temurin:17-jre-alpine
+FROM eclipse-temurin:25-jre-alpine
 WORKDIR /app
 COPY --from=build /app/app.jar app.jar
 EXPOSE 8080
