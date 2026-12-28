@@ -111,4 +111,9 @@ def analyze(path, duration, identity):
         if category != clip["category"]:
             return result(identity)
         return result(identity, category, clip["tags"], max(0.65, clip["confidence"]))
-    return result(identity, category, confidence=0.55)
+    scenes = clip.get("sceneTags", []) if clip else []
+    if not isinstance(scenes, list):
+        scenes = []
+    safe = [t for t in scenes if isinstance(t, str) and re.fullmatch(r"[а-яё-]{2,30}", t)]
+    tags = ", ".join(dict.fromkeys([category.lower(), *safe[:6]]))
+    return result(identity, category, tags=tags, confidence=0.55)

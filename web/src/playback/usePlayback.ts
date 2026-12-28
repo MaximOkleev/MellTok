@@ -9,7 +9,8 @@ import { type VideoDto as Video, saveVideoProgress as saveVideoProgressRequest }
 import { type AuthResponse as Auth } from '../api/auth-api'
 import { type Setter } from '../app/types'
 import { readAuth } from '../api/session'
-import { personalApi } from '../api/personal'
+import { contextFor, events } from '../api/events'
+import { newEventId } from '../api/event-queue'
 import { collectionResumeWriter } from '../feed/collection'
 import { type NetworkStatus, api } from '../api/request'
 
@@ -37,7 +38,8 @@ export function usePlayback({
   selectedVideoRef, sessionKeyRef, feedModeRef, collectionId, onComplete
 }: Options) {
   const [recordCollection]=useState(()=>collectionResumeWriter(async (session,id,videoId)=>{
-    if(session===sessionKeyRef.current) await personalApi(session).resume(id,videoId)
+    // Persist immediately even when a previous request is still in flight.
+    void events.enqueue(session, { collectionId: id, videoId, eventId: newEventId() })
   }))
   const [networkStatus, setNetworkStatus] = useState<NetworkStatus>(() => ({
     online: navigator.onLine,
@@ -78,11 +80,19 @@ export function usePlayback({
       setNetworkStatus((current) => ({ ...current, ...detail }))
     }
 
+    const retry = window.setInterval(() => {
+      const session = sessionKeyRef.current
+      if (session && navigator.onLine) {
+        if (queuedProgress(session).length) void syncQueuedProgress()
+        else void events.flush(session)
+      }
+    }, 15000)
     window.addEventListener('online', handleOnline)
     window.addEventListener('offline', handleOffline)
     window.addEventListener('melltok:network-status', handleNetworkStatus)
     if (navigator.onLine) void syncQueuedProgress()
     return () => {
+      window.clearInterval(retry)
       window.removeEventListener('online', handleOnline)
       window.removeEventListener('offline', handleOffline)
       window.removeEventListener('melltok:network-status', handleNetworkStatus)
@@ -103,11 +113,14 @@ export function usePlayback({
       trackPlayback(video.id, player)
       const watchedSec = Math.min(86400, Math.max(0, watchedSecondsRef.current.get(video.id) ?? video.watchedSec ?? 0))
 
+      const body = { positionSec, durationSec, watchedSec, ...contextFor(sessionKey, video.id) }
+      const item = { ...body, videoId: video.id, updatedAt: Date.now(), revision: newEventId() }
+      enqueueProgress(localStorage, sessionKey, item)
       void api(`/api/videos/${video.id}/progress`, {
         method: 'POST',
-        body: JSON.stringify({ positionSec, durationSec, watchedSec }),
+        body: JSON.stringify(body),
         keepalive: true
-      }, sessionKey).catch(() => undefined)
+      }, sessionKey).then(() => acknowledgeProgress(localStorage, sessionKey, item)).catch(() => undefined)
     }
 
     const handleVisibilityChange = (): void => {
@@ -131,6 +144,7 @@ export function usePlayback({
   async function syncQueuedProgress(): Promise<void> {
     const sessionKey = sessionKeyRef.current
     if (!sessionKey || progressSyncingRef.current || !navigator.onLine) return
+    void events.flush(sessionKey)
     const queue = queuedProgress(sessionKey)
     if (queue.length === 0) {
       setNetworkStatus((current) => current.online ? { ...current, retrying: false, message: '' } : current)
@@ -145,10 +159,10 @@ export function usePlayback({
         const current = queuedProgress(sessionKey).find((row) => row.videoId === item.videoId)
         if (current?.revision !== item.revision) continue
         try {
-          await saveVideoProgressRequest(item.videoId, sessionKey, item.positionSec, item.durationSec, item.watchedSec ?? null)
+          await saveVideoProgressRequest(item.videoId, sessionKey, item.positionSec, item.durationSec, item.watchedSec ?? null, item)
         } catch (err) {
           // Deleted/unavailable videos must not block every later queue item.
-          if (!isApiError(err) || ![400, 403, 404].includes(err.status)) throw err
+          if (!isApiError(err) || ![400, 403, 404, 409].includes(err.status)) throw err
         }
         acknowledgeProgress(localStorage, sessionKey, item)
         if (sessionKeyRef.current !== sessionKey) return
@@ -194,7 +208,7 @@ export function usePlayback({
     rememberRecent(progressSaveAtRef.current, videoId, now)
     rememberRecent(progressPayloadRef.current, videoId, payloadKey)
 
-    const queueItem = { videoId, positionSec, durationSec, watchedSec, updatedAt: now, revision: `${now}-${Math.random()}` }
+    const queueItem = { ...contextFor(sessionKey, videoId), videoId, positionSec, durationSec, watchedSec, updatedAt: now, revision: `${now}-${Math.random()}` }
     const queued = enqueueProgress(localStorage, sessionKey, queueItem)
     if (!navigator.onLine) {
       setNetworkStatus({ online: false, retrying: false, message: queued ? 'Соединение потеряно. Прогресс сохранён локально.' : 'Не удалось сохранить прогресс: сеть и локальное хранилище недоступны.' })
@@ -202,7 +216,7 @@ export function usePlayback({
     }
 
     try {
-      const updated = await saveVideoProgressRequest(videoId, sessionKey, positionSec, durationSec, watchedSec)
+      const updated = await saveVideoProgressRequest(videoId, sessionKey, positionSec, durationSec, watchedSec, queueItem)
       acknowledgeProgress(localStorage, sessionKey, queueItem)
       if (sessionKeyRef.current !== sessionKey) return
       rememberRecent(watchedSecondsRef.current, videoId, Math.max(watchedSec, updated.watchedSec ?? 0))
@@ -217,7 +231,7 @@ export function usePlayback({
         )
       })
     } catch (err) {
-      if (isApiError(err) && [400, 403, 404].includes(err.status)) {
+      if (isApiError(err) && [400, 403, 404, 409].includes(err.status)) {
         acknowledgeProgress(localStorage, sessionKey, queueItem)
       }
       if (sessionKeyRef.current !== sessionKey) return

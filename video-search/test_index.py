@@ -8,11 +8,34 @@ from unittest.mock import Mock, patch
 import numpy as np
 from PIL import Image
 from indexer import Index, rank
+from evidence import merge_hits, text_tags, load_evidence
 from scenes import select
 from topics import PROMPTS, SCENES, Topics
 
 
 class SearchTests(unittest.TestCase):
+    def test_phrase_seek_and_fusion_do_not_cross_pauses(self):
+        parts = [dict(source="speech", text="Люблю", start=4, end=5),
+                 dict(source="speech", text="футбол!", start=5.1, end=6),
+                 dict(source="frame", text="Футбол", start=5)]
+        self.assertEqual(["спорт"], text_tags(parts))
+        frames = [dict(name="clip", source="frame", atSec=12)]
+        self.assertEqual([dict(name="clip", source="speech", atSec=4)],
+                         merge_hits("люблю футбол", {"clip": parts}, frames))
+        self.assertEqual("both", merge_hits("футбол", {"clip": parts}, frames)[0]["source"])
+        parts[1]["start"] = 8
+        self.assertFalse(merge_hits("люблю футбол", {"clip": parts}, []))
+        self.assertFalse(merge_hits("футбольный", {"clip": parts}, []))
+
+    def test_stale_or_invalid_text_is_ignored(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "evidence.json"
+            path.write_text('{"a":{"stamp":"1","parts":[]}}')
+            self.assertEqual({}, load_evidence(temp, {"a":"2"}))
+            self.assertEqual({"a":[]}, load_evidence(temp, {"a":"1"}))
+            path.write_text("{")
+            self.assertEqual({}, load_evidence(temp, {"a":"1"}))
+
     @patch("indexer.sample")
     def test_only_ambiguous_clips_request_a_three_frame_montage(self, sample):
         with tempfile.TemporaryDirectory() as folder:

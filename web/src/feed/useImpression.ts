@@ -1,6 +1,8 @@
 import { useEffect, type RefObject } from 'react'
 import type { AuthResponse } from '../api/auth-api'
 import { recordImpression } from '../api/video-api'
+import { events, beginExposure } from '../api/events'
+import { newEventId } from '../api/event-queue'
 import type { Feed } from './useFeed'
 
 type Options = {
@@ -21,6 +23,9 @@ export function useImpression({ videoRef, feed, auth, shortsMode, disabled }: Op
     if (!player || !id || disabled) return
     const impressionKey = JSON.stringify([auth?.sessionKey, feedMode, id, sessionId])
     if (impressionRef.current === impressionKey) return
+    impressionRef.current = null
+    const session = auth?.sessionKey
+    const exposure = beginExposure({ session: session ?? '', videoId: id, impressionId: newEventId() })
     let visible = false
     let timer: number | undefined
     let sent = false
@@ -31,7 +36,11 @@ export function useImpression({ videoRef, feed, auth, shortsMode, disabled }: Op
         if (document.hidden || videoRef.current !== player || player.error) return
         sent = true
         impressionRef.current = impressionKey
-        void recordImpression(id, feedMode, auth?.sessionKey, sessionId).catch(() => undefined)
+        if (session) {
+          exposure.impressionSurface = feedMode
+          exposure.impressionSession = sessionId
+          void events.enqueue(session, { videoId: id, surface: feedMode, sessionId, eventId: exposure.impressionId })
+        } else void recordImpression(id, feedMode).catch(() => undefined)
       }, 1000)
     }
     const observer = new IntersectionObserver(([entry]) => {

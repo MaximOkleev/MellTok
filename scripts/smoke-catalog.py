@@ -5,6 +5,7 @@ from pathlib import Path
 import secrets
 import subprocess
 import sys
+import uuid
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -168,11 +169,15 @@ def check_exposure():
     item = next(v for v in page["items"] if v["id"] != 1)
     url = BASE + "videos/" + str(item["id"])
     for watched in (2, 4):
-        client.post(url + "/impression", params=dict(surface="recommended", sessionId=page["sessionId"]),
+        event = str(uuid.uuid4())
+        params = dict(surface="recommended", sessionId=page["sessionId"], eventId=event)
+        if watched == 2:
+            client.post(url + "/impression", params=params, timeout=10).raise_for_status()
+        client.post(url + "/progress", json=dict(positionSec=watched, watchedSec=watched,
+                    impressionId=event, impressionSurface="recommended", impressionSession=page["sessionId"]),
                     timeout=10).raise_for_status()
-        client.post(url + "/progress", json=dict(positionSec=watched, watchedSec=watched),
-                    timeout=10).raise_for_status()
-    print("Two recommendation impressions during playback")
+        client.post(url + "/impression", params=params, timeout=10).raise_for_status()
+    print("Two recommendation impressions including retries and progress arriving first")
 
 
 async def check_capacity():

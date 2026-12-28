@@ -5,7 +5,7 @@ const http = require('node:http')
 const fs = require('node:fs')
 const assert = require('node:assert/strict')
 const sessionId = '207a624b-736a-4721-9ae2-6af67c140297'
-let revision = 1, expiresAt, loggedIn, impression, checks
+let revision = 1, expiresAt, loggedIn, impression, checks, retryIds
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost')
   const json = (body, status=200) => {
@@ -29,7 +29,13 @@ const server = http.createServer((req, res) => {
         storage:{},observability:{frequentErrors:[]}})
     }
     case '/api/videos/recommended/page': return json({items:[{...video(44),recommendationReason:'Для разнообразия'}],sessionId,page:0,hasMore:false})
-    case '/api/videos/44/impression': impression=url.searchParams.get('sessionId');return json({})
+    case '/api/videos/44/impression':
+      if (retryIds) {
+        retryIds.push(url.searchParams.get('eventId'))
+        if (retryIds.length === 1) return json({},503)
+      }
+      impression=url.searchParams.get('sessionId')
+      return json({})
     case '/api/videos/44/progress': return json(video(44))
   }
   handler(req,res)
@@ -40,6 +46,7 @@ async function check(browser,width,height) {
   expiresAt=Math.floor(Date.now()/1000)+120
   checks=0
   impression=null
+  retryIds=null
   const context=await browser.newContext({viewport:{width,height},isMobile:width<600,hasTouch:width<600})
   const page=await context.newPage()
   const errors=[]
@@ -68,13 +75,20 @@ async function check(browser,width,height) {
   await page.locator('.login-trigger').waitFor()
   assert(!loggedIn)
   loggedIn=true
-  expiresAt=Math.floor(Date.now()/1000)+7
+  retryIds=[]
+  impression=null
+  expiresAt=Math.floor(Date.now()/1000)+9
   await page.reload()
   await page.getByText('Для разнообразия',{exact:true}).first().waitFor()
   await page.locator('video').first().evaluate(v=>v.play())
   await page.waitForFunction(()=>document.querySelector('video')?.currentTime>1.3)
+  await context.setOffline(true)
+  await page.waitForFunction(()=>!navigator.onLine)
+  await context.setOffline(false)
   await page.locator('.login-trigger').waitFor()
   assert.equal(impression,sessionId)
+  assert.match(retryIds[0], /^[a-f0-9-]{36}$/)
+  assert.deepEqual(retryIds,[retryIds[0],retryIds[0]])
   assert.equal(await page.locator('.recommendation-reason').count(),0)
   assert.equal(await page.locator('video[src*="/44/"]').count(),0)
   revision++

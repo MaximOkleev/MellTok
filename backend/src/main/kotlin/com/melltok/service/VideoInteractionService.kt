@@ -14,6 +14,7 @@ import java.util.UUID
 @Service
 class VideoInteractionService(
     private val videos: VideoRepository,
+    private val users: UserRepository,
     private val likes: VideoLikeRepository,
     private val favorites: VideoFavoriteRepository,
     private val reports: VideoReportRepository,
@@ -102,7 +103,15 @@ class VideoInteractionService(
     }
 
     @Transactional
-    fun recordImpression(videoId: Long, user: User?, surface: String, sessionId: UUID? = null) {
+    fun recordImpression(videoId: Long, user: User?, surface: String, sessionId: UUID? = null,
+                         eventId: UUID? = null): VideoImpression {
+        if (user != null && eventId != null) {
+            users.lockAccount(user.id)
+            impressions.findByUserIdAndEventId(user.id, eventId)?.let {
+                if (it.videoId != videoId || it.surface != surface) throw ConflictException("Impression mismatch")
+                return it
+            }
+        }
         if (surface !in setOf("feed", "recommended", "search", "latest", "popular", "favorites", "history", "continue", "collection")) {
             throw ValidationException("Unknown surface")
         }
@@ -110,8 +119,8 @@ class VideoInteractionService(
         val viewer = user?.takeIf { surface == "recommended" }
         val delivery = if (viewer != null && sessionId != null)
             deliveries.findByUserIdAndSessionIdAndVideoId(viewer.id, sessionId, videoId) else null
-        impressions.save(VideoImpression(userId = user?.id, videoId = videoId, surface = surface,
-            algorithmVersion = viewer?.let { "v15" }, reason = delivery?.reason,
+        return impressions.save(VideoImpression(eventId = eventId?.takeIf { user != null }, userId = user?.id, videoId = videoId, surface = surface,
+            algorithmVersion = viewer?.let { "v19" }, reason = delivery?.reason,
             watchedAtShow = viewer?.let { progress.findByUserIdAndVideoId(it.id, videoId)?.watchedSec ?: 0.0 }))
     }
 }

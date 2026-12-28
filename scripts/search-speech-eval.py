@@ -159,6 +159,9 @@ def main():
                 raise ValueError("Invalid frame index")
             index.timelines[name] = vectors, ticks
     report = evaluate(cases, corpus, lambda q: index.search(q, include_moments=True))
+    index.evidence = {name: [dict(s, source="speech") for s in rows] for name, rows in segments.items()}
+    hybrid = evaluate(cases, corpus, lambda q: index.search(q, include_moments=True))
+    report["live_policy"] = hybrid["all"]["frames"]
     print(json.dumps(report, allow_nan=False, indent=2))
 
 

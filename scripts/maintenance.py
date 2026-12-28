@@ -1,5 +1,9 @@
 """One short Windows scheduler tick. No Docker socket or backup volume in the web app."""
 import argparse
+import os
+import re
+import time
+import urllib.request
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 import importlib.util
@@ -70,18 +74,73 @@ def journal():
         ).fetchone()))
 
 
-def tick(at, retention):
+def ollama_ready():
+    try:
+        # Never pass the local health check through a configured external proxy.
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open("http://127.0.0.1:11434/api/tags", timeout=2) as response:
+            return isinstance(json.load(response).get("models"), list)
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def ensure_ollama():
+    if ollama_ready():
+        return
+    binary = Path(os.environ["LOCALAPPDATA"]) / "Programs/Ollama/ollama.exe"
+    process = subprocess.Popen([str(binary), "serve"], env={**os.environ, "OLLAMA_HOST": "127.0.0.1:11434"},
+                               creationflags=subprocess.CREATE_NO_WINDOW, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+    for _ in range(15):
+        time.sleep(1)
+        if ollama_ready():
+            return
+        if process.poll() is not None:
+            break
+    raise RuntimeError("Ollama unavailable")
+
+
+def verified_backup(day, retention):
+    pending = read("restore")
+    name = pending.get("snapshot", "")
+    if (pending.get("cycle") == day and re.fullmatch(r"auto-\d{8}-\d{6}-[0-9a-f]{8}", name)
+            and (recovery.BACKUPS / name).resolve().parent == recovery.BACKUPS.resolve()
+            and (recovery.BACKUPS / name).is_dir()):
+        folder = recovery.BACKUPS / name
+    else:
+        folder = recovery.backup(None, retention, defer_prune=True)
+    try:
+        recovery.restore(folder)
+    except (Exception, SystemExit):
+        report("restore", "Не удалось восстановить копию", cycle=day, snapshot=folder.name)
+        raise
+    report("restore", cycle=day, snapshot=folder.name)
+    recovery.prune(retention)
+
+
+def tick(at, retention, verify_restore=False, start_ollama=False):
     REPORTS.mkdir(parents=True, exist_ok=True)
     day = cycle(datetime.now(), at)
     failed = False
+    if start_ollama:
+        try:
+            ensure_ollama()
+            if read("ollama").get("cycle") != day:
+                report("ollama", cycle=day)
+        except Exception:
+            report("ollama", "Локальный сервер Ollama недоступен")
+            failed = True
     for name in ("backup", "integrity"):
         previous = read(name)
         try:
             if name == "backup":
                 if previous.get("cycle") == day:
                     continue
-                recovery.backup(None, retention)
-                report(name, cycle=day)
+                if verify_restore:
+                    verified_backup(day, retention)
+                else:
+                    recovery.backup(None, retention)
+                report(name, cycle=day, details="Восстановление проверено" if verify_restore else "")
             else:
                 token = journal()
                 if previous.get("cycle") == day and previous.get("journal") == token:
@@ -114,5 +173,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--at", default="03:15")
     parser.add_argument("--retention", type=int, default=14, choices=range(1, 3651), metavar="DAYS")
+    parser.add_argument("--verify-restore", action="store_true")
+    parser.add_argument("--start-ollama", action="store_true")
     args = parser.parse_args()
-    sys.exit(tick(args.at, args.retention))
+    sys.exit(tick(args.at, args.retention, args.verify_restore, args.start_ollama))

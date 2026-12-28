@@ -70,8 +70,11 @@ class VideoController(
         @PathVariable id: Long,
         @RequestParam surface: String,
         @RequestParam(required = false) sessionId: UUID?,
+        @RequestParam(required = false) eventId: UUID?,
         @RequestHeader("Authorization", required = false) authorization: String?
-    ) = videoInteraction.recordImpression(id, authService.optionalUser(authorization), surface, sessionId)
+    ) {
+        videoInteraction.recordImpression(id, authService.optionalUser(authorization), surface, sessionId, eventId)
+    }
 
     @Operation(summary = "Получить основную ленту видео", operationId = "getVideoFeed")
     @GetMapping("/feed")

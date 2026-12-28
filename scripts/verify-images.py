@@ -47,7 +47,7 @@ def main():
                 compose("exec", "-T", "postgres", "psql", "-v", "ON_ERROR_STOP=1",
                         "-U", "melltok", "-d", "melltok", input=b"""
                     DO $$ BEGIN
-                      IF (SELECT count(*) FROM video_impressions WHERE algorithm_version='v15'
+                      IF (SELECT count(*) FROM video_impressions WHERE algorithm_version='v19'
                           AND reason IS NOT NULL AND outcome='skip') <> 2
                       THEN RAISE EXCEPTION 'impression attribution failed'; END IF;
                     END $$;

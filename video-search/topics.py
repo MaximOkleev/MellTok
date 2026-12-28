@@ -2,6 +2,7 @@
 from functools import cached_property
 
 import numpy as np
+from evidence import text_tags
 
 
 # Multiple descriptions per topic avoid relying on a single ambiguous label.
@@ -33,6 +34,12 @@ SCENES = {
     "зима": ("outside in the snow in winter", 0.244),
     "кино": ("a scene from a movie", 0.267),
     "лес": ("trees in a green forest", 0.233),
+    "люди": ("a close up of a person speaking to camera", 0.263),
+    "игры": ("a screenshot of a video game with a HUD", 0.262),
+    "питомцы": ("a close up of a pet cat or dog indoors", 0.257),
+    "город": ("buildings on a city street in daylight", 0.248),
+    "природа": ("an outdoor landscape with trees and sky", 0.24),
+    "кухня": ("preparing food in a kitchen", 0.25),
     "телефон": ("looking at a mobile phone in hand", 0.265),
 }
 
@@ -49,7 +56,15 @@ class Topics:
     def scenes(self):
         return np.stack([self.encoder.query(q) for q, _ in SCENES.values()])
 
-    def classify(self, frames):
+    def calibrate(self, clips):
+        # Normalize prompts independently: e.g. "person" is common in meme edits.
+        if len(clips) < 100:
+            self.thresholds = None
+            return
+        scores = np.stack([frames.mean(axis=0) for frames in clips]) @ self.scenes.T
+        self.thresholds = np.maximum(0.20, scores.mean(axis=0) + 2.4 * np.maximum(0.01, scores.std(axis=0)))
+
+    def classify(self, frames, parts=()):
         similarities = (frames @ self.queries.T).reshape(len(frames), len(PROMPTS), -1)
         votes = similarities.max(axis=2)
         scores = votes.mean(axis=0)
@@ -61,11 +76,20 @@ class Topics:
         tag = list(PROMPTS[category])[int(similarities[:, best].mean(axis=0).argmax())]
         # Similarities are not probabilities. Reject weak, ambiguous and transient matches.
         certain = score >= 0.225 and gap >= 0.012 and agreement >= 0.6
-        scene_scores = frames.mean(axis=0) @ self.scenes.T
-        details = [name for (name, (_, threshold)), value in zip(SCENES.items(), scene_scores)
-                   if value >= threshold]
-        tags = list(dict.fromkeys([category.lower(), tag, *details]))
+        scene_votes = frames @ self.scenes.T
+        # A scene may occupy just part of a clip. Require two strong frames
+        # for transient scenes and retain the original full-clip threshold.
+        details = [name for i, (name, (_, threshold)) in enumerate(SCENES.items())
+                   if scene_votes[:, i].mean() >= threshold
+                   or (scene_votes[:, i] >= threshold + 0.012).sum() >= 2]
+        if getattr(self, "thresholds", None) is not None:
+            extra = scene_votes.mean(axis=0) - self.thresholds
+            details.extend(list(SCENES)[i] for i in np.argsort(-extra)[:2] if extra[i] > 0)
+        groups = {"город": "места", "природа": "места", "питомцы": "животные", "кухня": "еда"}
+        details.extend(groups[x] for x in tuple(details) if x in groups)
+        secondary = list(dict.fromkeys([*details, *text_tags(parts)]))
+        tags = list(dict.fromkeys([category.lower(), tag, *secondary]))
         return dict(category=category if certain else "Другое",
-                    tags=", ".join(tags[:6]) if certain else "видео",
+                    tags=", ".join(tags[:8]) if certain else "видео", sceneTags=secondary[:6],
                     confidence=round(min(0.90, 0.45 + gap * 5), 3) if certain else 0.0,
                     score=round(score, 4), margin=round(gap, 4), agreement=round(agreement, 3))

@@ -15,9 +15,11 @@ private data class Topics(val category: String?, val tags: Set<String>) {
         videoTags(video).mapNotNull(MetadataNormalizer::interestKey).toSet()
     )
 
+    val scenes = tags - setOfNotNull(category, "мем", "реакция")
+
     fun similarity(other: Topics): Double {
-        val overlap = tags.count { it in other.tags }
-        val union = tags.size + other.tags.size - overlap
+        val overlap = scenes.count { it in other.scenes }
+        val union = scenes.size + other.scenes.size - overlap
         val tagScore = if (union == 0) 0.0 else overlap.toDouble() / union
         return 0.7 * tagScore + if (category != null && category == other.category) 0.3 else 0.0
     }
@@ -31,10 +33,24 @@ internal object RecommendationMixer {
     }
     private val cold = run { listOf(POPULAR, RECENT, DISCOVERY, POPULAR, RECENT) }
 
+    // Each distinct clip votes once. Do not penalize the genre as a whole.
+    fun repeatedSkips(clips: List<Video>, outcomes: Map<Long, String?>): Set<String> {
+        val votes = mutableMapOf<String, Int>()
+        for (clip in clips.distinctBy { it.id }) {
+            val delta = when (outcomes[clip.id]) {
+                "skip" -> 1
+                "watch", "complete" -> -1
+                else -> continue
+            }
+            Topics(clip).scenes.forEach { votes[it] = (votes[it] ?: 0) + delta }
+        }
+        return votes.filterValues { it >= 2 }.keys
+    }
+
     fun mix(
         limit: Int, candidates: List<Video>, recent: List<Video>, random: List<Video>,
         weights: Map<Pair<PreferenceType, String>, Double>, liked: List<Video>,
-        skipped: Set<Long>, quality: Map<Long, Double>, selected: Set<String> = emptySet()
+        skipped: Set<Long>, quality: Map<Long, Double>, selected: Set<String> = emptySet(), fatigue: Set<String> = emptySet()
     ): List<Pick> {
         // Each pool can be read in a different persistence context. Canonicalize
         // repeated ids before looking up signals keyed by the candidate instance.
@@ -70,6 +86,8 @@ internal object RecommendationMixer {
         })
         val explicit = interests.filter { it.id !in skipped && matches(it).isNotEmpty() }
         val uncovered = selected.toMutableSet()
+        val tired = fatigue - selected
+        fun repeated(video: Video) = topics.getValue(video).scenes.any { it in tired }
         val featured = explicit.filter { uncovered.removeAll(matches(it)) }.toMutableList()
         // A single clip can cover both choices. Keep the second slot on-topic too.
         if (featured.size == 1 && matches(featured.first()).size > 1 && explicit.size > 1) {
@@ -91,13 +109,19 @@ internal object RecommendationMixer {
             if (topic.category != null && last.category == topic.category) return false
             return topic.tags.none { it in last.tags }
         }
+        fun newScene(video: Video): Boolean {
+            val scenes = topics.getValue(video).scenes
+            return scenes.isNotEmpty() && picks.takeLast(2).none { pick ->
+                topics.getValue(pick.video).scenes.any { it in scenes }
+            }
+        }
         repeat(limit) { index ->
             val target = pattern[index % pattern.size]
             val order = listOf(target, Source.INTEREST, Source.POPULAR).distinct()
-            fun choose(allowSkips: Boolean, requireDiversity: Boolean): Pick? {
+            fun choose(allowSkips: Boolean, accept: (Video) -> Boolean): Pick? {
                 for (source in order) {
                     val video = pools.getValue(source).firstOrNull {
-                        it.id !in used && (allowSkips || it.id !in skipped) && (!requireDiversity || diverse(it))
+                        it.id !in used && (allowSkips || it.id !in skipped) && accept(it)
                     }
                     if (video != null) return pick(video, source)
                 }
@@ -105,7 +129,11 @@ internal object RecommendationMixer {
             }
             // Different chosen categories may share generic tags. Keep both in the opening pair.
             val pick = if (index < minOf(2, featured.size)) pick(featured[index], INTEREST) else
-                choose(false, true) ?: choose(false, false) ?: choose(true, true) ?: choose(true, false)
+                choose(false) { !repeated(it) && diverse(it) }
+                    ?: choose(false) { !repeated(it) && newScene(it) }
+                    ?: choose(false) { !repeated(it) }
+                    ?: choose(false, ::diverse) ?: choose(false) { true }
+                    ?: choose(true, ::diverse) ?: choose(true) { true }
                     ?: return picks
             used.add(requireNotNull(pick.video.id))
             picks += pick

@@ -55,8 +55,8 @@ export function getLatestVideos(limit = 50, options: ApiRequestOptions = {}, aft
   return apiClient.request<VideoDto[]>('GET', `/api/videos/latest?${params}`, options)
 }
 
-export function recordImpression(videoId: number, surface: string, sessionKey?: string, sessionId?: string): Promise<void> {
-  return apiClient.recordImpression({ path: { id: videoId }, query: { surface, sessionId } }, { sessionKey })
+export function recordImpression(videoId: number, surface: string, sessionKey?: string, sessionId?: string, eventId?: string): Promise<void> {
+  return apiClient.recordImpression({ path: { id: videoId }, query: { surface, sessionId, eventId } }, { sessionKey })
 }
 
 export type LibrarySection = 'favorites' | 'history' | 'continue'
@@ -92,12 +92,14 @@ export function saveVideoProgress(
   positionSec: number,
   durationSec: number | null,
   watchedSec: number | null,
+  context: { impressionId?: string, impressionSurface?: string, impressionSession?: string } = {},
   options: Pick<ApiRequestOptions, 'headers' | 'signal'> = {}
 ): Promise<VideoDto> {
   return apiClient.request<VideoDto>('POST', `/api/videos/${videoId}/progress`, {
     ...options,
     sessionKey,
-    body: { positionSec, durationSec, watchedSec }
+    body: { positionSec, durationSec, watchedSec, impressionId: context.impressionId,
+      impressionSurface: context.impressionSurface, impressionSession: context.impressionSession }
   })
 }
 

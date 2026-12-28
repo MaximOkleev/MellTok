@@ -98,12 +98,14 @@ class AnalysisTests(unittest.TestCase):
             self.assertEqual(expected == "FAILED", bool(result["aiError"]))
 
     def test_model_uses_the_same_frames_as_the_index(self):
-        clip = {"category": "Другое", "margin": 0, "montage": "ZW5jb2RlZA=="}
+        clip = {"category": "Другое", "margin": 0, "montage": "ZW5jb2RlZA==", "sceneTags": ["школа", "школа", "!"]}
         with patch.object(analysis, "indexed_topic", return_value=clip), \
                 patch.object(analysis, "model_health", return_value={"available": True}), \
                 patch.object(analysis, "montage") as fallback, patch.object(analysis.requests, "post") as post:
             post.return_value.json.return_value = {"response": "B"}
-            self.assertEqual("Игры", analysis.analyze(Path("a.mp4"), 2, 1)["category"])
+            data = analysis.analyze(Path("a.mp4"), 2, 1)
+            self.assertEqual("Игры", data["category"])
+            self.assertEqual("игры, школа", data["tags"])
             self.assertEqual([clip["montage"]], post.call_args.kwargs["json"]["images"])
             fallback.assert_not_called()
 

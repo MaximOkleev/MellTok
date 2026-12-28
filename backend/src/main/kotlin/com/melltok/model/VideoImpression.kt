@@ -39,6 +39,9 @@ class VideoImpression(
     @Column(length = 24)
     var reason: RecommendationReason? = null,
 
+    @Column(name = "event_id")
+    var eventId: java.util.UUID? = null,
+
     @Column(name = "watched_at_show")
     var watchedAtShow: Double? = null
 )

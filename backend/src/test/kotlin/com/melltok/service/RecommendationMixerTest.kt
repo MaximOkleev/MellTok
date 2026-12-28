@@ -8,6 +8,22 @@ import org.junit.jupiter.api.Test
 
 class RecommendationMixerTest {
     @Test
+    fun `secondary scenes break genre streaks and repeated skips are reversible`() {
+        val clips = listOf("спорт", "спорт", "еда", "игры").mapIndexed { i, scene ->
+            Video(id = i + 1L, category = "Мемы", tags = "мемы, мем, $scene")
+        }
+        val scores = clips.associate { it.id!! to (10.0 - it.id!!) }
+        fun mix(tired: Set<String>) = RecommendationMixer.mix(4, clips, clips, clips, emptyMap(),
+            emptyList(), emptySet(), scores, fatigue = tired).map { it.video.id }
+        assertEquals(listOf(1L, 3L, 4L, 2L), mix(emptySet()))
+        val votes = mapOf(1L to "skip", 2L to "skip")
+        val tired = RecommendationMixer.repeatedSkips(clips, votes)
+        assertEquals(setOf("спорт"), tired)
+        assertEquals(listOf(3L, 4L, 1L, 2L), mix(tired))
+        assertTrue(RecommendationMixer.repeatedSkips(clips, votes + (2L to "watch")).isEmpty())
+    }
+
+    @Test
     fun `independent repository reads can return detached copies of the same video`() {
         val clips = (1L..25L).map { Video(id = it, category = "topic$it") }
         val recent = clips.reversed().map { Video(id = it.id) }

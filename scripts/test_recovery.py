@@ -21,6 +21,30 @@ spec.loader.exec_module(audit)
 
 
 class RecoveryTests(unittest.TestCase):
+    def test_restore_failure_preserves_previous_backups_and_retries_same_snapshot(self):
+        folder = self.root / "auto-20261228-100000-aaaaaaaa"
+        folder.mkdir()
+        with (patch.object(m, "REPORTS", self.root / "reports"), patch.object(r, "BACKUPS", self.root),
+              patch.object(m, "journal", return_value="1"), patch.object(m.audit, "main", return_value=0),
+              patch.object(r, "backup", return_value=folder) as backup, patch.object(r, "prune") as prune,
+              patch.object(r, "restore", side_effect=[ValueError(), None]) as restore):
+            self.assertEqual(1, m.tick("03:15", 14, True))
+            prune.assert_not_called()
+            self.assertEqual(0, m.tick("03:15", 14, True))
+            backup.assert_called_once()
+            prune.assert_called_once_with(14)
+            self.assertEqual(2, restore.call_count)
+
+    def test_ollama_starts_only_when_unavailable(self):
+        with (patch.object(m, "ollama_ready", side_effect=[True, False, True]),
+              patch.dict(os.environ, LOCALAPPDATA=str(self.root)), patch.object(m.time, "sleep"),
+              patch.object(m.subprocess, "CREATE_NO_WINDOW", 0, create=True),
+              patch.object(m.subprocess, "Popen") as start):
+            m.ensure_ollama()
+            start.assert_not_called()
+            m.ensure_ollama()
+            self.assertEqual("127.0.0.1:11434", start.call_args.kwargs["env"]["OLLAMA_HOST"])
+
     def test_scheduled_catch_up_retry_and_post_import_check(self):
         self.assertEqual("2026-12-27", m.cycle(datetime(2026, 12, 28, 3, 14), "03:15"))
         with patch.object(m, "REPORTS", self.root / "reports"), patch.object(m, "journal", return_value="1") as journal, \

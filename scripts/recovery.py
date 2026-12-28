@@ -234,7 +234,7 @@ def prune(days):
             path.rmdir()
 
 
-def backup(destination, retention):
+def backup(destination, retention, *, defer_prune=False):
     BACKUPS.mkdir(mode=0o700, exist_ok=True)
     label = ("auto-" if retention else "manual-") + time.strftime("%Y%m%d-%H%M%S-") + secrets.token_hex(4)
     target = destination or BACKUPS / label
@@ -245,8 +245,9 @@ def backup(destination, retention):
         snapshot(staging)
         staging.rename(target)
     print("Backup:", target)
-    if retention:
+    if retention and not defer_prune:
         prune(retention)
+    return target
 
 
 def verify(folder, override=None, digest=None):

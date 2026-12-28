@@ -22,6 +22,7 @@ class VideoRecommendationService(
     private val hidden: HiddenVideoRepository,
     private val likes: VideoLikeRepository,
     private val progress: VideoProgressRepository,
+    private val impressions: VideoImpressionRepository,
     private val deliveries: RecommendationDeliveryRepository,
     private val mapper: VideoMapperService,
     private val preferences: PreferenceService,
@@ -80,8 +81,15 @@ class VideoRecommendationService(
             .filter { it.key.first == type && it.value > 0.25 }.sortedByDescending { it.value }
             .take(count).map { it.key.second }
         val liked = likes.recentLikedVideos(user.id, since, org.springframework.data.domain.PageRequest.of(0, 20))
-        val skipped = progress.recentSkips(user.id, maxOf(since, Instant.now().minus(7, ChronoUnit.DAYS)),
-            org.springframework.data.domain.PageRequest.of(0, 100)).toSet()
+        val horizon = maxOf(since, Instant.now().minus(7, ChronoUnit.DAYS))
+        val window = org.springframework.data.domain.PageRequest.of(0, 100)
+        val feedback = impressions.recentOutcomes(user.id, horizon, window).distinctBy { it.videoId }
+        val skips = feedback.filter { it.outcome == "skip" }.map { it.videoId }
+        val skipped = progress.recentSkips(user.id, horizon, window).toSet() + skips
+        val fatigue = if (skips.size < 2) emptySet() else {
+            val outcomes = feedback.associate { it.videoId to it.outcome }
+            RecommendationMixer.repeatedSkips(videos.findAllById(outcomes.keys), outcomes)
+        }
         val categories = profile.selected + (interests(PreferenceType.CATEGORY, 5) +
             liked.mapNotNull { MetadataNormalizer.interestKey(it.category) }).distinct().take(8)
         val tags = profile.selected + (interests(PreferenceType.TAG, 6) +
@@ -139,7 +147,7 @@ class VideoRecommendationService(
         val candidates = (personal + extra + popular + recent + random).distinctBy { it.id }
         val signals = quality.scores(candidates)
         val scores = signals.mapValues { it.value.qualityScore }
-        val picks = RecommendationMixer.mix(limit, candidates, recent, random, weights, liked, skipped, scores, profile.selected)
+        val picks = RecommendationMixer.mix(limit, candidates, recent, random, weights, liked, skipped, scores, profile.selected, fatigue)
         picks.groupingBy { it.source }.eachCount().forEach { (source, count) ->
             registry.counter("recommendation_selected", "source", source.name.lowercase()).increment(count.toDouble())
         }

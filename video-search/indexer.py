@@ -9,6 +9,7 @@ import numpy as np
 from encoder import montage, sample
 from scenes import encode
 from topics import Topics
+from evidence import load_evidence, merge_hits
 
 LOG = logging.getLogger("gunicorn.error")
 EXTENSIONS = {".mp4", ".webm", ".mov", ".mkv", ".m4v", ".avi"}
@@ -49,6 +50,7 @@ class Index:
         self.rows = {}  # Original uniform crops only, for the topic classifier.
         self.timelines = {}
         self.stamps = {}
+        self.evidence = {}
         self.last_sync = None
         self.topics = Topics(encoder)
         self.total = self.errors = 0
@@ -57,12 +59,15 @@ class Index:
         # Discount visual features common to many unrelated topic descriptions.
         with self.lock:
             snapshot = list(self.timelines.items())
+            evidence = self.evidence.copy()
         # The stricter policy was calibrated on 250 clips. For small catalogs
         # keep the original score scale and demand a stronger absolute match.
         calibrated = strict and len(snapshot) >= 100
         query = self.encoder.query(text) - (0.8 if calibrated else 0.6) * self.topics.queries.mean(axis=0)
-        return rank(snapshot, query, include_moments=include_moments, calibrated=calibrated,
-                    minimum=0.16 if strict and not calibrated else 0.14)
+        visual = rank(snapshot, query, include_moments=True, calibrated=calibrated,
+                      minimum=0.16 if strict and not calibrated else 0.14)
+        hits = merge_hits(text, evidence, visual)
+        return hits if include_moments else [row["name"] for row in hits]
 
     def classify(self, name, *, fresh=False, include_frames=False):
         if (not name or name.startswith(".") or Path(name).name != name or "\\" in name
@@ -82,7 +87,8 @@ class Index:
                 # A new import can arrive before sync. Only the worker persists vectors.
                 images = sample(path)
                 frames = self.encoder.frames(images)
-            result = self.topics.classify(frames)
+            parts = self.evidence.get(name, ()) if stamp == f"{info.st_size}:{info.st_mtime_ns}" else ()
+            result = self.topics.classify(frames, parts)
             # Only the authenticated importer needs pixels, and only on the slow path.
             if include_frames and (result["category"] == "Другое" or result["margin"] < 0.035):
                 result["montage"] = base64.b64encode(montage(images or sample(path))).decode("ascii")
@@ -97,6 +103,7 @@ class Index:
             self.rows.pop(name, None)
             self.timelines.pop(name, None)
             self.stamps.pop(name, None)
+            self.evidence.pop(name, None)
 
     @staticmethod
     def _cached(conn, name):
@@ -150,6 +157,10 @@ class Index:
                 self._forget(name)
                 self.errors += 1
                 LOG.warning("Clip indexing failed (%s), will retry", type(exc).__name__)
+        self.topics.calibrate(list(self.rows.values()))
+        evidence = load_evidence(Path(self.db).parent, self.stamps)
+        with self.lock:
+            self.evidence = evidence
         self.last_sync = time.time()
 
     def run(self):

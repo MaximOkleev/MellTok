@@ -4,6 +4,9 @@ export type ProgressQueueItem = {
   durationSec: number | null
   watchedSec?: number
   updatedAt: number
+  impressionId?: string
+  impressionSurface?: string
+  impressionSession?: string
   revision: string
 }
 

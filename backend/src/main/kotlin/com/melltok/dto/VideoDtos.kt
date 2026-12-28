@@ -149,7 +149,10 @@ data class VideoProgressRequest(
     @field:Schema(description = "Монотонное фактически проигранное время без перемоток", nullable = true, minimum = "0", maximum = "86400", example = "14")
     @field:DecimalMin("0.0")
     @field:DecimalMax("86400.0")
-    val watchedSec: Double? = null
+    val watchedSec: Double? = null,
+    val impressionId: java.util.UUID? = null,
+    val impressionSurface: String? = null,
+    val impressionSession: java.util.UUID? = null
 )
 
 @Schema(description = "Запрос создания жалобы на видео")

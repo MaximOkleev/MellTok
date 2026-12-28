@@ -10,6 +10,7 @@ import java.time.Instant
 
 @Service
 class WatchProgressService(
+    private val interactions: VideoInteractionService,
     private val videos: VideoRepository,
     private val views: VideoViewRepository,
     private val viewEvents: VideoViewEventRepository,
@@ -37,6 +38,10 @@ class WatchProgressService(
             throw ValidationException("positionSec cannot exceed durationSec")
         }
         val position = request.positionSec.coerceAtLeast(0).let { duration?.let(it::coerceAtMost) ?: it }
+        // Progress can reach us first when the browser reconnects or closes.
+        val linked = if (request.impressionId != null && request.impressionSurface != null)
+            interactions.recordImpression(id, user, request.impressionSurface, request.impressionSession, request.impressionId)
+        else null
         val now = Instant.now()
         val row = progress.findByUserIdAndVideoId(user.id, id)
             ?: VideoProgress(userId = user.id, videoId = id, startedAt = now)
@@ -59,11 +64,10 @@ class WatchProgressService(
         preferences.rewardProgress(user, video, row, engagementPercent)
         progress.save(row)
 
-        // The latest impression on *any* surface wins. A later search or collection
-        // visit must not give an earlier recommendation credit for its outcome.
+        // Only legacy clients use the most recent exposure as a fallback.
         val watched = row.watchedSec ?: 0.0
         if (!wasComplete && (watched > previousWatched || completedNow)) {
-            val exposure = impressions.findFirstByUserIdAndVideoIdAndShownAtBetweenOrderByShownAtDescIdDesc(
+            val exposure = if (request.impressionId != null) linked else impressions.findFirstByUserIdAndVideoIdAndShownAtBetweenOrderByShownAtDescIdDesc(
                 user.id, id, now.minusSeconds(1800), now)
             if (exposure?.algorithmVersion != null && exposure.outcome != "complete") {
                 val elapsed = watched - (exposure.watchedAtShow ?: 0.0)

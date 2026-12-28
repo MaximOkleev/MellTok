@@ -97,6 +97,9 @@ export interface VideoProgressRequest {
   "positionSec": number
   "durationSec"?: number | null
   "watchedSec"?: number | null
+  "impressionId"?: string
+  "impressionSurface"?: string
+  "impressionSession"?: string
 }
 
 export interface RecommendationPageDto {
@@ -613,7 +616,7 @@ export class ApiClient {
     return this.request<VideoDto>("POST", buildUrl("/api/videos/{id}/like", args), { ...options })
   }
 
-  async recordImpression(args: { path: { "id": number }; query?: { "surface": string; "sessionId"?: string } } = {} as { path: { "id": number }; query?: { "surface": string; "sessionId"?: string } }, options: RequestOptions = {}): Promise<void> {
+  async recordImpression(args: { path: { "id": number }; query?: { "surface": string; "sessionId"?: string; "eventId"?: string } } = {} as { path: { "id": number }; query?: { "surface": string; "sessionId"?: string; "eventId"?: string } }, options: RequestOptions = {}): Promise<void> {
     return this.request<void>("POST", buildUrl("/api/videos/{id}/impression", args), { ...options })
   }
 

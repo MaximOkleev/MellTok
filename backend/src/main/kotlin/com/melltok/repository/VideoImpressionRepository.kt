@@ -7,9 +7,18 @@ import org.springframework.data.repository.query.Param
 import java.time.Instant
 
 interface VideoImpressionRepository : JpaRepository<VideoImpression, Long> {
+    fun findByUserIdAndEventId(userId: Long, eventId: java.util.UUID): VideoImpression?
+
     fun findFirstByUserIdAndVideoIdAndShownAtBetweenOrderByShownAtDescIdDesc(
         userId: Long, videoId: Long, since: Instant, until: Instant
     ): VideoImpression?
+
+    @Query("""select i from VideoImpression i where i.userId = :userId and i.shownAt > :since
+        and i.reason is not null and i.outcome is not null
+        and exists (select p.id from VideoProgress p where p.userId = i.userId and p.videoId = i.videoId)
+        order by i.shownAt desc, i.id desc""")
+    fun recentOutcomes(@Param("userId") userId: Long, @Param("since") since: Instant,
+                       pageable: org.springframework.data.domain.Pageable): List<VideoImpression>
 
     fun deleteAllByUserId(userId: Long)
     fun deleteAllByVideoId(videoId: Long)

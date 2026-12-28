@@ -1,4 +1,6 @@
 param(
+    [switch]$VerifyRestore,
+    [switch]$StartOllama,
     [ValidateRange(1,3650)][int]$RetentionDays = 14,
     [ValidatePattern('^([01][0-9]|2[0-3]):[0-5][0-9]$')][string]$At = '03:15'
 )
@@ -11,6 +13,8 @@ if (Test-Path -LiteralPath $windowless) { $python = $windowless }
 $scriptPath = Join-Path $PSScriptRoot 'maintenance.py'
 $name = 'MellTok-Daily-Backup'
 $arguments = '-B "{0}" --retention {1} --at {2}' -f $scriptPath,$RetentionDays,$At
+if ($VerifyRestore) { $arguments += ' --verify-restore' }
+if ($StartOllama) { $arguments += ' --start-ollama' }
 $existing = Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
 if ($existing -and -not $existing.Actions.Arguments.Contains($scriptPath) -and
     -not $existing.Actions.Arguments.Contains((Join-Path $PSScriptRoot 'recovery.py'))) {

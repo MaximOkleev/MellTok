@@ -24,12 +24,28 @@ class RecommendationOutcomeTest @Autowired constructor(
     private val playback: WatchProgressService
 ) {
     @Test
+    fun `progress may precede the event and retries cannot steal another impression`() {
+        val user = users.save(User(username = "offline", passwordHash = "unused"))
+        val id = videos.saveAndFlush(Video(durationSec = 20)).id!!
+        val key = java.util.UUID.randomUUID()
+        playback.saveProgress(id, user, VideoProgressRequest(2, 20, 2.0, key, "recommended"))
+        interactions.recordImpression(id, user, "search", eventId = java.util.UUID.randomUUID())
+        interactions.recordImpression(id, user, "recommended", eventId = key)
+        playback.saveProgress(id, user, VideoProgressRequest(8, 20, 8.0, key, "recommended"))
+        assertEquals(2, impressions.findAll().count { it.videoId == id })
+        assertEquals("watch", impressions.findByUserIdAndEventId(user.id, key)?.outcome)
+        val other = users.save(User(username = "offline-other", passwordHash = "unused"))
+        interactions.recordImpression(id, other, "search", eventId = key)
+        assertNull(impressions.findByUserIdAndEventId(other.id, key)?.outcome)
+    }
+
+    @Test
     fun `a watch replaces a provisional skip and another surface ends attribution`() {
         val user = users.save(User(username = "metrics-viewer", passwordHash = "unused"))
         val id = videos.saveAndFlush(Video(durationSec = 20)).id!!
         interactions.recordImpression(id, user, "recommended")
         val item = impressions.findAll().single { it.videoId == id }
-        assertEquals("v15", item.algorithmVersion)
+        assertEquals("v19", item.algorithmVersion)
         fun watch(sec: Int) = playback.saveProgress(id, user, VideoProgressRequest(sec, 20, sec.toDouble()))
         watch(2)
         assertEquals("skip", item.outcome)
