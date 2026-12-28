@@ -23,6 +23,7 @@ spring:
         format_sql: false
   servlet:
     multipart:
+      resolve-lazily: true
       max-file-size: ${MAX_UPLOAD_SIZE:500MB}
       max-request-size: ${MAX_UPLOAD_SIZE:500MB}
 

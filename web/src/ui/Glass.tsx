@@ -9,14 +9,14 @@ const controllers = {
   selection: (glass:GlassFunction, el:HTMLElement) => glass(el,{...pane,bezel:8,depth:9,blur:6,shine:0.38}),
   play: (glass:GlassFunction, el:HTMLElement) => glass(el,{type:'clear',tone:'dark',blur:1.6,
     bright:1.06,shine:0.85,glow:0.14,rim:1.3,side:0.45,zoom:1.06,
-    source:el.closest('.screen,.shorts-stage')?.querySelector('video.preview-video,.shorts-item.active video')}),
+    source:el.closest('.screen')?.querySelector('video.preview-video')}),
   search: (glass:GlassFunction, el:HTMLElement) => glass(el,{...pane,blur:7}),
   popup: (glass:GlassFunction, el:HTMLElement) => glass(el,{...pane,blur:15}),
   menu: (glass:GlassFunction, el:HTMLElement) => glass(el,{...pane,type:'menu',blur:16}),
   tabs: (glass:GlassFunction, el:HTMLElement) => glass(el,{...pane,type:'tabs',blur:5,
     drop:{grow:0.09,stretch:0.65,speed:20,glint:0.45}}),
   deck: (glass:GlassFunction, el:HTMLElement) => glass(el,{...pane,bezel:14,depth:18,blur:3,saturate:1.35,
-    source:el.closest('.screen')?.querySelector('video')}),
+    source:el.closest('.screen,.shorts-stack')?.querySelector('video:not([hidden])')}),
   shorts: (glass:GlassFunction, el:HTMLElement) => glass(el,{...pane,blur:4,
     source:el.closest('.shorts-stage')?.querySelector('.shorts-item.active video')}),
   switch: (glass:GlassFunction, el:HTMLElement) => glass(el,{type:'switch',drop:{grow:0.23}}),
@@ -24,10 +24,8 @@ const controllers = {
   scrubber: (glass:GlassFunction, el:HTMLElement) => glass(el,{type:'scrubber',bar:5})
 }
 
-export function PlayLens({resume,shorts=false}:{resume:()=>void;shorts?:boolean}) {
-  const {mode}=useAppearance()
+export function PlayLens({resume}:{resume:()=>void}) {
   const lens=useGlass('play')
-  if (shorts && mode==='classic') return null
   return <button type="button" className="center-play" ref={lens} onClick={resume} aria-label="Воспроизвести видео">
     <Play fill="currentColor"/>
   </button>

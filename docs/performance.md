@@ -195,11 +195,18 @@ npm.cmd --prefix web run build
 npm.cmd install --no-save --prefix build/shorts playwright
 $env:NODE_PATH = (Resolve-Path build/shorts/node_modules).Path
 ffmpeg -f lavfi -i testsrc2=size=360x640:rate=24 -t 20 -an -c:v libx264 -preset veryfast -b:v 1000k -threads 2 -g 24 -pix_fmt yuv420p -movflags +faststart build/shorts/synthetic.mp4
+node scripts/shorts-bench.cjs --controls --output build/shorts/controls.json
+node scripts/shorts-bench.cjs --controls --watch --output build/shorts/watch-controls.json
 node scripts/shorts-bench.cjs --switches 100 --seconds 150 --output build/shorts/short.json
 node scripts/shorts-bench.cjs --switches 200 --seconds 1800 --output build/shorts/long.json
 node scripts/shorts-bench.cjs --desktop --watch --switches 10 --seconds 30 --output build/shorts/watch.json
 node scripts/shorts-bench.cjs --steady --kbps 2500 --latency 80 --switches 20 --seconds 180 --output build/shorts/network.json
 ```
+
+Режим `--controls` выполняет короткую проверку управления. Он проверяет паузу,
+длительность, звук, скорость, автопереход и сохранение громкости при смене ролика.
+В мобильных Shorts проверяет единственную кнопку воспроизведения и перемотку
+с уходом пальца за пределы ползунка. Добавьте `--desktop` для широкого окна.
 
 Для сравнения передайте `--dist` с путём к другой сборке и отдельный `--output`.
 Используйте один файл для всех запусков. На размер и содержимое MP4 влияют

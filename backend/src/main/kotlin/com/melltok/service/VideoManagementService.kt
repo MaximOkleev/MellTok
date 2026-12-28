@@ -153,6 +153,7 @@ class VideoManagementService(
         val cleanCaption = MetadataNormalizer.caption(caption)
         val cleanCategory = MetadataNormalizer.category(category, strict = !category.isNullOrBlank())
         val cleanTags = MetadataNormalizer.tags(tags)
+        validateVideoUpload(file)
         val (fileName, path) = files.store(file)
         try {
             // Also covers commit-time failures, which occur after this method returns.

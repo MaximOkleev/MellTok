@@ -1,7 +1,12 @@
 name: melltok
 
+x-restricted: &restricted
+  security_opt: ["no-new-privileges:true"]
+
 services:
   postgres:
+    <<: *restricted
+    networks: [database]
     image: postgres:16-alpine
     container_name: melltok-postgres
     restart: unless-stopped
@@ -18,6 +23,8 @@ services:
       retries: 20
 
   backend:
+    <<: *restricted
+    networks: [default, database, media, monitoring]
     build:
       context: ./backend
     image: melltok-backend
@@ -53,6 +60,8 @@ services:
       start_period: 30s
 
   video-search:
+    <<: *restricted
+    networks: [media]
     build: ./video-search
     image: melltok-video-search
     restart: unless-stopped
@@ -72,6 +81,8 @@ services:
       start_period: 120s
 
   telegram-importer:
+    <<: *restricted
+    networks: [media, monitoring]
     build:
       context: ./telegram-importer
     image: melltok-telegram-importer
@@ -110,6 +121,7 @@ services:
       retries: 10
 
   web:
+    <<: *restricted
     build:
       context: ./web
     image: melltok-web
@@ -122,6 +134,8 @@ services:
       - "127.0.0.1:5173:80"
 
   prometheus:
+    <<: *restricted
+    networks: [monitoring]
     profiles: [monitoring]
     image: prom/prometheus:v2.55.1
     container_name: melltok-prometheus
@@ -137,6 +151,8 @@ services:
       - prometheus_data:/prometheus
 
   grafana:
+    <<: *restricted
+    networks: [monitoring]
     profiles: [monitoring]
     image: grafana/grafana:11.3.1
     container_name: melltok-grafana
@@ -154,6 +170,12 @@ services:
         exec /run.sh
     volumes:
       - grafana_data:/var/lib/grafana
+
+networks:
+  database:
+    internal: true
+  media: {}
+  monitoring: {}
 
 volumes:
   postgres_data:

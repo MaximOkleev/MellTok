@@ -1,7 +1,26 @@
 {$MELLTOK_DOMAIN} {
 	encode zstd gzip
-	header X-Robots-Tag "noindex, nofollow"
+	header {
+		Strict-Transport-Security "max-age=2592000"
+		X-Robots-Tag "noindex, nofollow"
+		-Server
+	}
 	handle /api/* {
+		# The public API goes straight to Spring, bypassing the web container.
+		header {
+			Content-Security-Policy "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+			X-Content-Type-Options nosniff
+			X-Frame-Options DENY
+			>Referrer-Policy no-referrer
+			Cross-Origin-Resource-Policy same-origin
+		}
+		@ordinary not path /api/admin/videos/upload
+		request_body @ordinary {
+			max_size 1MiB
+		}
+		request_body /api/admin/videos/upload {
+			max_size 501MiB
+		}
 		reverse_proxy backend:8080
 	}
 	handle {

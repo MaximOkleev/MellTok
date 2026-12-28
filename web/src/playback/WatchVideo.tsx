@@ -11,7 +11,6 @@ import { type Feed } from '../feed/useFeed'
 type Props = {
   cinema: boolean
   setCinema: Setter<boolean>
-  autoNext: boolean
   pausedByOverlay: boolean
   videoRef: RefObject<HTMLVideoElement | null>
   restoreTime: (player: HTMLVideoElement, id: number) => boolean
@@ -20,30 +19,25 @@ type Props = {
   feed: Feed
 }
 
-export function WatchVideo({ cinema, setCinema, autoNext, pausedByOverlay, videoRef, restoreTime, goForward, playback, feed }: Props) {
+export function WatchVideo({ cinema, setCinema, pausedByOverlay, videoRef, restoreTime, goForward, playback, feed }: Props) {
   const {
-    setVideos, setLocalDurations, selectedVideoRef, selectedVideo, moveSelection, hasNext
+    setVideos, setLocalDurations, selectedVideo, hasNext
   } = feed
   const {
     playerSettingsRef, playbackRate, progressSaveAtRef, saveVideoProgress, clearPlaybackTracking,
     beginPlaybackTracking, trackPlayback, resetPlaybackAfterSeek, handleVideoDoubleClick,
-    toggleMute, changePlaybackRate, rememberVolume, openFullscreen, togglePictureInPicture
+    rememberVolume, finishPlayback
   } = playback
   const [failedId, setFailedId] = useState<number | null>(null)
   const slots = useVideoWindow(feed.videos, feed.selectedIndex, videoRef)
   if (!selectedVideo) return null
 
   return (
-    <Player player={videoRef} videoId={selectedVideo.id}
-      poster={selectedVideo.previewUrl ? mediaUrl(selectedVideo.previewUrl) : undefined}
-      sheet={selectedVideo.thumbnailSheetUrl ? mediaUrl(selectedVideo.thumbnailSheetUrl) : undefined}
-      columns={selectedVideo.thumbnailSheetColumns} seconds={selectedVideo.durationSec}
-      cinema={cinema} onCinema={()=>setCinema(!cinema)} error={failedId === selectedVideo.id ? 'Видео временно недоступно' : ''} speed={playbackRate}
-      onMute={toggleMute} onSpeed={changePlaybackRate} hasNext={hasNext} next={goForward}
-      onPiP={()=>void togglePictureInPicture()} onFullscreen={openFullscreen}>
+    <Player player={videoRef} video={selectedVideo} playback={playback} unavailable={failedId === selectedVideo.id}
+      cinema={cinema} onCinema={()=>setCinema(!cinema)} hasNext={hasNext} next={goForward}>
       {slots.map(slot => (
           <VideoSlot key={slot.video.id} {...slot} player={videoRef}
-              muted={playerSettingsRef.current.muted}
+              settings={playerSettingsRef.current}
               className="preview-video"
               poster={selectedVideo.previewUrl ? mediaUrl(selectedVideo.previewUrl) : undefined}
               aria-label={caption(selectedVideo)}
@@ -56,8 +50,6 @@ export function WatchVideo({ cinema, setCinema, autoNext, pausedByOverlay, video
                 setFailedId(null)
                 const duration = Number.isFinite(node.duration) ? Math.round(node.duration) : selectedVideo.durationSec || 0
                 node.playbackRate = playbackRate
-                node.volume = playerSettingsRef.current.volume
-                node.muted = playerSettingsRef.current.muted
                 if (duration <= 0) return
                 if (selectedVideo.durationSec !== duration) {
                   setLocalDurations(current => current[selectedVideo.id] === duration
@@ -118,21 +110,7 @@ export function WatchVideo({ cinema, setCinema, autoNext, pausedByOverlay, video
                   )
                 }
               }}
-              onEnded={(event: React.SyntheticEvent<HTMLVideoElement>) => {
-                if (document.visibilityState === 'hidden') return
-                trackPlayback(selectedVideo.id, event.currentTarget)
-                clearPlaybackTracking(selectedVideo.id)
-                void saveVideoProgress(
-                    selectedVideo.id,
-                    event.currentTarget.duration,
-                    event.currentTarget.duration,
-                    true
-                )
-                if (autoNext && selectedVideoRef.current?.id === selectedVideo.id &&
-                    videoRef.current === event.currentTarget && event.currentTarget.ended) {
-                  moveSelection(1)
-                }
-              }}
+              onEnded={event => finishPlayback(slot.video.id, event.currentTarget)}
           />
       ))}
     </Player>
