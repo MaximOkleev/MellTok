@@ -132,6 +132,17 @@ export interface OnboardingRequest {
 export interface LoginRequest {
   "username": string
   "password": string
+  "factor"?: string
+}
+
+export interface FactorRequest {
+  "password": string
+  "factor": string
+}
+
+export interface FactorSetup {
+  "secret": string
+  "codes": Array<string>
 }
 
 export interface ChangePasswordRequest {
@@ -253,6 +264,14 @@ export interface CurrentUserDto {
 export interface AdminStatItemDto {
   "name": string
   "total": number
+}
+
+export interface AccountAudit {
+  "id": number
+  "actorId": number
+  "targetId": number
+  "action": "ROLE_ADMIN" | "ROLE_USER" | "DELETE_ACCOUNT" | "FACTOR_CONFIRMED" | "REVOKE_OTHERS"
+  "occurredAt": string
 }
 
 export interface DependencyHealthDto {
@@ -660,6 +679,14 @@ export class ApiClient {
     return this.request<AuthResponse>("POST", buildUrl("/api/auth/login", {}), { ...options, body: args.body })
   }
 
+  async setupFactor(args: { body: FactorRequest } = {} as { body: FactorRequest }, options: RequestOptions = {}): Promise<FactorSetup> {
+    return this.request<FactorSetup>("POST", buildUrl("/api/auth/factor/setup", {}), { ...options, body: args.body })
+  }
+
+  async confirmFactor(args: { body: FactorRequest } = {} as { body: FactorRequest }, options: RequestOptions = {}): Promise<void> {
+    return this.request<void>("POST", buildUrl("/api/auth/factor/confirm", {}), { ...options, body: args.body })
+  }
+
   async changePassword(args: { body: ChangePasswordRequest } = {} as { body: ChangePasswordRequest }, options: RequestOptions = {}): Promise<AuthResponse> {
     return this.request<AuthResponse>("POST", buildUrl("/api/auth/change-password", {}), { ...options, body: args.body })
   }
@@ -780,8 +807,16 @@ export class ApiClient {
     return this.request<Array<VideoDto>>("GET", buildUrl("/api/videos/category", args), { ...options })
   }
 
+  async learned(args: Record<string, never> = {} as Record<string, never>, options: RequestOptions = {}): Promise<Array<string>> {
+    return this.request<Array<string>>("GET", buildUrl("/api/me/interests/learned", {}), { ...options })
+  }
+
   async getSessions(args: Record<string, never> = {} as Record<string, never>, options: RequestOptions = {}): Promise<Array<SessionDto>> {
     return this.request<Array<SessionDto>>("GET", buildUrl("/api/auth/sessions", {}), { ...options })
+  }
+
+  async revokeOtherSessions(args: Record<string, never> = {} as Record<string, never>, options: RequestOptions = {}): Promise<void> {
+    return this.request<void>("DELETE", buildUrl("/api/auth/sessions", {}), { ...options })
   }
 
   async getCurrentUser(args: Record<string, never> = {} as Record<string, never>, options: RequestOptions = {}): Promise<CurrentUserDto> {
@@ -790,6 +825,10 @@ export class ApiClient {
 
   async deleteOwnAccount(args: Record<string, never> = {} as Record<string, never>, options: RequestOptions = {}): Promise<void> {
     return this.request<void>("DELETE", buildUrl("/api/auth/me", {}), { ...options })
+  }
+
+  async factorStatus(args: Record<string, never> = {} as Record<string, never>, options: RequestOptions = {}): Promise<Record<string, boolean>> {
+    return this.request<Record<string, boolean>>("GET", buildUrl("/api/auth/factor", {}), { ...options })
   }
 
   async getAdminVideos(args: { query?: { "status"?: string; "issue"?: string; "page"?: number; "size"?: number } } = {} as { query?: { "status"?: string; "issue"?: string; "page"?: number; "size"?: number } }, options: RequestOptions = {}): Promise<VideoPageDto> {
@@ -806,6 +845,10 @@ export class ApiClient {
 
   async getAdminUsers(args: Record<string, never> = {} as Record<string, never>, options: RequestOptions = {}): Promise<Array<AdminUserDto>> {
     return this.request<Array<AdminUserDto>>("GET", buildUrl("/api/admin/users", {}), { ...options })
+  }
+
+  async accountAudit(args: Record<string, never> = {} as Record<string, never>, options: RequestOptions = {}): Promise<Array<AccountAudit>> {
+    return this.request<Array<AccountAudit>>("GET", buildUrl("/api/admin/users/audit", {}), { ...options })
   }
 
   async getSystemDiagnostics(args: Record<string, never> = {} as Record<string, never>, options: RequestOptions = {}): Promise<SystemDiagnosticsDto> {
