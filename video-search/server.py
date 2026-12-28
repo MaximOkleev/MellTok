@@ -34,7 +34,9 @@ def health():
     if current is None:
         return jsonify(ready=False), 503
     return jsonify(ready=True, indexed=len(current.rows), total=current.total, errors=current.errors,
-                   lastSyncAt=current.last_sync)
+                   lastSyncAt=current.last_sync, syncMs=current.sync_ms,
+                   textIndexMode="starting" if current.last_sync is None else
+                   ("scan" if current.postings is None else "postings"))
 
 
 @app.before_request

@@ -50,6 +50,36 @@ def load_evidence(folder, stamps):
         return {}
 
 
+def build_postings(evidence, limit=500_000):
+    """Fall back to scanning on large vocabularies instead of publishing a partial index."""
+    postings = {}
+    count = 0
+    for name, parts in evidence.items():
+        for part in parts:
+            for word in tokens(part["text"]):
+                if len(word) < 4:
+                    continue
+                names = postings.setdefault(word, set())
+                if name not in names:
+                    count += 1
+                    if count > limit:
+                        return None
+                    names.add(name)
+    return postings
+
+
+def candidates(text, evidence, postings):
+    words = {word for word in tokens(text) if len(word) >= 4}
+    if not words:
+        return {}
+    if postings is None:
+        return evidence.copy()
+    smallest = min((postings.get(word, ()) for word in words), key=len)
+    if len(smallest) * 2 >= len(evidence):
+        return evidence.copy()
+    return {name: evidence[name] for name in smallest if name in evidence}
+
+
 def literal_matches(parts, words):
     tail = []
     end = None

@@ -14,6 +14,36 @@ from topics import PROMPTS, SCENES, Topics
 
 
 class SearchTests(unittest.TestCase):
+    def test_health_distinguishes_startup_index_and_scan_without_exposing_terms(self):
+        with patch.dict("os.environ", IMPORT_TOKEN="test"), patch("threading.Thread.start"):
+            import server
+        client = server.app.test_client()
+        index = Index(Mock())
+        with patch.object(server, "index", index):
+            self.assertEqual("starting", client.get("/health").json["textIndexMode"])
+            index.last_sync = 1
+            index.sync_ms = 81
+            self.assertEqual("scan", client.get("/health").json["textIndexMode"])
+            index.postings = {"private": {"clip"}}
+            result = client.get("/health")
+            self.assertEqual(81, result.json["syncMs"])
+            self.assertEqual("postings", result.json["textIndexMode"])
+            self.assertNotIn(b"private", result.data)
+
+    def test_postings_preserve_phrase_order_fallback_and_removal(self):
+        from evidence import build_postings, candidates
+        data = {str(i): [dict(source="frame", text=text, start=i)]
+                for i, text in enumerate(["мой полёт домой", "домой полёт", "мой полет"])}
+        postings = build_postings(data)
+        for q in ["мой полет", "ПОЛЁТ домой", "домой", "нет здесь", "мой"]:
+            self.assertEqual(merge_hits(q, data, []), merge_hits(q, candidates(q, data, postings), []))
+        self.assertIsNone(build_postings(data, limit=1))
+        self.assertEqual(data, candidates("полёт", data, None))
+        del data["0"]
+        self.assertEqual(["1"], [hit["name"] for hit in merge_hits(
+            "домой", candidates("домой", data, postings), [])])
+        self.assertEqual({}, candidates("другой", data, postings))
+
     def test_exact_quote_uses_word_time_without_unrelated_visual_hits(self):
         index = Index(Mock())
         part = dict(source="speech", text="а потом матч", start=1.0, end=3.0, starts=[1, 1.5, 2.4])

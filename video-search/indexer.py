@@ -9,7 +9,7 @@ import numpy as np
 from encoder import montage, sample
 from scenes import encode
 from topics import Topics
-from evidence import load_evidence, merge_hits
+from evidence import load_evidence, merge_hits, build_postings, candidates
 
 LOG = logging.getLogger("gunicorn.error")
 EXTENSIONS = {".mp4", ".webm", ".mov", ".mkv", ".m4v", ".avi"}
@@ -51,16 +51,19 @@ class Index:
         self.timelines = {}
         self.stamps = {}
         self.evidence = {}
+        self.postings = None
+        self.sync_ms = None
         self.last_sync = None
         self.topics = Topics(encoder)
         self.total = self.errors = 0
 
     def search(self, text, *, include_moments=False, strict=False):
         # Discount visual features common to many unrelated topic descriptions.
+        quoted = len(text) > 2 and (text[0], text[-1]) in (('"', '"'), ('«', '»'))
         with self.lock:
-            snapshot = list(self.timelines.items())
-            evidence = self.evidence.copy()
-        if len(text) > 2 and (text[0], text[-1]) in (('"', '"'), ('«', '»')):
+            snapshot = [] if quoted else list(self.timelines.items())
+            evidence = candidates(text, self.evidence, self.postings)
+        if quoted:
             hits = merge_hits(text[1:-1], evidence, [])
             return hits if include_moments else [row["name"] for row in hits]
         # The stricter policy was calibrated on 250 clips. For small catalogs
@@ -124,6 +127,7 @@ class Index:
         return None  # Recompute only the damaged record.
 
     def sync(self, conn):
+        started = time.monotonic()
         conn.execute("""create table if not exists clips(
             name text primary key, stamp text not null, vectors blob not null,
             ticks blob not null, uniform integer not null)""")
@@ -162,9 +166,12 @@ class Index:
                 LOG.warning("Clip indexing failed (%s), will retry", type(exc).__name__)
         self.topics.calibrate(list(self.rows.values()))
         evidence = load_evidence(Path(self.db).parent, self.stamps)
+        postings = build_postings(evidence)
         with self.lock:
             self.evidence = evidence
-        self.last_sync = time.time()
+            self.postings = postings
+            self.sync_ms = round((time.monotonic() - started) * 1000)
+            self.last_sync = time.time()
 
     def run(self):
         with sqlite3.connect(self.db) as conn:
