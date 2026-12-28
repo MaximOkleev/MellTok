@@ -60,6 +60,9 @@ class Index:
         with self.lock:
             snapshot = list(self.timelines.items())
             evidence = self.evidence.copy()
+        if len(text) > 2 and (text[0], text[-1]) in (('"', '"'), ('«', '»')):
+            hits = merge_hits(text[1:-1], evidence, [])
+            return hits if include_moments else [row["name"] for row in hits]
         # The stricter policy was calibrated on 250 clips. For small catalogs
         # keep the original score scale and demand a stronger absolute match.
         calibrated = strict and len(snapshot) >= 100

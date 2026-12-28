@@ -27,6 +27,14 @@ def text_tags(parts):
     return [label for label, terms in KEYWORDS.items() if not words.isdisjoint(terms)]
 
 
+def topic_sources(details, parts):
+    """Keep provenance for human review, never include the underlying text."""
+    groups = {"scene": list(dict.fromkeys(details))}
+    for channel, label in (("frame", "ocr"), ("speech", "speech")):
+        groups[label] = text_tags(p for p in parts if p["source"] == channel)
+    return groups
+
+
 def load_evidence(folder, stamps):
     try:
         path = Path(folder) / "evidence.json"
@@ -49,7 +57,16 @@ def literal_matches(parts, words):
         speech = part["source"] == "speech"
         if not speech or not isinstance(end, (int, float)) or not 0 <= part["start"] - end < 0.6:
             tail = []
-        window = tail + [(word, part) for word in tokens(part["text"])]
+        terms = tokens(part["text"])
+        times = part.get("starts")
+        # Older snapshots only have segment timestamps. Reject invalid word alignments.
+        if (speech and isinstance(times, list) and len(times) == len(terms)
+                and isinstance(part.get("end"), (float, int))
+                and all(isinstance(t, (int, float)) and part["start"] <= t <= part["end"] <= 86400 for t in times)
+                and times == sorted(times)):
+            window = tail + [(word, dict(part, start=t)) for word, t in zip(terms, times)]
+        else:
+            window = tail + [(word, part) for word in terms]
         for i in range(len(window) - len(words) + 1):
             if [x[0] for x in window[i:i + len(words)]] == words:
                 yield window[i][1]

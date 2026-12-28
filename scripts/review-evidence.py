@@ -12,6 +12,7 @@ from topics import Topics
 root = Path("/output")
 topics = Topics(Encoder())
 candidates = []
+review = []
 details = 0
 with sqlite3.connect("file:/new/clip-v2.sqlite?mode=ro", uri=True) as db:
     stamps = dict(db.execute("select name, stamp from clips"))
@@ -29,11 +30,16 @@ with sqlite3.connect("file:/new/clip-v2.sqlite?mode=ro", uri=True) as db:
             continue
         result = topics.classify(Index._cached(db, name)[0], parts)
         details += bool(result["sceneTags"])
+        review.append(dict(storedFileName=name, category=result["category"],
+                           tagSources=result["tagSources"], reviewNeeded=result["reviewNeeded"],
+                           margin=result["margin"], agreement=result["agreement"]))
         if result["category"] == "Другое" or result["margin"] < 0.035:
             continue
         with path.open("rb") as stream:
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
         candidates.append(dict(storedFileName=name, fileHash=digest, category=result["category"],
                                tags=result["tags"], confidence=result["confidence"]))
+review.sort(key=lambda row: (not row["reviewNeeded"], row["margin"]))
+(root / "review.json").write_text(json.dumps(review, ensure_ascii=False, indent=2), encoding="utf8")
 (root / "proposals.json").write_text(json.dumps(candidates, ensure_ascii=False, indent=2), encoding="utf8")
 print("Matched", len(evidence.keys() & selected), "with scene tags", details, "strong candidates", len(candidates))

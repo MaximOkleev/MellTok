@@ -2,7 +2,7 @@
 from functools import cached_property
 
 import numpy as np
-from evidence import text_tags
+from evidence import topic_sources
 
 
 # Multiple descriptions per topic avoid relying on a single ambiguous label.
@@ -87,9 +87,13 @@ class Topics:
             details.extend(list(SCENES)[i] for i in np.argsort(-extra)[:2] if extra[i] > 0)
         groups = {"город": "места", "природа": "места", "питомцы": "животные", "кухня": "еда"}
         details.extend(groups[x] for x in tuple(details) if x in groups)
-        secondary = list(dict.fromkeys([*details, *text_tags(parts)]))
+        sources = topic_sources(details, parts)
+        support = {tag: sum(tag in labels for labels in sources.values())
+                   for labels in sources.values() for tag in labels}
+        secondary = sorted(support, key=support.get, reverse=True)
         tags = list(dict.fromkeys([category.lower(), tag, *secondary]))
         return dict(category=category if certain else "Другое",
+                    tagSources=sources, reviewNeeded=not certain or gap < 0.035,
                     tags=", ".join(tags[:8]) if certain else "видео", sceneTags=secondary[:6],
                     confidence=round(min(0.90, 0.45 + gap * 5), 3) if certain else 0.0,
                     score=round(score, 4), margin=round(gap, 4), agreement=round(agreement, 3))

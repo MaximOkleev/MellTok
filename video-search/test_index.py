@@ -14,6 +14,29 @@ from topics import PROMPTS, SCENES, Topics
 
 
 class SearchTests(unittest.TestCase):
+    def test_exact_quote_uses_word_time_without_unrelated_visual_hits(self):
+        index = Index(Mock())
+        part = dict(source="speech", text="а потом матч", start=1.0, end=3.0, starts=[1, 1.5, 2.4])
+        index.evidence = {"clip": [part]}
+        self.assertEqual(2.4, index.search("«матч»", include_moments=True)[0]["atSec"])
+        self.assertEqual([], index.search('"другой матч"'))
+        index.encoder.query.assert_not_called()
+        part["starts"] = [10, 4, 2]
+        self.assertEqual(1, index.search("«матч»", include_moments=True)[0]["atSec"])
+
+    def test_topic_provenance_preserves_uncertainty_and_omits_raw_text(self):
+        model = Topics(None)
+        model.queries = np.eye(len(PROMPTS)*2)
+        model.scenes = np.zeros((len(SCENES), len(PROMPTS)*2))
+        result = model.classify(np.zeros((2, len(PROMPTS)*2)), [
+            dict(source="frame", text="учитель футбол private"),
+            dict(source="speech", text="футбол")])
+        self.assertTrue(result["reviewNeeded"])
+        self.assertEqual("Другое", result["category"])
+        self.assertEqual("спорт", result["sceneTags"][0])
+        self.assertEqual(["спорт"], result["tagSources"]["speech"])
+        self.assertNotIn("private", str(result))
+
     def test_phrase_seek_and_fusion_do_not_cross_pauses(self):
         parts = [dict(source="speech", text="Люблю", start=4, end=5),
                  dict(source="speech", text="футбол!", start=5.1, end=6),

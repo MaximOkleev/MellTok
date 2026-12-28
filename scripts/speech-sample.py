@@ -106,10 +106,11 @@ def decode(recognizer, data):
             previous = word["end"]
             if (current is None or word["start"] - current["end"] >= 0.6
                     or word["end"] - current["start"] > 3.0):
-                current = dict(start=word["start"], end=word["end"], text=word["word"])
+                current = dict(start=word["start"], end=word["end"], text=word["word"], starts=[word["start"]])
                 segments.append(current)
             else:
                 current.update(end=word["end"], text=current["text"] + " " + word["word"])
+                current["starts"].append(word["start"])
     return segments
 
 
