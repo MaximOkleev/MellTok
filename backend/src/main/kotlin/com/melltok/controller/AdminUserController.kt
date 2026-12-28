@@ -12,6 +12,10 @@ import org.springframework.web.bind.annotation.*
 @RestController
 @RequestMapping("/api/admin/users")
 class AdminUserController(private val authService: AuthService) {
+    @GetMapping("/audit")
+    fun accountAudit(@RequestHeader("Authorization", required = false) authorization: String?) =
+        authService.accountAudit(authorization)
+
     @Operation(summary = "Получить пользователей", operationId = "getAdminUsers")
     @GetMapping
     fun users(@RequestHeader("Authorization", required = false) authorization: String?): List<AdminUserDto> =

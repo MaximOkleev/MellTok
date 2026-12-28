@@ -104,14 +104,14 @@ class AuthSecurityIntegrationTest @Autowired constructor(
         val another = "Bearer ${auth.login("factor-admin", password).token}"
         val generator = dev.samstevens.totp.code.DefaultCodeGenerator()
         val period = Instant.now().epochSecond / 30
-        val code = generator.generate(setup.secret, period - 1)
+        val code = generator.generate(setup.secret, period)
         assertThrows(ValidationException::class.java) { auth.confirmFactor(another, code) }
         auth.confirmFactor(current, code)
         assertTrue(auth.listSessions(current).single().current)
         assertThrows(UnauthorizedException::class.java) { auth.requireUser(another) }
         assertThrows(UnauthorizedException::class.java) { auth.login("factor-admin", password) }
         assertThrows(UnauthorizedException::class.java) { auth.login("factor-admin", password, code) }
-        val next = generator.generate(setup.secret, period)
+        val next = generator.generate(setup.secret, period + 1)
         assertEquals(id, auth.login("factor-admin", password, next).id)
         assertThrows(UnauthorizedException::class.java) { auth.login("factor-admin", password, next) }
         val recovery = setup.codes.first()
@@ -172,6 +172,7 @@ class AuthSecurityIntegrationTest @Autowired constructor(
     fun `role changes require fresh login on every device and leave other accounts alone`() {
         val (_, admin) = account("role-owner", true)
         val (id, first) = account("role-target")
+        assertThrows(com.melltok.exception.ForbiddenException::class.java) { auth.accountAudit(first) }
         val second = "Bearer ${auth.login("role-target", "old-password-123").token}"
         auth.updateUserRole(admin, id, "USER")
         assertEquals(id, auth.requireUser(first).id)
@@ -185,6 +186,9 @@ class AuthSecurityIntegrationTest @Autowired constructor(
         assertThrows(UnauthorizedException::class.java) { auth.requireUser(promoted) }
         assertTrue(sessions.findByAccountIdAndExpiresAtAfterOrderByCreatedAtDesc(id, Instant.now()).isEmpty())
         assertEquals("role-owner", auth.requireAdmin(admin).username)
+        val events = auth.accountAudit(admin).filter { it.targetId == id }
+        assertEquals(listOf("ROLE_USER", "ROLE_ADMIN"), events.map { it.action.name })
+        assertTrue(events.all { it.actorId == auth.requireAdmin(admin).id })
     }
 
     @Test

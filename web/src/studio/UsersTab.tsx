@@ -1,10 +1,44 @@
 import { type StudioModel } from './useStudio'
-import React from 'react'
+import React, { useEffect, useState } from 'react'
+import { apiClient } from '../api/client'
+import { readAuth } from '../api/session'
+
+const labels = {
+  ROLE_ADMIN:'Назначение администратора', ROLE_USER:'Назначение пользователя',
+  DELETE_ACCOUNT:'Удаление аккаунта', FACTOR_CONFIRMED:'Подключение второго фактора',
+  REVOKE_OTHERS:'Завершение остальных сеансов'
+}
+type Audit = { id:number, actorId:number, targetId:number, action:keyof typeof labels, occurredAt:string }
+
+function AuditLog() {
+  const [rows,setRows] = useState<Audit[]>()
+  const [error,setError] = useState(false)
+  const [open,setOpen] = useState(false)
+  useEffect(()=>{
+    const sessionKey = readAuth()?.sessionKey
+    if (!sessionKey || !open) return
+    const request = new AbortController()
+    setRows(undefined)
+    setError(false)
+    apiClient.request<Audit[]>('GET','/api/admin/users/audit',{sessionKey,signal:request.signal})
+      .then(data=>{if(!request.signal.aborted && sessionKey===readAuth()?.sessionKey)setRows(data)})
+      .catch(()=>{if(!request.signal.aborted)setError(true)})
+    return ()=>request.abort()
+  },[open])
+  return <details onToggle={event=>setOpen(event.currentTarget.open)}>
+    <summary>Журнал аккаунтов · последние 100 действий</summary>
+    {error ? <p role="alert">Не удалось загрузить журнал</p> : !rows ? <p>Загрузка…</p> :
+      !rows.length ? <p>Событий пока нет</p> : rows.map(row=><p key={row.id}>
+        {new Date(row.occurredAt).toLocaleString('ru-RU')} · {labels[row.action]} · инициатор №{row.actorId} · аккаунт №{row.targetId}
+      </p>)}
+  </details>
+}
 
 export function UsersTab({ userSearch, setUserSearch, filteredUsers, updateUserRole, deleteUser }: StudioModel['users']) {
   return (
     <div className="content-tab-panel">
       <h2>Пользователи</h2>
+      <AuditLog/>
       <input
           className="users-search"
           value={userSearch}

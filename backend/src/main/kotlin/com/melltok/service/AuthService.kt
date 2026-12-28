@@ -12,6 +12,8 @@ import com.melltok.exception.NotFoundException
 import com.melltok.exception.UnauthorizedException
 import com.melltok.exception.ValidationException
 import com.melltok.model.User
+import com.melltok.model.AccountAction
+import com.melltok.model.AccountAudit
 import com.melltok.model.UserRole
 import com.melltok.model.UserSession
 import com.melltok.repository.UserSessionRepository
@@ -123,6 +125,17 @@ class AuthService(
 
     fun factorStatus(authHeader: String?) = factors.status(requireAdmin(authHeader))
 
+    private fun audit(actor: Long, target: Long, action: AccountAction) {
+        entityManager.persist(AccountAudit(actorId = actor, targetId = target, action = action))
+    }
+
+    @Transactional(readOnly = true)
+    fun accountAudit(authHeader: String?): List<AccountAudit> {
+        requireAdmin(authHeader)
+        return entityManager.createQuery("select a from AccountAudit a order by a.id desc", AccountAudit::class.java)
+            .setMaxResults(100).resultList
+    }
+
     @Transactional
     fun setupFactor(authHeader: String?, request: com.melltok.dto.FactorRequest): com.melltok.dto.FactorSetup {
         val current = activeSession(authHeader, lock = true)
@@ -140,6 +153,7 @@ class AuthService(
         val current = activeSession(authHeader, lock = true)
         if (current.user.role != UserRole.ADMIN) throw ForbiddenException("Admin role required")
         factors.confirm(current.user, current.id, code)
+        audit(current.user.id, current.user.id, AccountAction.FACTOR_CONFIRMED)
         sessions.revokeOthers(current.user.id, current.id)
     }
 
@@ -202,7 +216,9 @@ class AuthService(
     @Transactional
     fun revokeOtherSessions(authHeader: String?) {
         val current = activeSession(authHeader, lock = true)
-        sessions.revokeOthers(current.user.id, current.id)
+        if (sessions.revokeOthers(current.user.id, current.id) > 0) {
+            audit(current.user.id, current.user.id, AccountAction.REVOKE_OTHERS)
+        }
     }
 
     @Transactional
@@ -269,7 +285,7 @@ class AuthService(
 
     @Transactional
     fun updateUserRole(authHeader: String?, userId: Long, role: String): AdminUserDto {
-        lockAdminMutation(authHeader)
+        val actor = lockAdminMutation(authHeader)
         val user = userRepository.findById(userId).orElseThrow { NotFoundException("User not found") }
         entityManager.refresh(user, LockModeType.PESSIMISTIC_WRITE)
         val newRole = runCatching { UserRole.valueOf(role.uppercase()) }
@@ -277,6 +293,7 @@ class AuthService(
         if (user.role == newRole) return toAdminDto(user)
         if (newRole != UserRole.ADMIN) protectLastAdmin(user)
         user.role = newRole
+        audit(actor.id, userId, if (newRole == UserRole.ADMIN) AccountAction.ROLE_ADMIN else AccountAction.ROLE_USER)
         // A privilege change requires fresh sign-in on every device. Revoking the
         // sessions also retires the short-lived media grants bound to them.
         user.tokenVersion += 1
@@ -286,11 +303,12 @@ class AuthService(
 
     @Transactional
     fun deleteUser(authHeader: String?, userId: Long) {
-        lockAdminMutation(authHeader)
+        val actor = lockAdminMutation(authHeader)
         val user = userRepository.findById(userId).orElseThrow { NotFoundException("User not found") }
         entityManager.refresh(user, LockModeType.PESSIMISTIC_WRITE)
         protectLastAdmin(user)
         userDataService.deleteUserData(userId)
+        audit(actor.id, userId, AccountAction.DELETE_ACCOUNT)
         userRepository.deleteById(userId)
     }
 
