@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Copy, X } from 'lucide-react'
+import { Copy, Download, X } from 'lucide-react'
 import { clock, videoPath } from '../site/navigation'
 import { AppleButton } from '../ui/Appearance'
 import { GlassSwitch } from '../ui/Glass'
@@ -32,6 +32,7 @@ export function ShareDialog({id,seconds,close}:{id:number;seconds:number;close:(
     {seconds>0 && <GlassSwitch label={'Начать с '+clock(seconds)} checked={timed}
       toggle={()=>{setTimed(!timed);setResult('')}}/>}
     <AppleButton className="hot" onClick={()=>void copy()}><Copy/>Скопировать ссылку</AppleButton>
+    <AppleButton onClick={()=>location.assign('/offline.html?save='+id)}><Download/>Сохранить без сети</AppleButton>
     {result && <p role="status">{result}</p>}
   </Dialog>
 }

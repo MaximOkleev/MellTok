@@ -75,10 +75,10 @@ test('service worker caches only static offline assets and bypasses API and rang
   let installing
   events.install({waitUntil:value=>{installing=value}})
   await installing
-  assert.deepEqual(added,['/offline.html','/mell-192.png'])
-  function handle(path,method='GET',range=false){
+  assert.deepEqual(added,['/offline.html','/mell-192.png','/offline.js'])
+  function handle(path,method='GET',range=false,mode='navigate'){
     let result
-    const request={method,url:origin+path,mode:'navigate',headers:{has:()=>range}}
+    const request={method,url:origin+path,mode,headers:{has:()=>range}}
     events.fetch({request,respondWith:p=>{result=p}})
     return result
   }
@@ -87,4 +87,5 @@ test('service worker caches only static offline assets and bypasses API and rang
   assert.equal(handle('/media','GET',true),undefined)
   assert.equal(handle('/','POST'),undefined)
   assert.equal(await handle('/collections/42'),'/offline.html')
+  assert.equal(await handle('/offline.js','GET',false,'no-cors'),'/offline.js')
 })

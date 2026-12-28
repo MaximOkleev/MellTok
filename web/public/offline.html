@@ -1,11 +1,26 @@
 <!doctype html>
 <html lang="ru"><head>
-<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>MellTok · Нет соединения</title>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>MellTok · Без сети</title>
 <style>
-body{display:grid;place-items:center;min-height:100dvh;margin:0;background:#101014;color:white;font:16px system-ui}
-main{text-align:center;padding:24px}h1{font-size:24px}p{color:#c3c3cf}a{display:inline-block;text-decoration:none;background:#ff4776;padding:14px 22px;color:white;border-radius:20px}
-</style></head>
-<body><main><img src="/mell-192.png" width="80" height="80" alt="MellTok">
-<h1>Нет соединения с MellTok</h1><p>Проверьте подключение и доступность сервера.</p>
-<a href="">Попробовать снова</a></main></body></html>
+*{box-sizing:border-box}body{margin:0;background:#101014;color:#fff;font:16px/1.5 system-ui;color-scheme:dark}
+main{max-width:680px;margin:auto;padding:calc(20px + env(safe-area-inset-top)) 18px calc(28px + env(safe-area-inset-bottom))}
+nav,article{display:flex;align-items:center;gap:12px}nav{justify-content:space-between}nav a:first-child{display:flex;gap:10px;align-items:center;font-weight:750}
+a{color:inherit;text-decoration:none;padding:10px 0}h1{font-size:30px;line-height:1.15;letter-spacing:-.8px;margin:32px 0 12px}
+p,small,nav a:last-child{color:#c3c3cf}button{background:#292930;color:white;font:inherit;font-weight:600;min-height:46px;padding:10px 15px;border:none;border-radius:16px;cursor:pointer}
+button:disabled{opacity:.6}section{background:#1b1b22;padding:18px;border-radius:22px;margin-top:22px}section p{margin:6px 0 16px}
+#save{background:#ff668d;color:#210713}video{width:100%;max-height:58dvh;border-radius:18px;background:black}
+article{border-top:1px solid #35353e;padding:12px 0}article button:first-child{flex:1;text-align:left;background:none;padding-left:0;overflow-wrap:anywhere}
+small{display:block;font-weight:400}#status{color:#ffacbf}strong{overflow-wrap:anywhere}
+</style><script src="/offline.js" defer></script></head>
+<body><main>
+<nav><a href="/"><img src="/mell-192.png" width="36" height="36" alt="">MellTok</a><a href="/" id="back">К ленте</a></nav>
+<h1>Без сети</h1>
+<section hidden id="offer"><strong id="title"></strong>
+<p>Копия останется в этом браузере после выхода из аккаунта. Её смогут смотреть другие пользователи этого устройства. Лимит на ролик — 100 МБ.</p>
+<button id="save">Сохранить на устройстве</button></section>
+<p role="status" id="status"></p>
+<video hidden controls playsinline></video>
+<h2>На устройстве</h2>
+<p id="info"></p><div id="list"></div>
+</main></body></html>
