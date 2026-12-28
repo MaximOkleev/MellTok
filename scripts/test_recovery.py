@@ -12,6 +12,7 @@ import unittest
 from unittest.mock import patch
 
 import recovery as r
+import backup_plan
 import maintenance as m
 from datetime import datetime
 
@@ -21,6 +22,18 @@ spec.loader.exec_module(audit)
 
 
 class RecoveryTests(unittest.TestCase):
+    def test_independent_plan_is_local_and_rejects_extra_or_corrupt_content(self):
+        with patch.object(r, "BACKUPS", self.root):
+            self.assertFalse(backup_plan.plan(self.source)["transferred"])
+            with self.assertRaises(ValueError):
+                backup_plan.plan(self.root)
+            (self.source / r.ARCHIVE).write_bytes(b"changed")
+            with self.assertRaises(ValueError):
+                backup_plan.plan(self.source)
+            (self.source / "extra").write_text("private")
+            with self.assertRaisesRegex(ValueError, "Unexpected"):
+                backup_plan.plan(self.source)
+
     def test_restore_failure_preserves_previous_backups_and_retries_same_snapshot(self):
         folder = self.root / "auto-20261228-100000-aaaaaaaa"
         folder.mkdir()
