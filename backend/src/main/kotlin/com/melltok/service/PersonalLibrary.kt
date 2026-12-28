@@ -50,6 +50,8 @@ class PersonalLibrary(
         if (name.length !in 1..80 || name.any { it.isISOControl() }) throw ValidationException("Invalid name")
         val key = name.lowercase()
         val row = id?.let { editable(user, it) } ?: VideoCollection(account = user, name = name, nameKey = key)
+        // Reserve the built-in name even before the first quick save.
+        if (key == watchLaterKey) throw ConflictException("Collection already exists")
         val duplicate = collections.findByAccountIdAndNameKey(user.id, key)
         if (duplicate != null && duplicate.id != id) throw ConflictException("Collection already exists")
         row.name = name

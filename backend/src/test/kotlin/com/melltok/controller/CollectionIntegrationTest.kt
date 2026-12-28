@@ -1,10 +1,12 @@
 package com.melltok.controller
 
+import com.melltok.exception.ConflictException
 import com.melltok.exception.NotFoundException
 import com.melltok.exception.ValidationException
 import com.melltok.model.AdminGuard
 import com.melltok.model.HiddenVideo
 import com.melltok.model.Video
+import com.melltok.model.VideoCollection
 import com.melltok.model.VideoReport
 import com.melltok.model.VideoStatus
 import com.melltok.repository.*
@@ -103,11 +105,32 @@ class CollectionIntegrationTest @Autowired constructor(
     }
 
     @Test
+    fun `watch later name is reserved before the first quick save`() {
+        val owner = auth.requireUser(register("collection-rename"))
+        val clip = video()
+        val id = library.save(owner, null, "Films", clip)
+        val reserved = "  посмотреть   ПОЗЖЕ "
+        assertThrows(ConflictException::class.java) {
+            library.save(owner, null, reserved, clip)
+        }
+        assertThrows(ConflictException::class.java) {
+            library.save(owner, id, reserved, null)
+        }
+        val saved = library.list(owner, clip).single()
+        assertEquals("Films", saved.name)
+        assertFalse(saved.watchLater)
+        assertTrue(saved.included)
+        assertNotEquals(id, library.watchLater(owner, clip))
+    }
+
+    @Test
     fun `old watch later is reused and operations cannot cross account boundaries`() {
         val owner = auth.requireUser(register("collection-owner"))
         val other = auth.requireUser(register("collection-guest"))
         val video = video()
-        val id = library.save(owner, null, "  посмотреть   ПОЗЖЕ ", video)
+        val name = "посмотреть ПОЗЖЕ"
+        val id = collections.save(VideoCollection(account = owner, name = name, nameKey = name.lowercase())).id
+        library.membership(owner, id, video, true)
         assertEquals(id, library.watchLater(owner, video))
         assertTrue(library.list(owner, video).single().watchLater)
         val target = library.watchLater(other, video)
