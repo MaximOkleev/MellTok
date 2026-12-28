@@ -1,0 +1,11 @@
+# Optional local key. Do not mount without a separately protected recovery copy.
+services:
+  backend:
+    environment:
+      SPRING_CONFIG_IMPORT: configtree:/run/secrets/
+    secrets:
+      - source: factor_key
+        target: app.mfa-key
+secrets:
+  factor_key:
+    file: ${MELLTOK_FACTOR_KEY_FILE:?Select an external key file}

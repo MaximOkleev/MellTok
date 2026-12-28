@@ -34,6 +34,10 @@ interface UserSessionRepository : JpaRepository<UserSession, UUID> {
     fun revokeAll(@Param("uid") uid: Long): Int
 
     @Modifying
+    @Query("delete from UserSession s where s.account.id = :uid and s.id <> :keep")
+    fun revokeOthers(@Param("uid") uid: Long, @Param("keep") keep: UUID): Int
+
+    @Modifying
     @Query("delete from UserSession s where s.expiresAt <= :now")
     fun expire(@Param("now") now: Instant): Int
 }

@@ -31,6 +31,10 @@ dependencies {
     implementation("io.micrometer:micrometer-registry-prometheus")
     implementation("org.springdoc:springdoc-openapi-starter-webmvc-ui:2.6.0")
     implementation("org.springframework.security:spring-security-crypto")
+    implementation("dev.samstevens.totp:totp:1.7.1") {
+        isTransitive = false
+    }
+    implementation("commons-codec:commons-codec")
     implementation("org.flywaydb:flyway-core")
     implementation("org.flywaydb:flyway-database-postgresql")
     implementation("com.fasterxml.jackson.module:jackson-module-kotlin")

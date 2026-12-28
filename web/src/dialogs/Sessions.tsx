@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { RefreshCw } from 'lucide-react'
-import { type AccountSession, getSessions, revokeSession } from '../api/auth-api'
+import { type AccountSession, getSessions, revokeSession, revokeOtherSessions } from '../api/auth-api'
 import { getUserErrorMessage } from '../api/errors'
 
 const date = new Intl.DateTimeFormat('ru-RU', {
@@ -33,15 +33,16 @@ export function Sessions({ sessionKey, busy }: { sessionKey: string; busy: boole
     return () => request.abort()
   }, [sessionKey, refresh])
 
-  async function end(session: AccountSession) {
-    if (disabled || session.current || session.id !== target) return
+  async function end(session?: AccountSession) {
+    if (disabled || session?.current || (session?.id ?? 'others') !== target) return
     setRevoking(true)
     setError('')
     setNotice('')
     try {
-      await revokeSession(sessionKey, session)
-      setRows(items => items.filter(item => item.id !== session.id))
-      setNotice('Сеанс завершён. Для нового входа потребуется пароль.')
+      if (session) await revokeSession(sessionKey, session)
+      else await revokeOtherSessions(sessionKey)
+      setRows(items => items.filter(item => session ? item.id !== session.id : item.current))
+      setNotice(session ? 'Сеанс завершён.' : 'Остальные сеансы завершены. Вы остались в аккаунте.')
       setTarget(undefined)
     } catch (err) {
       setError(getUserErrorMessage(err, 'Не удалось завершить сеанс. Обновите список.'))
@@ -59,6 +60,13 @@ export function Sessions({ sessionKey, busy }: { sessionKey: string; busy: boole
     {loading && <p role="status">Обновляем список…</p>}
     {error && <p role="alert">{error}</p>}
     {notice && <p role="status">{notice}</p>}
+    {rows.length > 1 && (target !== 'others'
+      ? <button type="button" className="soft" disabled={disabled} onClick={()=>setTarget('others')}>Выйти на других устройствах</button>
+      : <div className="session-confirm">
+          <p>Оставить только текущий сеанс? На остальных устройствах потребуется войти заново.</p>
+          <button type="button" className="soft" disabled={disabled} onClick={()=>setTarget(undefined)}>Отмена</button>
+          <button type="button" className="hot" disabled={disabled} onClick={()=>void end()}>Завершить остальные сеансы</button>
+        </div>)}
     {rows.map(session => <div key={session.id} className="session-row">
       <div>
         <strong>{session.device || 'Неизвестное устройство'}</strong>

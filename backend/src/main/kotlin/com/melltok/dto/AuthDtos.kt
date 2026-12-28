@@ -29,8 +29,15 @@ data class LoginRequest(
     @field:Schema(description = "Пароль пользователя", maxLength = 128, example = "strong-password")
     @field:NotBlank
     @field:Size(max = 128)
-    val password: String
-)
+    val password: String,
+    @field:Size(max = 64) val factor: String? = null
+) {
+    override fun toString() = "LoginRequest(redacted)"
+}
+
+class FactorRequest(@field:Size(max = 128) val password: String = "",
+                    @field:Size(max = 64) val factor: String = "")
+class FactorSetup(val secret: String, val codes: List<String>)
 
 @Schema(description = "Ответ успешной авторизации")
 data class AuthResponse(

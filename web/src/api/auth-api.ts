@@ -34,6 +34,10 @@ export function getSessions(sessionKey: string, signal?: AbortSignal): Promise<A
   return apiClient.request<AccountSession[]>('GET', '/api/auth/sessions', { sessionKey, signal })
 }
 
+export function revokeOtherSessions(sessionKey: string): Promise<void> {
+  return apiClient.request<void>('DELETE', '/api/auth/sessions', { sessionKey })
+}
+
 export function revokeSession(sessionKey: string, session: AccountSession): Promise<void> {
   if (session.current || !session.id) throw new Error('Для этого входа выберите «Выйти» в меню профиля.')
   return apiClient.request<void>('DELETE', '/api/auth/sessions/' + encodeURIComponent(session.id), { sessionKey })
@@ -49,9 +53,9 @@ export function registerUser(username: string, password: string): Promise<AuthRe
   }).then(account)
 }
 
-export function loginUser(username: string, password: string): Promise<AuthResponse> {
+export function loginUser(username: string, password: string, factor?: string): Promise<AuthResponse> {
   return apiClient.request<Profile>('POST', '/api/auth/login', {
-    body: { username, password }
+    body: { username, password, factor }
   }).then(account)
 }
 

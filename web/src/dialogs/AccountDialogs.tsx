@@ -1,5 +1,6 @@
 import { Dialog } from './Dialog'
 import { Sessions } from './Sessions'
+import { FactorSettings } from './FactorSettings'
 import { AppearancePicker, AppleButton } from '../ui/Appearance'
 import { GlassSwitch, useGlass } from '../ui/Glass'
 import { type AuthResponse as Auth } from '../api/auth-api'
@@ -38,6 +39,9 @@ export function AccountDialogs({
           </div>
           <label>Логин<input autoFocus required value={username} onChange={e=>setUsername(e.target.value)} placeholder="Ваш логин" autoComplete="username"/></label>
           <label>Пароль<input required value={password} onChange={e=>setPassword(e.target.value)} type="password" placeholder="Пароль" autoComplete={mode==='login'?'current-password':'new-password'}/></label>
+          {mode==='login' && <label>Код, если подключён второй фактор
+            <input name="factor" autoComplete="one-time-code" maxLength={64} autoCapitalize="none" spellCheck={false} placeholder="Из приложения или резервный"/>
+          </label>}
           {error && <p role="alert">{error}</p>}
           <AppleButton className="hot" disabled={busy}>{busy?'Подождите…':mode==='login'?'Войти':'Зарегистрироваться'}</AppleButton>
           <button type="button" className="subtle" onClick={closeDialog}>Смотреть без входа</button>
@@ -49,6 +53,7 @@ export function AccountDialogs({
         <AppearancePicker/>
         <GlassSwitch label="Автопереход к следующему видео" checked={autoNext} toggle={()=>setAutoNext(!autoNext)}/>
         <Sessions key={auth.sessionKey} sessionKey={auth.sessionKey} busy={busy}/>
+        {auth.role==='ADMIN' && <FactorSettings key={'factor'+auth.sessionKey} sessionKey={auth.sessionKey}/>}
         <h3>Смена пароля</h3>
         <p>После смены пароля вход сохранится только на этом устройстве.</p>
         <label>Текущий пароль<input value={oldPassword} type="password" autoComplete="current-password" onChange={e=>setOldPassword(e.target.value)}/></label>

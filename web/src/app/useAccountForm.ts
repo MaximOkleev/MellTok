@@ -49,14 +49,14 @@ export function useAccountForm({
     try {
       const nextAuth = mode === 'register'
           ? await registerUser(username, password)
-          : await loginUser(username, password)
+          : await loginUser(username, password, String(new FormData(event.currentTarget).get('factor') || '').trim() || undefined)
       await onSignedIn(nextAuth, loginIntent.current, loginPath.current, mode === 'register')
       setPassword('')
 
       setMessage(mode === 'register' ? 'Регистрация выполнена.' : 'Вход выполнен.')
     } catch (err) {
       setError(mode === 'login' && isApiError(err) && err.status === 401
-          ? 'Неверный логин или пароль.'
+          ? 'Проверьте логин, пароль и код второго фактора, если он подключён.'
           : getUserErrorMessage(err, 'Ошибка авторизации'))
     } finally {
       setBusy(false)

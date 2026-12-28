@@ -1,0 +1,3 @@
+ALTER TABLE users ADD COLUMN mfa_secret VARCHAR(256);
+ALTER TABLE users ADD COLUMN mfa_recovery VARCHAR(768);
+ALTER TABLE users ADD COLUMN mfa_step BIGINT;

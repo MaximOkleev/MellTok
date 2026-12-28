@@ -21,7 +21,20 @@ class AuthController(private val authService: AuthService, private val sessions:
     @Operation(summary = "Войти в аккаунт", operationId = "login")
     @PostMapping("/login")
     fun login(@Valid @RequestBody request: LoginRequest, response: HttpServletResponse): AuthResponse =
-        authService.login(request.username, request.password).also { sessions.issue(response, it) }
+        authService.login(request.username, request.password, request.factor).also { sessions.issue(response, it) }
+
+    @PostMapping("/factor/setup")
+    fun setupFactor(@RequestHeader("Authorization", required = false) authorization: String?,
+                    @Valid @RequestBody request: FactorRequest) = authService.setupFactor(authorization, request)
+
+    @PostMapping("/factor/confirm")
+    @ResponseStatus(org.springframework.http.HttpStatus.NO_CONTENT)
+    fun confirmFactor(@RequestHeader("Authorization", required = false) authorization: String?,
+                      @Valid @RequestBody request: FactorRequest) = authService.confirmFactor(authorization, request.factor)
+
+    @GetMapping("/factor")
+    fun factorStatus(@RequestHeader("Authorization", required = false) authorization: String?) =
+        authService.factorStatus(authorization)
 
     @Operation(summary = "Получить текущего пользователя", operationId = "getCurrentUser")
     @GetMapping("/me")
@@ -49,6 +62,13 @@ class AuthController(private val authService: AuthService, private val sessions:
     fun getSessions(
         @RequestHeader("Authorization", required = false) authorization: String?
     ): List<SessionDto> = authService.listSessions(authorization)
+
+    @Operation(summary = "Завершить остальные сеансы", operationId = "revokeOtherSessions")
+    @DeleteMapping("/sessions")
+    @ResponseStatus(org.springframework.http.HttpStatus.NO_CONTENT)
+    fun revokeOtherSessions(
+        @RequestHeader("Authorization", required = false) authorization: String?
+    ) = authService.revokeOtherSessions(authorization)
 
     @Operation(summary = "Завершить другой вход", operationId = "revokeSession")
     @DeleteMapping("/sessions/{id}")

@@ -7,6 +7,7 @@ const assert = require('node:assert/strict')
 const sessionId = '207a624b-736a-4721-9ae2-6af67c140297'
 let revision = 1, expiresAt, loggedIn, impression, checks, retryIds
 let failPart, starts
+let closedOthers
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost')
   const json = (body, status=200) => {
@@ -14,6 +15,13 @@ const server = http.createServer((req, res) => {
     res.end(JSON.stringify(body))
   }
   switch(url.pathname) {
+    case '/api/auth/factor': return json({available:true,enabled:false})
+    case '/api/auth/factor/setup': return json({secret:'TEST-ONLY',codes:['synthetic-backup']})
+    case '/api/auth/factor/confirm': res.writeHead(204); return res.end()
+    case '/api/auth/sessions':
+      if (req.method==='DELETE') { closedOthers=true; res.writeHead(204); return res.end() }
+      return json([true,false].map(current=>({current,id:current?'one':'two',device:current?'Chrome':'Other',
+        createdAt:'2026-01-01T10:00:00Z',expiresAt:'2026-01-02T10:00:00Z'})))
     case '/api/videos/44/file':
       if (starts && req.headers.range) {
         starts.push(req.headers.range)
@@ -71,6 +79,23 @@ async function check(browser,width,height) {
   await page.getByText(/Нет видео из каталога/).waitFor({state:'hidden'})
   assert(checks>=2)
   await page.evaluate(async()=>{ await navigator.serviceWorker.ready })
+  closedOthers=false
+  await page.goto(base)
+  await page.getByRole('button',{name:'Меню профиля'}).click()
+  await page.getByText('Настройки',{exact:true}).click()
+  await page.getByText('Выйти на других устройствах').click()
+  await page.getByText('Завершить остальные сеансы').click()
+  await page.getByText(/Остальные сеансы завершены/).waitFor()
+  assert(closedOthers)
+  assert.equal(await page.locator('.session-row').count(),1)
+  await page.getByLabel('Пароль для настройки').fill('synthetic-only')
+  await page.getByRole('button',{name:'Подключить приложение'}).click()
+  await page.getByText('synthetic-backup').waitFor()
+  await page.getByLabel('Код из приложения').fill('123456')
+  await page.getByLabel(/Коды сохранены/).check()
+  await page.getByRole('button',{name:'Подтвердить подключение'}).click()
+  await page.getByText(/Второй фактор включён/).waitFor()
+  assert.equal(await page.getByText('synthetic-backup').count(),0)
   await page.goto(base)
   await page.getByLabel('Поиск видео').fill('лес')
   await page.getByLabel('Поиск видео').press('Enter')

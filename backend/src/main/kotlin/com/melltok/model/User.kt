@@ -32,5 +32,17 @@ class User(
     var tokenVersion: Long = 0,
 
     @Column(name = "preferences_reset_at")
-    var preferencesResetAt: Instant? = null
+    var preferencesResetAt: Instant? = null,
+
+    @get:com.fasterxml.jackson.annotation.JsonIgnore
+    @Column(name = "mfa_secret", length = 256)
+    var mfaSecret: String? = null,
+
+    @get:com.fasterxml.jackson.annotation.JsonIgnore
+    @Column(name = "mfa_recovery", length = 768)
+    var mfaRecovery: String? = null,
+
+    @get:com.fasterxml.jackson.annotation.JsonIgnore
+    @Column(name = "mfa_step")
+    var mfaStep: Long? = null
 )

@@ -40,6 +40,7 @@ data class ActiveSession(val user: User, val id: UUID)
 
 @Service
 class AuthService(
+    private val factors: AccountFactors,
     private val userRepository: UserRepository,
     private val sessions: UserSessionRepository,
     private val userDataService: UserDataService,
@@ -99,7 +100,7 @@ class AuthService(
     }
 
     @Transactional
-    fun login(username: String, password: String): AuthResponse {
+    fun login(username: String, password: String, factor: String? = null): AuthResponse {
         validatePasswordBytes(password)
         // Login, password changes and revocations serialize on the same account row.
         val user = userRepository.lockForLogin(username.trim())
@@ -110,12 +111,36 @@ class AuthService(
             else -> constantTimeEquals(user.passwordHash, legacyHash(password))
         }
         if (!matches) throw UnauthorizedException("Bad username or password")
+        if (user.mfaSecret != null && !factors.verify(user, factor.orEmpty()))
+            throw UnauthorizedException("Invalid login")
 
         if (!user.passwordHash.startsWith("$2")) {
             user.passwordHash = passwordEncoder.encode(password)
             userRepository.save(user)
         }
         return makeAuthResponse(user)
+    }
+
+    fun factorStatus(authHeader: String?) = factors.status(requireAdmin(authHeader))
+
+    @Transactional
+    fun setupFactor(authHeader: String?, request: com.melltok.dto.FactorRequest): com.melltok.dto.FactorSetup {
+        val current = activeSession(authHeader, lock = true)
+        val user = current.user
+        if (user.role != UserRole.ADMIN) throw ForbiddenException("Admin role required")
+        validatePasswordBytes(request.password)
+        if (!passwordEncoder.matches(request.password, user.passwordHash) ||
+            (user.mfaSecret != null && !factors.verify(user, request.factor)))
+            throw ValidationException("Invalid confirmation")
+        return factors.begin(user, current.id)
+    }
+
+    @Transactional
+    fun confirmFactor(authHeader: String?, code: String) {
+        val current = activeSession(authHeader, lock = true)
+        if (current.user.role != UserRole.ADMIN) throw ForbiddenException("Admin role required")
+        factors.confirm(current.user, current.id, code)
+        sessions.revokeOthers(current.user.id, current.id)
     }
 
     private fun claims(authHeader: String?): SessionClaims {
@@ -172,6 +197,12 @@ class AuthService(
         checkAccount(jwt.userId)
         userRepository.lockAccount(jwt.userId) ?: return
         sessions.revoke(jwt.userId, jwt.sessionId)
+    }
+
+    @Transactional
+    fun revokeOtherSessions(authHeader: String?) {
+        val current = activeSession(authHeader, lock = true)
+        sessions.revokeOthers(current.user.id, current.id)
     }
 
     @Transactional

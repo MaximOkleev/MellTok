@@ -30,7 +30,7 @@ import java.util.concurrent.TimeUnit
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
-@SpringBootTest
+@SpringBootTest(properties = ["app.mfa-key=integration-only-no-production-secret"])
 @AutoConfigureMockMvc
 class AuthSecurityIntegrationTest @Autowired constructor(
     private val auth: AuthService,
@@ -94,6 +94,46 @@ class AuthSecurityIntegrationTest @Autowired constructor(
         }
         auth.changePassword(token, "old-password-123", "new-password-123")
         assertThrows(UnauthorizedException::class.java) { auth.requireUser(legacy) }
+    }
+
+    @Test
+    fun `admin factor requires confirmation in same session and consumes each backup once`() {
+        val (id, current) = account("factor-admin", true)
+        val password = "old-password-123"
+        val setup = auth.setupFactor(current, com.melltok.dto.FactorRequest(password))
+        val another = "Bearer ${auth.login("factor-admin", password).token}"
+        val generator = dev.samstevens.totp.code.DefaultCodeGenerator()
+        val period = Instant.now().epochSecond / 30
+        val code = generator.generate(setup.secret, period - 1)
+        assertThrows(ValidationException::class.java) { auth.confirmFactor(another, code) }
+        auth.confirmFactor(current, code)
+        assertTrue(auth.listSessions(current).single().current)
+        assertThrows(UnauthorizedException::class.java) { auth.requireUser(another) }
+        assertThrows(UnauthorizedException::class.java) { auth.login("factor-admin", password) }
+        assertThrows(UnauthorizedException::class.java) { auth.login("factor-admin", password, code) }
+        val next = generator.generate(setup.secret, period)
+        assertEquals(id, auth.login("factor-admin", password, next).id)
+        assertThrows(UnauthorizedException::class.java) { auth.login("factor-admin", password, next) }
+        val recovery = setup.codes.first()
+        assertEquals(id, auth.login("factor-admin", password, recovery).id)
+        assertThrows(UnauthorizedException::class.java) { auth.login("factor-admin", password, recovery) }
+        val stored = users.findById(id).orElseThrow()
+        assertNotEquals(setup.secret, stored.mfaSecret)
+        assertFalse(stored.mfaRecovery!!.contains(setup.codes.last()))
+    }
+
+    @Test
+    fun `closing other sessions keeps current login and unrelated accounts`() {
+        val (_, current) = account("active-owner")
+        val (_, separate) = account("separate")
+        val old = "Bearer ${auth.login("active-owner", "old-password-123").token}"
+        repeat(2) {
+            mvc.delete("/api/auth/sessions") { header("Authorization", current) }
+                .andExpect { status { isNoContent() } }
+        }
+        assertThrows(UnauthorizedException::class.java) { auth.requireUser(old) }
+        assertTrue(auth.listSessions(current).single().current)
+        assertEquals(2, auth.listSessions(separate).size)
     }
 
     @Test
