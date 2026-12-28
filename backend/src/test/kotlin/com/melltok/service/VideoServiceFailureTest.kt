@@ -24,7 +24,8 @@ class VideoServiceFailureTest {
     private val mapper = mock<VideoMapperService>()
     private val user = User(id = 1, username = "tester", passwordHash = "test")
 
-    private fun service() = VideoManagementService(
+    private fun service(quarantine: Boolean = false) = VideoManagementService(
+        quarantineUploads = quarantine,
         videos = videos,
         likes = mock(),
         views = mock(),
@@ -57,6 +58,17 @@ class VideoServiceFailureTest {
 
     private fun mediaFiles(): List<Path> = Files.list(directory).use { paths ->
         paths.filter { Files.isRegularFile(it) }.toList()
+    }
+
+    @Test
+    fun `optional quarantine prevents immediate publication of manual uploads`() {
+        whenever(videos.save(any<Video>())).thenAnswer { it.arguments[0] }
+        val dto = mock<VideoDto>()
+        whenever(mapper.toDto(any<Video>(), eq(user))).thenReturn(dto)
+        upload(service(true))
+        verify(videos).save(check<Video> {
+            assertEquals(com.melltok.model.VideoStatus.QUARANTINED, it.status)
+        })
     }
 
     @Test

@@ -30,7 +30,9 @@ class VideoManagementService(
     private val hidden: HiddenVideoRepository,
     private val impressions: VideoImpressionRepository,
     private val mapper: VideoMapperService,
-    private val files: VideoFileService
+    private val files: VideoFileService,
+    @org.springframework.beans.factory.annotation.Value("\${app.quarantine-uploads:false}")
+    private val quarantineUploads: Boolean = false
 ) {
     @Transactional
     fun updateMeta(videoId: Long, request: UpdateVideoMetaRequest, user: User): VideoDto {
@@ -173,6 +175,7 @@ class VideoManagementService(
                 Video(
                     storedFileName = fileName,
                     originalFileName = file.originalFilename?.take(255),
+                    status = if (quarantineUploads) VideoStatus.QUARANTINED else VideoStatus.ACTIVE,
                     sizeBytes = Files.size(path),
                     fileHash = hash,
                     caption = cleanCaption,

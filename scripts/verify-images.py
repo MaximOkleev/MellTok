@@ -11,6 +11,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--hardened", action="store_true", help="Apply the optional resource and filesystem restrictions")
+    parser.add_argument("--openapi", action="store_true", help="Save the disposable API schema under build/")
     parser.add_argument("--build", action="store_true", help="Build :verify images from source first")
     args = parser.parse_args()
     os.chdir(ROOT)
@@ -34,12 +36,19 @@ def main():
     for key in ("POSTGRES_PASSWORD", "JWT_SECRET", "IMPORT_TOKEN", "ADMIN_PASSWORD"):
         env["SMOKE_" + key] = secrets.token_hex(32)
 
-    def compose(*args, **kwargs):
+    def compose(*command, **kwargs):
         return subprocess.run(["docker", "compose", "-p", project, "-f", "docker-compose.smoke.yml",
-                               "-f", "docker-compose.verify.yml", *args], env=env, check=True, **kwargs)
+                               "-f", "docker-compose.verify.yml",
+                               *(["-f", "docker-compose.hardening.yml"] if args.hardened else []),
+                               *command], env=env, check=True, **kwargs)
 
     try:
         compose("up", "-d", "--wait", "--no-build", "backend")
+        if args.openapi:
+            data = compose("exec", "-T", "backend", "wget", "-qO-", "http://127.0.0.1:8080/api-docs",
+                           stdout=subprocess.PIPE).stdout
+            (ROOT / "build").mkdir(exist_ok=True)
+            (ROOT / "build/openapi-verify.json").write_bytes(data)
         for mode in ("import", "feed", "interests", "analytics", "sessions", "exposure", "capacity"):
             compose("run", "--rm", "--no-deps", "-T", "telegram-importer", "python", "-B", "-", mode,
                     input=(ROOT / "scripts/smoke-catalog.py").read_bytes())

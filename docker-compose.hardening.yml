@@ -1,0 +1,34 @@
+# Optional overlay. No host ports, no changes to account settings.
+services:
+  backend:
+    environment:
+      APP_QUARANTINE_UPLOADS: "true"
+    mem_limit: 2g
+    cpus: 2
+    pids_limit: 384
+    read_only: true
+    cap_drop: [ALL]
+    tmpfs:
+      - /tmp:size=640m,nosuid,nodev
+  video-search:
+    image: melltok-video-search
+    read_only: true
+    cap_drop: [ALL]
+    pids_limit: 384
+    tmpfs:
+      - /tmp:size=256m,nosuid,nodev
+  telegram-importer:
+    mem_limit: 3g
+    cpus: 2
+    pids_limit: 384
+    read_only: true
+    cap_drop: [ALL]
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+    tmpfs:
+      - /tmp:size=640m,nosuid,nodev
+  web:
+    image: melltok-web
+    mem_limit: 256m
+    cpus: 1
+    pids_limit: 128
