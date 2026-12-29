@@ -12,17 +12,23 @@ ROOT = Path(__file__).resolve().parents[1]
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--hardened", action="store_true", help="Apply the optional resource and filesystem restrictions")
+    parser.add_argument("--av-database", type=Path, help="Prepared ClamAV signatures for hardened mode")
     parser.add_argument("--openapi", action="store_true", help="Save the disposable API schema under build/")
     parser.add_argument("--build", action="store_true", help="Build :verify images from source first")
     args = parser.parse_args()
     os.chdir(ROOT)
     for test in ("test_label_catalog.py", "test_recovery.py"):
         subprocess.run([sys.executable, "-B", "scripts/" + test], check=True)
+    if args.hardened and (args.av_database is None or not args.av_database.is_dir()):
+        raise SystemExit("Hardened verification requires --av-database")
     if args.build:
         revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
         for service in ("backend", "telegram-importer", "video-search"):
             subprocess.run(["docker", "build", "--label", f"org.opencontainers.image.revision={revision}",
                             "-t", f"melltok-{service}:verify", service], check=True)
+        if args.hardened:
+            subprocess.run(["docker", "build", "-f", "telegram-importer/Dockerfile.check", "-t",
+                            "melltok-upload-check:verify", "telegram-importer"], check=True)
     for service, command in (
         ("telegram-importer", ["-m", "compileall", "-q", "."]),
         ("telegram-importer", ["-m", "unittest", "discover", "-s", "tests", "-v"]),
@@ -33,7 +39,9 @@ def main():
 
     project = "melltok_verify_" + secrets.token_hex(8)
     env = os.environ.copy()
-    env["UPLOAD_CHECK_IMAGE"] = "melltok-telegram-importer:verify"
+    env["UPLOAD_CHECK_IMAGE"] = "melltok-upload-check:verify"
+    if args.hardened:
+        env["UPLOAD_AV_DATABASE_DIR"] = str(args.av_database.resolve())
     for key in ("POSTGRES_PASSWORD", "JWT_SECRET", "IMPORT_TOKEN", "ADMIN_PASSWORD"):
         env["SMOKE_" + key] = secrets.token_hex(32)
 

@@ -80,7 +80,12 @@ class VideoMapperService(
             aiError = video.aiError.takeIf { context.admin },
             categorySource = video.categorySource.name,
             tagsSource = video.tagsSource.name,
-            createdAt = video.createdAt
+            createdAt = video.createdAt,
+            uploadReview = video.uploadReview.takeIf { context.admin },
+            uploadApprovedAt = video.uploadApprovedAt.takeIf { context.admin },
+            similarVideoId = video.similarVideoId.takeIf { context.admin },
+            uploadWidth = video.uploadWidth.takeIf { context.admin },
+            uploadHeight = video.uploadHeight.takeIf { context.admin }
         )
     }
 }

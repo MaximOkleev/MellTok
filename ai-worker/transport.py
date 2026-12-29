@@ -64,9 +64,11 @@ def validate(job, prior=None):
                 or not re.fullmatch("[a-f0-9]{64}", ticket["sha256"])
                 or any(type(ticket[k]) is not int or ticket[k] <= 0 for k in ("videoId", "attempt"))
                 or type(job["sizeBytes"]) is not int or not 0 < job["sizeBytes"] <= MAX_BYTES
-                or job["operation"] not in ("ANALYZE", "REPROCESS")):
+                or job["operation"] not in ("ANALYZE", "REPROCESS")
+                or type(job.get("reviewRequired", False)) is not bool):
             raise ValueError()
-        if prior and any(job[k] != prior[k] for k in ("ticket", "operation", "sizeBytes")):
+        if prior and (any(job[k] != prior[k] for k in ("ticket", "operation", "sizeBytes"))
+                      or job.get("reviewRequired", False) != prior.get("reviewRequired", False)):
             raise Lost("Назначение изменилось")
         seconds = (expiry - datetime.now(timezone.utc)).total_seconds()
         if seconds <= 0:
@@ -85,7 +87,7 @@ class Client:
     def send(self, operation, payload, destination=None, size=0, *, model_available=None):
         headers = {"Content-Type": "application/json", "Authorization": "Worker " + self.token}
         if operation == "check" and model_available is not None:
-            headers.update({"X-Worker-Version": "1.2.0", "X-Model-Available": str(model_available).lower()})
+            headers.update({"X-Worker-Version": "1.3.0", "X-Model-Available": str(model_available).lower()})
         for attempt in range(5):
             delay = 2 ** attempt
             connection = connect(self.target, 65 if destination else 10)

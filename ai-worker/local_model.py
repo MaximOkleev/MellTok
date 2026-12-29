@@ -1,9 +1,10 @@
 """Local-only Ollama adapter. No importer configuration or shared storage."""
+import base64
 import json
 import re
 import subprocess
 
-from topic_inference import CHOICES, PROMPT, ModelError, analyze_file, montage
+from topic_inference import CHOICES, PROMPT, REVIEW_CHOICES, REVIEW_PROMPT, ModelError, analyze_file, montage
 from transport import NETWORK, WorkerError, connect, endpoint, read_json
 
 
@@ -63,6 +64,21 @@ class Ollama:
         if match:
             duration = int(match[1]) * 3600 + int(match[2]) * 60 + float(match[3])
         return montage(path, duration, self.ffmpeg, restricted=True)
+
+    def review(self, path):
+        choices = REVIEW_CHOICES
+        try:
+            image = base64.b64encode(self.frames(path, 0)).decode()
+            result = self.request("generate", {
+                "model": self.name, "images": [image], "stream": False,
+                "prompt": REVIEW_PROMPT,
+                "format": {"type": "string", "enum": list(choices)},
+                "options": {"temperature": 0, "num_predict": 20, "num_ctx": 2048, "num_thread": 2},
+            })
+            label = json.loads(result["response"])
+            return label if label in choices else "UNCERTAIN"
+        except (ModelError, OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+            return "UNCERTAIN"
 
     def analyze(self, path, ticket):
         prediction = analyze_file(path, None, ticket["videoId"], None, self.health, self.frames, self.generate)

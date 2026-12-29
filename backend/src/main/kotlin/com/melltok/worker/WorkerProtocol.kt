@@ -27,7 +27,7 @@ data class Ticket(val jobId: String, val attempt: Int, val videoId: Long, val sh
             sha256.matches(Regex("[0-9a-f]{64}")) && attempt > 0 && videoId > 0)
     }
 }
-data class Assignment(val ticket: Ticket, val leaseUntil: Instant, val operation: String, val sizeBytes: Long)
+data class Assignment(val ticket: Ticket, val leaseUntil: Instant, val operation: String, val sizeBytes: Long, val reviewRequired: Boolean = false)
 data class Receipt(val status: String)
 class EmptyRequest
 data class Failure(val ticket: Ticket, val error: String) {
@@ -38,14 +38,17 @@ data class Failure(val ticket: Ticket, val error: String) {
     }
 }
 data class Completion(val ticket: Ticket, val result: String, val modelVersion: String,
-                      val confidence: Double, val category: String, val tags: List<String?>) {
+                      val confidence: Double, val category: String, val tags: List<String?>,
+                      @get:com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                      val contentReview: String? = null) {
     fun metadata(): VideoAiResult {
         require(modelVersion.matches(Regex("[a-zA-Z0-9._:/-]{1,96}")) && confidence in 0.0..1.0 &&
             category in MetadataNormalizer.categories &&
             result == (if (category == "Другое") "UNKNOWN" else "READY") &&
             (result != "READY" || confidence >= 0.45) &&
             tags.size <= 8 && tags.all { it != null && it.matches(Regex("[\\p{L}\\p{N}][\\p{L}\\p{N} _-]{0,29}")) })
-        return VideoAiResult(ticket.videoId, category, tags.joinToString(", "), confidence, null, null, null, result)
+        require(contentReview == null || contentReview in com.melltok.service.reviewCodes)
+        return VideoAiResult(ticket.videoId, category, tags.joinToString(", "), confidence, null, null, null, result, contentReview = contentReview)
     }
 }
 

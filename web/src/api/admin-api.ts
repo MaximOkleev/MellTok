@@ -119,6 +119,12 @@ export function updateVideoStatus(sessionKey: string, videoId: number, status: s
   })
 }
 
+export function approveManualUpload(sessionKey: string, id: number, acceptWarnings: boolean): Promise<VideoDto> {
+  return apiClient.request<VideoDto>('POST', `/api/admin/videos/${id}/upload-approval`, {
+    sessionKey, body: { reviewed: true, acceptWarnings }
+  })
+}
+
 export function deleteVideo(sessionKey: string, videoId: number): Promise<{ status?: string }> {
   return apiClient.request<{ status?: string }>('DELETE', `/api/admin/videos/${videoId}`, { sessionKey })
 }

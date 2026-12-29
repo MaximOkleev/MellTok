@@ -176,6 +176,29 @@ class WorkerIntegrationTest @Autowired constructor(
     }
 
     @Test
+    fun contentReviewIsAdvisoryAndLeaseBound() {
+        videos.saveAndFlush(videos.findById(videoId).get().apply {
+            status = VideoStatus.QUARANTINED
+            uploadReview = "PENDING"
+            uploadWidth = 160
+            uploadHeight = 240
+            visualSignature = "0".repeat(90)
+        })
+        val assignment = json.readTree(call("claim"))
+        assertTrue(assignment["reviewRequired"].asBoolean())
+        val ticket = assignment["ticket"].toString()
+        val dto = complete(ticket).dropLast(1) + ",\"contentReview\":\"VIOLENCE\"}"
+        call("complete", dto.replace("VIOLENCE", "UNRECOGNIZED"), 400)
+        call("complete", dto, 409, "Worker $other.$key")
+        assertEquals("APPLIED", json.readTree(call("complete", dto))["status"].asText())
+        assertEquals("ALREADY_APPLIED", json.readTree(call("complete", dto))["status"].asText())
+        val video = videos.findById(videoId).get()
+        assertEquals("VIOLENCE", video.uploadReview)
+        assertEquals(VideoStatus.QUARANTINED, video.status)
+        assertNull(video.uploadApprovedAt)
+    }
+
+    @Test
     fun replacedMediaAndManualEdits() {
         val ticket = claim()
         val video = videos.findById(videoId).get()

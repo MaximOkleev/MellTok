@@ -29,6 +29,11 @@ interface CategoryStatsProjection {
     val likes: Long
 }
 
+interface VisualCandidate {
+    val id: Long
+    val visualSignature: String
+}
+
 interface VideoStorageProjection {
     val id: Long
     val storedFileName: String
@@ -52,6 +57,9 @@ interface VideoRepository : JpaRepository<Video, Long>, JpaSpecificationExecutor
 
     @Query(value = "select id from videos where $UNPROCESSED_AI order by id for update", nativeQuery = true)
     fun lockUnprocessedIds(): List<Long>
+
+    @Query("select v.id as id, v.visualSignature as visualSignature from Video v where v.visualSignature is not null and v.status <> com.melltok.model.VideoStatus.DELETED and abs(v.durationSec - :seconds) <= 2 order by v.id")
+    fun visualCandidates(@Param("seconds") seconds: Int): List<VisualCandidate>
 
     fun findByTelegramMessageId(telegramMessageId: Long): Video?
     fun existsByTelegramMessageId(telegramMessageId: Long): Boolean

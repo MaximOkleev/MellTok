@@ -141,7 +141,7 @@ assert state()["paused"]
 """)
         worker("run")
         panel("""
-assert state()["waiting"] == 3 and state()["workerVersion"] == "1.2.0"
+assert state()["waiting"] == 3 and state()["workerVersion"] == "1.3.0"
 assert state()["modelAvailable"] is True
 pause("false")
 """)

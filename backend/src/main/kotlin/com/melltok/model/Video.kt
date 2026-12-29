@@ -84,6 +84,13 @@ class Video(
     @Column(nullable = false)
     var tagsSource: MetadataSource = MetadataSource.IMPORT,
 
+    @Column(length = 24) var uploadReview: String? = null,
+    var uploadApprovedAt: Instant? = null,
+    @Column(length = 90) var visualSignature: String? = null,
+    var similarVideoId: Long? = null,
+    var uploadWidth: Int? = null,
+    var uploadHeight: Int? = null,
+
     var aiConfidence: Double? = null,
 
     @Enumerated(EnumType.STRING)

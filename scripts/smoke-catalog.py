@@ -194,7 +194,7 @@ async def check_capacity():
     assert available > len(original)
 
     def upload():
-        return admin.post(BASE + "admin/videos/upload", timeout=20,
+        return admin.post(BASE + "admin/videos/upload", timeout=360,
                           files={"file": ("sample.mp4", original + b"test", "video/mp4")})
 
     async def download(file):
@@ -218,7 +218,7 @@ async def check_capacity():
     assert storage.status(common.VIDEO_DIR, quota, floor)["reservedBytes"] == 0
     if "hardened" in sys.argv:
         before = set(common.VIDEO_DIR.glob("upload_*"))
-        broken = admin.post(BASE + "admin/videos/upload", timeout=20,
+        broken = admin.post(BASE + "admin/videos/upload", timeout=360,
                             files={"file": ("bad.mp4", original[:32], "video/mp4")})
         assert broken.status_code in (400, 422), broken.status_code
         assert set(common.VIDEO_DIR.glob("upload_*")) == before

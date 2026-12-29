@@ -82,6 +82,14 @@ class AdminVideoController(
         @RequestParam(required = false) tags: String?
     ): VideoDto = videoManagement.upload(file, caption, category, tags, authService.requireAdmin(authorization))
 
+    @Operation(summary = "Подтвердить просмотр и публикацию ручной загрузки", operationId = "approveManualUpload")
+    @PostMapping("/{id}/upload-approval")
+    fun approveUpload(
+        @PathVariable id: Long,
+        @RequestHeader("Authorization", required = false) authorization: String?,
+        @Valid @RequestBody request: ApproveUploadRequest
+    ): VideoDto = videoManagement.approveUpload(id, request, authService.requireAdmin(authorization))
+
     @Operation(summary = "Повторно обработать видео", operationId = "reprocessVideo")
     @PostMapping("/{id}/reprocess")
     @ResponseStatus(HttpStatus.ACCEPTED)

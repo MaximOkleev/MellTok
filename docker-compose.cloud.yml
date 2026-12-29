@@ -26,8 +26,7 @@ services:
     extends:
       file: docker-compose.hardening.yml
       service: upload-check
-    image: ${CLOUD_IMPORTER_IMAGE:-melltok-cloud-importer}
-    build: ./telegram-importer
+    image: ${CLOUD_UPLOAD_CHECK_IMAGE:-melltok-cloud-upload-check}
 
   backend:
     <<: *secure

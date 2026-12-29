@@ -16,7 +16,8 @@ data class VideoAiTarget(
     val previewFileName: String?,
     val thumbnailSheetFileName: String?,
     val fileHash: String? = null,
-    val sizeBytes: Long? = null
+    val sizeBytes: Long? = null,
+    val reviewRequired: Boolean = false
 )
 
 data class VideoAiResult(
@@ -28,7 +29,8 @@ data class VideoAiResult(
     val thumbnailSheetFileName: String?,
     val durationSec: Int?,
     val aiStatus: String? = null,
-    val aiError: String? = null
+    val aiError: String? = null,
+    val contentReview: String? = null
 )
 
 internal fun analysisStatus(status: String?, error: String?, category: String?): VideoAiStatus = when {
@@ -67,7 +69,8 @@ class VideoAiStateService(
                 previewFileName = it.previewFileName,
                 thumbnailSheetFileName = it.thumbnailSheetFileName,
                 fileHash = it.fileHash,
-                sizeBytes = it.sizeBytes
+                sizeBytes = it.sizeBytes,
+                reviewRequired = it.uploadReview != null && it.uploadApprovedAt == null
             )
         }
     }
@@ -102,6 +105,8 @@ class VideoAiStateService(
                     }
                 }
             }
+            if (video.uploadReview != null && video.uploadApprovedAt == null && result.contentReview in reviewCodes)
+                video.uploadReview = result.contentReview
             // Media regeneration is independent of the model's availability.
             result.previewFileName?.takeIf { it.isNotBlank() }?.let {
                 files.resolveExisting(it)
@@ -111,7 +116,7 @@ class VideoAiStateService(
                 files.resolveExisting(it)
                 video.thumbnailSheetFileName = it
             }
-            result.durationSec?.takeIf { it > 0 }?.let { video.durationSec = it }
+            result.durationSec?.takeIf { it > 0 && video.uploadReview == null }?.let { video.durationSec = it }
             video.updatedAt = Instant.now()
             if (video.aiStatus == VideoAiStatus.READY) updated++
         }

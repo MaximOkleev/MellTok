@@ -59,6 +59,9 @@ def process(client, model, job, path):
             client.send("download", ticket, path, job["sizeBytes"])
             lease.check()
             operation, payload = model.analyze(path, ticket)
+            if operation == "complete" and job.get("reviewRequired", False):
+                lease.check()
+                payload["contentReview"] = model.review(path)
         # Reconfirm identity and version after sleep, network delays or long inference.
         validate(client.send("status", ticket), job)
         receipt = client.send(operation, payload)

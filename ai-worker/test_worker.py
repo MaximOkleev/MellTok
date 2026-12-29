@@ -50,12 +50,22 @@ class WorkerTests(unittest.TestCase):
         wire.getresponse.side_effect = [online, paused]
         self.client.send("check", {}, model_available=False)
         headers = wire.request.call_args.args[-1]
-        self.assertEqual(headers["X-Worker-Version"], "1.2.0")
+        self.assertEqual(headers["X-Worker-Version"], "1.3.0")
         self.assertEqual(headers["X-Model-Available"], "false")
         model = Mock()
         self.assertEqual(worker.drain(self.client, model, self.root, threading.Event()), 0)
         model.analyze.assert_not_called()
         self.assertEqual(wire.request.call_count, 2)
+
+    def test_content_review_is_advisory_and_fails_uncertain(self):
+        model = Ollama("http://127.0.0.1", "moondream", "ffmpeg")
+        with patch.object(model, "frames", return_value=b"synthetic"), patch.object(model, "request") as ask:
+            ask.return_value = {"response": '"VIOLENCE"'}
+            self.assertEqual("VIOLENCE", model.review(self.path))
+            ask.return_value = {"response": '"unexpected"'}
+            self.assertEqual("UNCERTAIN", model.review(self.path))
+            ask.return_value = {"response": "malformed"}
+            self.assertEqual("UNCERTAIN", model.review(self.path))
 
     def test_connections(self):
         for url in ["http://example.org", "https://a:b@example.org", "https://a/?key=x", "https://a/api"]:

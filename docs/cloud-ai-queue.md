@@ -26,7 +26,7 @@
 - `backend/gradlew.bat test --offline --no-daemon --tests '*VideoAiJobIntegrationTest' --tests '*VideoAiWorkerModeTest'` — локальные целевые тесты на H2.
 - `python -B scripts/test-postgres.py` — полностью временный PostgreSQL: конкурентные claims, повторы, heartbeat, протухшая аренда, освобождение, дедупликация, частичный успех и ограничение дальнейших попыток, защита ручных меток, удалённых и заменённых файлов. Дополнительный тест строит синтетическую V23 в случайной отдельной схеме и затем мигрирует до V24; marker MELLTOK_DISPOSABLE_POSTGRES устанавливается только тестовым скриптом.
 - `npm test && npm run build` — клиент и сценарий ожидания без ложной ошибки.
-- `scripts/verify-cloud.py --expired-lease` — повтор исходного smoke, явно проверяет очередь и просроченную аренду после рестарта backend. Используются только временные тестовые тома.
+- `scripts/verify-cloud.py --expired-lease --av-database PATH_TO_PREPARED_SIGNATURES` — повтор исходного smoke, явно проверяет очередь и просроченную аренду после рестарта backend. Используются только временные тестовые тома.
 
 Внешнее соединение ноутбука, реальные ключи, HTTP claim/heartbeat/download/complete, проверка SHA-256 в канале передачи и реальная тяжёлая обработка не включены, поскольку относятся к следующим этапам.
 

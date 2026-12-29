@@ -86,8 +86,20 @@ data class VideoDto(
     val matchSource: String? = null,
     @get:JsonInclude(JsonInclude.Include.NON_NULL)
     @field:Schema(description = "Почему видео попало в рекомендации", nullable = true, example = "Вы выбрали эту тему")
-    val recommendationReason: String? = null
+    val recommendationReason: String? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val uploadReview: String? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val uploadApprovedAt: Instant? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val similarVideoId: Long? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val uploadWidth: Int? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val uploadHeight: Int? = null
 )
+
+data class ApproveUploadRequest(val reviewed: Boolean = false, val acceptWarnings: Boolean = false)
 
 data class ImportVideoRequest(
     val telegramMessageId: Long?,

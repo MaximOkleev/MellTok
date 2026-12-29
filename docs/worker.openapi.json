@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "MellTok private worker",
-    "version": "1.2.0",
+    "version": "1.3.0",
     "description": "Private transport only. READY requires confidence >= 0.45 and a named category. UNKNOWN requires Другое."
   },
   "security": [
@@ -402,7 +402,8 @@
           "ticket",
           "leaseUntil",
           "operation",
-          "sizeBytes"
+          "sizeBytes",
+          "reviewRequired"
         ],
         "properties": {
           "ticket": {
@@ -424,6 +425,9 @@
             "minimum": 1,
             "format": "int64",
             "maximum": 524288000
+          },
+          "reviewRequired": {
+            "type": "boolean"
           }
         }
       },
@@ -481,6 +485,15 @@
               "type": "string",
               "pattern": "^[\\p{L}\\p{N}][\\p{L}\\p{N} _-]{0,29}$"
             }
+          },
+          "contentReview": {
+            "enum": [
+              "CLEAR",
+              "SENSITIVE",
+              "VIOLENCE",
+              "UNCERTAIN"
+            ],
+            "type": "string"
           }
         }
       },

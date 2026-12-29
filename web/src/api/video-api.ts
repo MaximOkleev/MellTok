@@ -30,6 +30,11 @@ export type VideoDto = {
   aiConfidence?: number | null
   aiStatus?: 'PENDING' | 'RUNNING' | 'READY' | 'UNKNOWN' | 'FAILED' | null
   aiError?: string | null
+  uploadReview?: 'PENDING' | 'CLEAR' | 'SENSITIVE' | 'VIOLENCE' | 'UNCERTAIN' | null
+  uploadApprovedAt?: string | null
+  similarVideoId?: number | null
+  uploadWidth?: number | null
+  uploadHeight?: number | null
   categorySource?: string
   tagsSource?: string
   maxProgressSec?: number | null

@@ -23,8 +23,12 @@ def main():
     parser.add_argument("--backend-image", default="melltok-cloud-backend")
     parser.add_argument("--web-image", default="melltok-cloud-web")
     parser.add_argument("--importer-image", default="melltok-cloud-importer")
+    parser.add_argument("--upload-check-image", default="melltok-cloud-upload-check")
+    parser.add_argument("--av-database", type=Path, required=True, help="Prepared disposable ClamAV signatures")
     parser.add_argument("--expired-lease", action="store_true", help="Exercise V24 persisted lease recovery on restart")
     args = parser.parse_args()
+    if not args.av_database.is_dir():
+        raise SystemExit("Prepare a ClamAV signatures directory first")
     project = "melltok_cloud_test_" + secrets.token_hex(8)
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -40,7 +44,8 @@ def main():
                CLOUD_IMPORTER_URL="", CLOUD_SEARCH_VISION_URL="", TELEGRAM_API_ID="", TELEGRAM_API_HASH="",
                TELEGRAM_CHAT="", AUTO_IMPORT_ENABLED="false", MIN_FREE_STORAGE_BYTES="0", MAX_STORAGE_BYTES="0",
                CLOUD_BACKEND_IMAGE=args.backend_image, CLOUD_WEB_IMAGE=args.web_image,
-               CLOUD_IMPORTER_IMAGE=args.importer_image)
+               CLOUD_IMPORTER_IMAGE=args.importer_image, CLOUD_UPLOAD_CHECK_IMAGE=args.upload_check_image,
+               UPLOAD_AV_DATABASE_DIR=str(args.av_database.resolve()))
 
     with tempfile.TemporaryDirectory() as tmp:
         dotenv = Path(tmp) / "empty.env"
@@ -59,7 +64,7 @@ def main():
             client.trust_env = False
             client.headers["X-MellTok-Request"] = "1"
             def api(method, path, **kwargs):
-                response = client.request(method, origin + "/api/" + path, timeout=60, **kwargs)
+                response = client.request(method, origin + "/api/" + path, timeout=360, **kwargs)
                 response.raise_for_status()
                 return response
             page = client.get(origin, timeout=15)
@@ -76,7 +81,25 @@ def main():
                            data={"caption": "cloud smoke synthetic"}).json()
             assert uploaded["status"] == "QUARANTINED", uploaded["status"]
             vid = uploaded["id"]
-            api("PATCH", f"admin/videos/{vid}/status", json={"status": "ACTIVE"})
+            assert uploaded["uploadReview"] == "PENDING" and uploaded["uploadWidth"] == 160
+            blocked = client.patch(origin + f"/api/admin/videos/{vid}/status", json={"status": "ACTIVE"}, timeout=30)
+            assert blocked.status_code == 409, blocked.status_code
+            assert client.get(origin + f"/api/videos/{vid}/file", timeout=30).status_code == 404
+            blocked = client.patch(origin + "/api/admin/videos/bulk-meta", json={"ids": [vid], "status": "ACTIVE"}, timeout=30)
+            assert blocked.status_code == 409
+            rejected = client.post(origin + "/api/admin/videos/upload", files={"file": ("bad.mp4", raw[:32], "video/mp4")}, timeout=360)
+            assert rejected.status_code == 400
+            duplicate = client.post(origin + "/api/admin/videos/upload", files={"file": ("duplicate.mp4", raw, "video/mp4")}, timeout=360)
+            assert duplicate.status_code == 409
+            alternate = compose("exec", "-T", "upload-check", "ffmpeg", "-v", "error", "-f", "lavfi",
+                                "-i", "testsrc2=size=160x240:rate=12:duration=2", "-an",
+                                "-c:v", "libx264", "-threads", "1", "-crf", "35",
+                                "-movflags", "frag_keyframe+empty_moov", "-f", "mp4", "pipe:1",
+                                stdout=subprocess.PIPE).stdout
+            similar = api("POST", "admin/videos/upload", files={"file": ("alternate.mp4", alternate, "video/mp4")}).json()
+            assert similar["status"] == "QUARANTINED" and similar["similarVideoId"] == vid, similar
+            approved = api("POST", f"admin/videos/{vid}/upload-approval", json={"reviewed": True, "acceptWarnings": True}).json()
+            assert approved["status"] == "ACTIVE" and approved["uploadReview"] == "UNCERTAIN"
             for feed in ("videos/latest", "videos/feed"):
                 assert vid in [v["id"] for v in api("GET", feed).json()]
             found = api("GET", "videos/search", params={"q": "cloud smoke synthetic"}).json()

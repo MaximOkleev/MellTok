@@ -16,12 +16,20 @@ async function check(browser, width, height) {
   const job = {id:'synthetic-1',status:'QUEUED',videoIds:Array.from({length:105},(_,i)=>i+1),updated:0,videos:[]}
   const video = {id:1,caption:'Synthetic',durationSec:10,status:'ACTIVE',processingStatus:'READY',
     views:0,likes:0,createdAt:'2026-01-01T00:00:00Z'}
+  let reviewed = false
+  const review = {...video,id:2,status:'QUARANTINED',uploadReview:'PENDING',similarVideoId:1}
   await page.route('**/*', route => {
     const req = route.request()
     const {pathname:p,searchParams:q} = new URL(req.url())
     const json = (body,status=200) => route.fulfill({status,json:body})
     if (p === '/api/auth/me') return json({id:9,username:'tester',role:'ADMIN',expiresAt:Math.floor(Date.now()/1000)+3600})
-    if (p === '/api/admin/videos') return json({items:[video,{...video,id:2}],total:105,page:0,size:50,hasMore:true})
+    if (p === '/api/admin/videos') return json({items:[video,review],total:105,page:0,size:50,hasMore:true})
+    if (p === '/api/admin/videos/2/media-access') return json({...review,url:'/api/admin/media/2/file?grant=synthetic'})
+    if (p === '/api/admin/videos/2/upload-approval') {
+      assert.deepEqual(req.postDataJSON(), {reviewed:true,acceptWarnings:true})
+      reviewed = true
+      return json({...review,status:'ACTIVE',uploadReview:'UNCERTAIN',uploadApprovedAt:'2026-01-01T00:00:00Z'})
+    }
     if (p === '/api/admin/ai/status') return json({totalVideos:254,unknown:14,available:false,clipReady:false})
     if (p === '/api/admin/ai/queue') {
       if (req.method() === 'GET') return json(queue)
@@ -91,8 +99,19 @@ async function check(browser, width, height) {
     await button('Анализ выбранных (2)').click()
     await page.locator('.analysis-controls').getByText(/Тема определена — 2\./).waitFor()
     assert.deepEqual(selections,[[1],[1,2]])
+    await button('Редактор').click()
+    await button('Проверить загрузку #2').click()
+    await text('Ручная проверка видео #2')
+    await page.getByText('Возможный визуальный дубль видео #1.').waitFor()
+    page.once('dialog', d=>d.dismiss())
+    await button('Просмотрено: одобрить публикацию').click()
+    assert.equal(reviewed,false)
+    page.once('dialog', d=>d.accept())
+    await button('Просмотрено: одобрить публикацию').click()
+    await page.getByText('Видео одобрено и опубликовано.',{exact:true}).waitFor()
+    assert.equal(reviewed,true)
     assert.deepEqual(errors,[])
-    console.log('PASS',width,'queue, reload, pause, heartbeat, completion, retry, current and selected')
+    console.log('PASS',width,'queue, reload, pause, heartbeat, completion, retry, selected and manual approval')
   } catch (error) {
     console.error((await page.locator('body').innerText()).slice(0,800), errors)
     throw error

@@ -46,7 +46,8 @@ class WorkerQueue(
     }
 
     private fun assignment(job: VideoAiJob, ticket: Ticket, size: Long) =
-        Assignment(ticket, job.leaseUntil ?: stale(), if (job.reprocess) "REPROCESS" else "ANALYZE", size)
+        Assignment(ticket, job.leaseUntil ?: stale(), if (job.reprocess) "REPROCESS" else "ANALYZE", size,
+            videos.findById(ticket.videoId).orElseThrow { ConflictException("Video not found") }.uploadReview != null)
 
     private fun locked(worker: String, ticket: Ticket): VideoAiJob {
         val job = jobs.lockById(ticket.jobId) ?: stale()

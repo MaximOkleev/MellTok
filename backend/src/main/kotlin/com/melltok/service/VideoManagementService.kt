@@ -33,7 +33,8 @@ class VideoManagementService(
     private val files: VideoFileService,
     @org.springframework.beans.factory.annotation.Value("\${app.quarantine-uploads:false}")
     private val quarantineUploads: Boolean = false,
-    private val entityManager: jakarta.persistence.EntityManager? = null
+    private val entityManager: jakarta.persistence.EntityManager? = null,
+    private val aiJobs: VideoAiJobService? = null
 ) {
     private fun record(actor: Long, video: Video, action: AccountAction) {
         entityManager?.persist(AccountAudit(actorId = actor, targetId = requireNotNull(video.id), action = action))
@@ -58,9 +59,10 @@ class VideoManagementService(
 
     @Transactional
     fun updateStatus(videoId: Long, statusName: String, user: User): VideoDto {
-        val video = videos.requireVideo(videoId)
+        val video = videos.lockAllByIdIn(listOf(videoId)).singleOrNull() ?: throw NotFoundException("Video not found")
         val status = parseStatus(statusName)
         if (status == VideoStatus.DELETED) throw ValidationException("Use the delete endpoint for permanent deletion")
+        if (status == VideoStatus.ACTIVE) video.requireUploadApproval()
         video.status = status
         record(user.id, video, AccountAction.valueOf("VIDEO_" + status.name))
         video.updatedAt = Instant.now()
@@ -101,6 +103,7 @@ class VideoManagementService(
                 video.tags = tags.take(8).joinToString(", ").ifBlank { null }
                 video.tagsSource = MetadataSource.MANUAL
             }
+            if (nextStatus == VideoStatus.ACTIVE) video.requireUploadApproval()
             if (nextStatus != null) video.status = nextStatus
             if (actor != null) record(actor, video, nextStatus?.let { AccountAction.valueOf("VIDEO_" + it.name) }
                 ?: AccountAction.VIDEO_EDIT)
@@ -166,7 +169,7 @@ class VideoManagementService(
         val cleanCategory = MetadataNormalizer.category(category, strict = !category.isNullOrBlank())
         val cleanTags = MetadataNormalizer.tags(tags)
         validateVideoUpload(file)
-        val (fileName, path) = files.store(file)
+        val (fileName, path, inspection) = files.store(file)
         try {
             // Also covers commit-time failures, which occur after this method returns.
             if (TransactionSynchronizationManager.isSynchronizationActive()) {
@@ -177,6 +180,10 @@ class VideoManagementService(
                 })
             }
             val hash = files.sha256(path)
+            if (inspection != null && hash != inspection.hash) throw UploadRejected("SCAN_FAILED")
+            val similarId = inspection?.let { scan ->
+                videos.visualCandidates(scan.seconds).firstOrNull { scan.similar(it.visualSignature) }?.id
+            }
             videos.findByFileHash(hash)?.let {
                 Files.deleteIfExists(path)
                 throw ConflictException("This video file already exists")
@@ -185,7 +192,13 @@ class VideoManagementService(
                 Video(
                     storedFileName = fileName,
                     originalFileName = file.originalFilename?.take(255),
-                    status = if (quarantineUploads) VideoStatus.QUARANTINED else VideoStatus.ACTIVE,
+                    status = if (quarantineUploads || inspection != null) VideoStatus.QUARANTINED else VideoStatus.ACTIVE,
+                    uploadReview = inspection?.let { "PENDING" },
+                    visualSignature = inspection?.signature,
+                    similarVideoId = similarId,
+                    uploadWidth = inspection?.width,
+                    uploadHeight = inspection?.height,
+                    durationSec = inspection?.seconds,
                     sizeBytes = Files.size(path),
                     fileHash = hash,
                     caption = cleanCaption,
@@ -197,6 +210,7 @@ class VideoManagementService(
                 )
             )
             record(user.id, video, AccountAction.VIDEO_UPLOAD)
+            if (inspection != null) aiJobs?.enqueue(listOf(requireNotNull(video.id)), false, user)
             return mapper.toDto(video, user)
         } catch (error: Exception) {
             try {
@@ -206,6 +220,25 @@ class VideoManagementService(
             }
             throw error
         }
+    }
+
+    @Transactional
+    fun approveUpload(videoId: Long, request: ApproveUploadRequest, user: User): VideoDto {
+        if (!request.reviewed) throw ValidationException("Manual review confirmation required")
+        val video = videos.lockAllByIdIn(listOf(videoId)).singleOrNull() ?: throw NotFoundException("Video not found")
+        if (video.status != VideoStatus.QUARANTINED || video.uploadReview == null ||
+            video.visualSignature == null || video.processingStatus != VideoProcessingStatus.READY)
+            throw ConflictException("Video is not awaiting manual upload review")
+        if ((video.uploadReview != "CLEAR" || video.similarVideoId != null) && !request.acceptWarnings)
+            throw ConflictException("Review warnings must be acknowledged")
+        val path = files.resolveExisting(video.storedFileName)
+        if (files.sha256(path) != video.fileHash) throw UploadRejected("SCAN_FAILED")
+        if (video.uploadReview == "PENDING") video.uploadReview = "UNCERTAIN"
+        video.uploadApprovedAt = Instant.now()
+        video.status = VideoStatus.ACTIVE
+        video.updatedAt = Instant.now()
+        record(user.id, video, AccountAction.VIDEO_ACTIVE)
+        return mapper.toDto(videos.save(video), user)
     }
 
     @Transactional

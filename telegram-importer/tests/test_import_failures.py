@@ -71,6 +71,26 @@ class AnalysisTests(unittest.TestCase):
             self.assertIsNone(metadata.get("aiStatus"))
             self.assertIsNone(metadata.get("aiError"))
 
+    def test_upload_review_never_uses_remote_model_proxy_or_redirect(self):
+        with patch.object(analysis, "OLLAMA_URL", "https://external.invalid"), patch.object(analysis.requests, "Session") as session:
+            self.assertEqual("UNCERTAIN", analysis.review_media(Path("video.mp4"), 2))
+            session.assert_not_called()
+        with patch.object(analysis, "OLLAMA_URL", "http://host.docker.internal:11434"), \
+                patch.object(analysis, "OLLAMA_MODEL", "local"), patch.object(analysis, "montage", return_value=b"frames"), \
+                patch.object(analysis.requests, "Session") as session:
+            wire = session.return_value.__enter__.return_value
+            wire.get.return_value.status_code = 200
+            wire.get.return_value.json.return_value = {"models": [{"name": "local:latest"}]}
+            wire.post.return_value.status_code = 200
+            wire.post.return_value.json.return_value = {"response": '"SENSITIVE"'}
+            self.assertEqual("SENSITIVE", analysis.review_media(Path("video.mp4"), 2))
+            self.assertFalse(wire.trust_env)
+            self.assertFalse(wire.post.call_args.kwargs["allow_redirects"])
+            wire.post.reset_mock()
+            wire.get.return_value.json.return_value = {"models": [{"name": "local:latest", "remote_model": "cloud"}]}
+            self.assertEqual("UNCERTAIN", analysis.review_media(Path("video.mp4"), 2))
+            wire.post.assert_not_called()
+
     def test_disabled_ollama_does_not_open_network_connection(self):
         with patch.object(analysis, "OLLAMA_URL", ""), patch.object(analysis.requests, "get") as get:
             self.assertFalse(analysis.model_health()["available"])

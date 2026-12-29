@@ -11,7 +11,7 @@ import requests
 from prometheus_client import Counter, Histogram
 from telethon.tl.types import MessageMediaDocument
 
-from analysis import analyze
+from analysis import analyze, review_media
 from storage import DownloadSink, StoragePaused, locked, reserve, status as storage_status
 from common import (
     BACKEND_URL,
@@ -178,6 +178,7 @@ def analyze_existing_items(items: list[dict], reprocess: bool = False):
             "previewFileName": preview_name,
             "thumbnailSheetFileName": thumbnail_sheet_name,
             "durationSec": duration,
+            **({"contentReview": review_media(video_path, duration)} if item.get("reviewRequired") is True else {}),
         })
     return {"status": "done", "analyzed": len(result), "videos": result}
 

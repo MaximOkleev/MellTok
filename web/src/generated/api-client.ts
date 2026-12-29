@@ -78,6 +78,11 @@ export interface VideoDto {
   "matchTimeSec"?: number | null
   "matchSource"?: "frame" | "speech" | "both"
   "recommendationReason"?: string | null
+  "uploadReview"?: string
+  "uploadApprovedAt"?: string
+  "similarVideoId"?: number
+  "uploadWidth"?: number
+  "uploadHeight"?: number
 }
 
 export interface ImportRunReportRequest {
@@ -149,6 +154,11 @@ export interface FactorSetup {
 export interface ChangePasswordRequest {
   "oldPassword": string
   "newPassword": string
+}
+
+export interface ApproveUploadRequest {
+  "reviewed": boolean
+  "acceptWarnings": boolean
 }
 
 export interface VideoAiJobDto {
@@ -719,6 +729,10 @@ export class ApiClient {
 
   async changePassword(args: { body: ChangePasswordRequest } = {} as { body: ChangePasswordRequest }, options: RequestOptions = {}): Promise<AuthResponse> {
     return this.request<AuthResponse>("POST", buildUrl("/api/auth/change-password", {}), { ...options, body: args.body })
+  }
+
+  async approveManualUpload(args: { path: { "id": number }; body: ApproveUploadRequest } = {} as { path: { "id": number }; body: ApproveUploadRequest }, options: RequestOptions = {}): Promise<VideoDto> {
+    return this.request<VideoDto>("POST", buildUrl("/api/admin/videos/{id}/upload-approval", args), { ...options, body: args.body })
   }
 
   async reprocessVideo(args: { path: { "id": number } } = {} as { path: { "id": number } }, options: RequestOptions = {}): Promise<VideoAiJobDto> {
