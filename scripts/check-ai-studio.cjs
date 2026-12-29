@@ -14,7 +14,7 @@ async function check(browser, width, height) {
   const queue = {unprocessed:105, ready:127, unknown:14, modelFailures:3, fileFailures:2, otherFailures:0,
     waiting:0,running:0,retryable:3,paused:false,online:false,batchDone:0,batchTotal:0}
   const job = {id:'synthetic-1',status:'QUEUED',videoIds:Array.from({length:105},(_,i)=>i+1),updated:0,videos:[]}
-  const video = {id:1,caption:'Synthetic',durationSec:10,status:'ACTIVE',processingStatus:'READY',
+  const video = {id:1,url:'/api/videos/1/file',previewUrl:null,telegramMessageId:null,caption:'Synthetic',durationSec:10,status:'ACTIVE',processingStatus:'READY',
     views:0,likes:0,createdAt:'2026-01-01T00:00:00Z'}
   let reviewed = false
   const review = {...video,id:2,status:'QUARANTINED',uploadReview:'PENDING',similarVideoId:1}
@@ -54,6 +54,7 @@ async function check(browser, width, height) {
       if (p.endsWith('retry-failed')) queue.retryable=0
       return json([job],202)
     }
+    if (p.startsWith('/api/videos/')) return json([])
     if (p.startsWith('/api/')) return json({})
     const file = p === '/admin/ai' ? 'index.html' : p.slice(1)
     if (!/^(assets\/[\w.-]+|[\w.-]+)$/.test(file)) return route.abort()
@@ -110,6 +111,12 @@ async function check(browser, width, height) {
     await button('Просмотрено: одобрить публикацию').click()
     await page.getByText('Видео одобрено и опубликовано.',{exact:true}).waitFor()
     assert.equal(reviewed,true)
+    await button('К просмотру').click()
+    await page.locator('.sidebar').waitFor({state:'attached'})
+    assert.equal(await page.locator('.sidebar button[title="Управление"]').count(), 0)
+    await button('Меню профиля').click()
+    await page.locator('.account-menu button').filter({hasText:'Контент-центр'}).click()
+    await page.waitForURL('**/admin')
     assert.deepEqual(errors,[])
     console.log('PASS',width,'queue, reload, pause, heartbeat, completion, retry, selected and manual approval')
   } catch (error) {

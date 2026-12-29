@@ -172,7 +172,6 @@ export function Shell({ auth,mode,filters,setFilters,shorts,canSwitch,navigate,t
           <button title="Без сети" onClick={()=>location.assign('/offline.html')}><MonitorPlay/><span>Без сети</span></button>
           <button title="Установить MellTok" className="install-link" onClick={()=>{setDrawer(false);install()}}><Download/><span>Установить MellTok</span></button>
           <button title="Оформление" aria-label="Оформление" onClick={()=>{setDrawer(false);appearance()}}><Palette/><span>Оформление</span></button>
-          {auth?.role==='ADMIN' && <button onClick={()=>go('/admin')} title="Управление"><Shield/><span>Управление</span></button>}
           <button title="Горячие клавиши" onClick={()=>{setDrawer(false);shortcuts()}}><Keyboard/><span>Горячие клавиши</span></button>
           <a title="Лицензии" aria-label="Лицензии" href="/licenses/notices.txt" target="_blank" rel="noopener noreferrer"><FileText/><span>Лицензии</span></a>
         </div>
