@@ -173,7 +173,7 @@ export function Shell({ auth,mode,filters,setFilters,shorts,canSwitch,navigate,t
           <button title="Установить MellTok" className="install-link" onClick={()=>{setDrawer(false);install()}}><Download/><span>Установить MellTok</span></button>
           <button title="Оформление" aria-label="Оформление" onClick={()=>{setDrawer(false);appearance()}}><Palette/><span>Оформление</span></button>
           <button title="Горячие клавиши" onClick={()=>{setDrawer(false);shortcuts()}}><Keyboard/><span>Горячие клавиши</span></button>
-          <a title="Лицензии" aria-label="Лицензии" href="/licenses/notices.txt" target="_blank" rel="noopener noreferrer"><FileText/><span>Лицензии</span></a>
+          <a title="Лицензии" aria-label="Лицензии" href="/licenses/notices.html" target="_blank" rel="noopener noreferrer"><FileText/><span>Лицензии</span></a>
         </div>
        </div>
       </aside>

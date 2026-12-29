@@ -2,9 +2,10 @@ import { defineConfig } from 'vite'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import react from '@vitejs/plugin-react'
-import { notices } from './scripts/notices.mjs'
+import { notices, noticesPage } from './scripts/notices.mjs'
 
 const fileName = 'licenses/notices.txt'
+const pageName = 'licenses/notices.html'
 
 export default defineConfig({
   plugins: [react(), {
@@ -14,9 +15,14 @@ export default defineConfig({
         res.setHeader('Content-Type', 'text/plain; charset=utf-8')
         res.end(notices())
       })
+      server.middlewares.use('/' + pageName, (_req, res) => {
+        res.setHeader('Content-Type', 'text/html; charset=utf-8')
+        res.end(noticesPage())
+      })
     },
     generateBundle() {
       this.emitFile({ type: 'asset', fileName, source: notices() })
+      this.emitFile({ type: 'asset', fileName: pageName, source: noticesPage() })
     },
     writeBundle({ dir }) {
       if (!dir) throw new Error('Missing build directory')
