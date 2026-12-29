@@ -27,7 +27,7 @@ class VideoImpression(
     var surface: String = "feed",
 
     @Column(name = "shown_at", nullable = false)
-    var shownAt: Instant = Instant.now(),
+    var shownAt: Instant = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS),
 
     @Column(name = "algorithm_version", length = 24)
     var algorithmVersion: String? = null,

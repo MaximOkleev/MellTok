@@ -33,9 +33,31 @@ test('manual upload capacity errors include a way to retry', () => {
 })
 const { interestTopics, quickCategories, normalizeInterests } = await loadSource('studio/categories.ts')
 const formatUrl = await moduleUrl('studio/format.ts')
-const { waitForAiJob, analysisResult, combineAnalysisJobs } = await loadSource('studio/jobs.ts', source => source
+const { queueTitle, requiresConfirmation, waitForAiJob, analysisResult, combineAnalysisJobs, aiJobProgress, isTerminalAiJob } = await loadSource('studio/jobs.ts', source => source
   .replace("'./format'", JSON.stringify(formatUrl))
   .replace("import { getVideoAiJob } from '../api/admin-api'", "const getVideoAiJob = () => { throw Error('unexpected poll') }"))
+
+test('queue distinguishes waiting, pause, running and completion without counting only READY', () => {
+  const saved = { waiting: 105, running: 0, batchTotal: 105, paused: false }
+  assert.equal(queueTitle(saved), 'Ожидает исполнителя')
+  assert.equal(queueTitle({ ...saved, paused: true }), 'Очередь на паузе')
+  assert.equal(queueTitle({ ...saved, running: 1 }), 'Идёт анализ')
+  assert.match(queueTitle({ ...saved, running: 1, paused: true }), /после/)
+  assert.equal(queueTitle({ ...saved, waiting: 0 }), 'Обработка завершена')
+  assert.equal(requiresConfirmation(1), false)
+  assert.equal(requiresConfirmation(19), false)
+  assert.equal(requiresConfirmation(20), true)
+})
+
+test('a queued job stays pending without becoming an error on the client', async () => {
+  const job = {id: '12345678-abcdef', status: 'QUEUED', updated: 1, videos: []}
+  const notices = []
+  const result = await waitForAiJob('session', job, () => true, value => notices.push(aiJobProgress(value)), 0)
+  assert.equal(result, job)
+  assert.equal(isTerminalAiJob(result), false)
+  assert.match(notices[0], /Ожидает исполнителя.*тем определено: 1/)
+  assert.match(aiJobProgress({...job, status: 'PROCESSING'}), /Обработка в процессе/)
+})
 
 test('catalog retry combines outcomes even when a later job fails', () => {
   const combined = combineAnalysisJobs([

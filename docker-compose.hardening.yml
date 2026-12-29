@@ -18,7 +18,10 @@ services:
     tmpfs:
       - /tmp:size=640m,nosuid,nodev
   upload-check:
-    image: ${UPLOAD_CHECK_IMAGE:-melltok-telegram-importer}
+    image: ${UPLOAD_CHECK_IMAGE:-melltok-upload-check}
+    build:
+      context: ./telegram-importer
+      dockerfile: Dockerfile.check
     command: ["python", "-B", "upload_check.py"]
     network_mode: none
     read_only: true
@@ -26,12 +29,15 @@ services:
     cap_drop: [ALL]
     cap_add: [SETUID, SETGID]
     security_opt: ["no-new-privileges:true"]
-    mem_limit: 512m
+    mem_limit: 2g
     cpus: 1
     pids_limit: 64
+    tmpfs:
+      - /tmp:size=128m,nosuid,nodev
     volumes:
       - incoming:/incoming:ro
       - verdicts:/verdicts
+      - ${UPLOAD_AV_DATABASE_DIR:-./storage/av-signatures}:/var/lib/clamav:ro
   video-search:
     image: melltok-video-search
     read_only: true

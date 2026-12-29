@@ -21,8 +21,10 @@ def valid(path, digest):
         return file_digest(stream, "sha256").hexdigest() == digest
 
 
-def prepare(folder=Path("/models")):
+def prepare(folder=Path("/models"), *, with_vision=True):
     for name, (url, digest) in FILES.items():
+        if name == "vision.onnx" and not with_vision:
+            continue
         path = folder / name
         if valid(path, digest):
             continue

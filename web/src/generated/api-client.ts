@@ -22,6 +22,7 @@ export interface ImportVideoRequest {
   "originalFileName"?: string
   "sourceChatId"?: string
   "sourceMessageUrl"?: string
+  "sourceAuthor"?: string
   "sizeBytes"?: number
   "durationSec"?: number
   "caption"?: string
@@ -78,6 +79,13 @@ export interface VideoDto {
   "matchTimeSec"?: number | null
   "matchSource"?: "frame" | "speech" | "both"
   "recommendationReason"?: string | null
+  "uploadReview"?: string
+  "uploadApprovedAt"?: string
+  "similarVideoId"?: number
+  "uploadWidth"?: number
+  "uploadHeight"?: number
+  "sourceAuthor"?: string
+  "publicationRights"?: string
 }
 
 export interface ImportRunReportRequest {
@@ -151,6 +159,13 @@ export interface ChangePasswordRequest {
   "newPassword": string
 }
 
+export interface ApproveUploadRequest {
+  "reviewed": boolean
+  "acceptWarnings": boolean
+  "publicationAuthorized": boolean
+  "sourceAuthor"?: string
+}
+
 export interface VideoAiJobDto {
   "id": string
   "status": string
@@ -222,6 +237,7 @@ export interface VideoPageDto {
   "totalPages": number
   "first": boolean
   "last": boolean
+  "searchCoverage"?: "METADATA" | "EXTENDED" | "PARTIAL" | "UNAVAILABLE"
 }
 
 export interface LibraryPage {
@@ -509,6 +525,26 @@ export interface AdminAiStatusDto {
   "running": number
 }
 
+export interface AdminAiQueueDto {
+  "paused": boolean
+  "unprocessed": number
+  "waiting": number
+  "running": number
+  "ready": number
+  "unknown": number
+  "modelFailures": number
+  "fileFailures": number
+  "otherFailures": number
+  "retryable": number
+  "batchTotal": number
+  "batchDone": number
+  "lastError"?: string | null
+  "lastSeenAt"?: string | null
+  "online": boolean
+  "workerVersion"?: string | null
+  "modelAvailable"?: boolean | null
+}
+
 export type RequestOptions = {
   sessionKey?: string
   signal?: AbortSignal
@@ -605,6 +641,14 @@ export class ApiClient {
     return this.request<number>("PUT", buildUrl("/api/me/collections/watch-later/videos/{videoId}", args), { ...options })
   }
 
+  async getAiQueue(args: Record<string, never> = {} as Record<string, never>, options: RequestOptions = {}): Promise<AdminAiQueueDto> {
+    return this.request<AdminAiQueueDto>("GET", buildUrl("/api/admin/ai/queue", {}), { ...options })
+  }
+
+  async setAiQueuePaused(args: { query?: { "paused": boolean } } = {} as { query?: { "paused": boolean } }, options: RequestOptions = {}): Promise<void> {
+    return this.request<void>("PUT", buildUrl("/api/admin/ai/queue", args), { ...options })
+  }
+
   async importVideo(args: { body: ImportVideoRequest } = {} as { body: ImportVideoRequest }, options: RequestOptions = {}): Promise<ImportVideoResponse> {
     return this.request<ImportVideoResponse>("POST", buildUrl("/internal", {}), { ...options, body: args.body })
   }
@@ -693,6 +737,10 @@ export class ApiClient {
     return this.request<AuthResponse>("POST", buildUrl("/api/auth/change-password", {}), { ...options, body: args.body })
   }
 
+  async approveManualUpload(args: { path: { "id": number }; body: ApproveUploadRequest } = {} as { path: { "id": number }; body: ApproveUploadRequest }, options: RequestOptions = {}): Promise<VideoDto> {
+    return this.request<VideoDto>("POST", buildUrl("/api/admin/videos/{id}/upload-approval", args), { ...options, body: args.body })
+  }
+
   async reprocessVideo(args: { path: { "id": number } } = {} as { path: { "id": number } }, options: RequestOptions = {}): Promise<VideoAiJobDto> {
     return this.request<VideoAiJobDto>("POST", buildUrl("/api/admin/videos/{id}/reprocess", args), { ...options })
   }
@@ -711,6 +759,10 @@ export class ApiClient {
 
   async analyzeVideosWithAi(args: { body: AiAnalyzeVideosRequest } = {} as { body: AiAnalyzeVideosRequest }, options: RequestOptions = {}): Promise<VideoAiJobDto> {
     return this.request<VideoAiJobDto>("POST", buildUrl("/api/admin/videos/ai-analyze", {}), { ...options, body: args.body })
+  }
+
+  async enqueueUnprocessed(args: Record<string, never> = {} as Record<string, never>, options: RequestOptions = {}): Promise<Array<VideoAiJobDto>> {
+    return this.request<Array<VideoAiJobDto>>("POST", buildUrl("/api/admin/videos/ai-analyze/unprocessed", {}), { ...options })
   }
 
   async retryAiFailures(args: Record<string, never> = {} as Record<string, never>, options: RequestOptions = {}): Promise<Array<VideoAiJobDto>> {
@@ -773,7 +825,7 @@ export class ApiClient {
     return this.request<Array<VideoDto>>("GET", buildUrl("/api/videos/tag", args), { ...options })
   }
 
-  async searchVideos(args: { query?: { "q"?: string; "category"?: string; "tag"?: string; "sort"?: string; "strict"?: boolean; "page"?: number; "size"?: number } } = {} as { query?: { "q"?: string; "category"?: string; "tag"?: string; "sort"?: string; "strict"?: boolean; "page"?: number; "size"?: number } }, options: RequestOptions = {}): Promise<VideoPageDto> {
+  async searchVideos(args: { query?: { "q"?: string; "category"?: string; "tag"?: string; "sort"?: string; "strict"?: boolean; "metadataOnly"?: boolean; "page"?: number; "size"?: number } } = {} as { query?: { "q"?: string; "category"?: string; "tag"?: string; "sort"?: string; "strict"?: boolean; "metadataOnly"?: boolean; "page"?: number; "size"?: number } }, options: RequestOptions = {}): Promise<VideoPageDto> {
     return this.request<VideoPageDto>("GET", buildUrl("/api/videos/search", args), { ...options })
   }
 

@@ -19,10 +19,11 @@ class ReportModerationService(
     @Transactional
     fun restoreVideo(reportId: Long, resolution: String?): Map<String, Any> {
         val report = reports.findById(reportId).orElseThrow { NotFoundException("Report not found") }
-        val video = videos.findById(report.videoId).orElseThrow { NotFoundException("Video not found") }
+        val video = videos.lockAllByIdIn(listOf(report.videoId)).singleOrNull() ?: throw NotFoundException("Video not found")
         if (video.status == VideoStatus.DELETED) throw ConflictException("Deleted video cannot be restored")
         if (video.processingStatus != VideoProcessingStatus.READY) throw ConflictException("Video is not ready for the feed")
 
+        video.requireUploadApproval()
         val now = Instant.now()
         val message = resolution?.trim()?.takeIf { it.isNotBlank() } ?: "Видео возвращено в ленту"
         val openReports = reports.findAllByVideoIdAndStatus(report.videoId, VideoReportStatus.OPEN)

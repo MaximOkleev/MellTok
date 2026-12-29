@@ -35,6 +35,7 @@ class VideoAiJob(
     var reprocess: Boolean = false,
 
     var requestedBy: Long? = null,
+    @Column(length = 36) var batchId: String? = null,
 
     @Column(name = "active_key", length = 64)
     var activeKey: String? = null,
@@ -56,5 +57,10 @@ class VideoAiJob(
 
     var startedAt: Instant? = null,
     var completedAt: Instant? = null,
-    var leaseUntil: Instant? = null
+    var leaseUntil: Instant? = null,
+
+    @Column(length = 64) var workerId: String? = null,
+    @Column(length = 64) var lastCompletedWorker: String? = null,
+    var lastCompletedAttempt: Int? = null,
+    @Column(length = 64) var lastResultDigest: String? = null
 )

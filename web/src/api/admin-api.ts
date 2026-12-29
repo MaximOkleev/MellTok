@@ -49,6 +49,20 @@ export function getAdminStats<T>(sessionKey: string): Promise<T> {
   return apiClient.request<T>('GET', '/api/admin/stats', { sessionKey })
 }
 
+export type AiQueue = import('../generated/api-client').AdminAiQueueDto
+
+export function getAiQueue(sessionKey: string, signal: AbortSignal) {
+  return apiClient.getAiQueue({}, { sessionKey, signal })
+}
+
+export function setAiQueuePaused(sessionKey: string, paused: boolean) {
+  return apiClient.setAiQueuePaused({ query: { paused } }, { sessionKey })
+}
+
+export function enqueueUnprocessed<T>(sessionKey: string) {
+  return apiClient.request<T[]>('POST', '/api/admin/videos/ai-analyze/unprocessed', { sessionKey })
+}
+
 export type AiDiagnostics = {
   model: string
   available: boolean
@@ -102,6 +116,12 @@ export function updateVideoStatus(sessionKey: string, videoId: number, status: s
   return apiClient.request<VideoDto>('PATCH', `/api/admin/videos/${videoId}/status`, {
     sessionKey,
     body: { status }
+  })
+}
+
+export function approveManualUpload(sessionKey: string, id: number, acceptWarnings: boolean, sourceAuthor?: string): Promise<VideoDto> {
+  return apiClient.request<VideoDto>('POST', `/api/admin/videos/${id}/upload-approval`, {
+    sessionKey, body: { reviewed: true, acceptWarnings, publicationAuthorized: true, sourceAuthor }
   })
 }
 

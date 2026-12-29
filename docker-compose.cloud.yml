@@ -1,0 +1,206 @@
+name: melltok-cloud
+
+x-secure: &secure
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+
+services:
+  postgres:
+    <<: *secure
+    image: postgres:16-alpine
+    networks: [database]
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-melltok}
+      POSTGRES_USER: ${POSTGRES_USER:-melltok}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-melltok} -d ${POSTGRES_DB:-melltok}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  upload-check:
+    extends:
+      file: docker-compose.hardening.yml
+      service: upload-check
+    image: ${CLOUD_UPLOAD_CHECK_IMAGE:-melltok-cloud-upload-check}
+
+  backend:
+    <<: *secure
+    build: ./backend
+    image: ${CLOUD_BACKEND_IMAGE:-melltok-cloud-backend}
+    networks: [default, database, media, monitoring]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      upload-check:
+        condition: service_started
+    environment:
+      APP_ISOLATED_DECODE: "true"
+      APP_QUARANTINE_UPLOADS: "true"
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-melltok}
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-melltok}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET:?Set a random JWT_SECRET of at least 32 characters}
+      IMPORT_TOKEN: ${IMPORT_TOKEN:?Set a random IMPORT_TOKEN of at least 24 characters}
+      AI_LOCAL_WORKER_ENABLED: "false"
+      IMPORT_STRICT_MEDIA: "true"
+      AI_REMOTE_LEASE_SECONDS: "${AI_REMOTE_LEASE_SECONDS:-90}"
+      AI_REMOTE_MAX_FAILURES: "${AI_REMOTE_MAX_FAILURES:-3}"
+      IMPORTER_URL: "${CLOUD_IMPORTER_URL:-}"
+      SEARCH_VISION_URL: "${CLOUD_SEARCH_VISION_URL:-}"
+      SEARCH_VISION_MODE: "${CLOUD_SEARCH_MODE:-metadata}"
+      SEARCH_TOKEN: "${CLOUD_SEARCH_TOKEN:-}"
+      OLLAMA_URL: ""
+      VIDEO_DIR: /videos
+      APP_COOKIE_SECURE: "${COOKIE_SECURE:-false}"
+      FRONTEND_ORIGIN: "${FRONTEND_ORIGIN:-http://localhost:5173,http://127.0.0.1:5173}"
+      APP_BASE_URL: "${APP_BASE_URL:-http://localhost:5173}"
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      MAX_STORAGE_BYTES: ${MAX_STORAGE_BYTES:-0}
+      MIN_FREE_STORAGE_BYTES: ${MIN_FREE_STORAGE_BYTES:-5368709120}
+      MAX_UPLOAD_SIZE: ${MAX_UPLOAD_SIZE:-500MB}
+      JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=65"
+    volumes:
+      - incoming:/incoming
+      - verdicts:/verdicts
+      - media_data:/videos
+      - maintenance_data:/maintenance:ro
+    mem_limit: 1536m
+    cpus: 2
+    pids_limit: 384
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/actuator/health | grep -q UP"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+
+  web:
+    <<: *secure
+    build: ./web
+    image: ${CLOUD_WEB_IMAGE:-melltok-cloud-web}
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${CLOUD_WEB_PORT:-5173}:80"
+    mem_limit: 128m
+    cpus: 1
+
+  telegram-importer:
+    <<: *secure
+    profiles: [importer]
+    build: ./telegram-importer
+    image: ${CLOUD_IMPORTER_IMAGE:-melltok-cloud-importer}
+    networks: [media, monitoring]
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      TELEGRAM_API_ID: "${TELEGRAM_API_ID:-}"
+      TELEGRAM_API_HASH: "${TELEGRAM_API_HASH:-}"
+      TELEGRAM_CHAT: "${TELEGRAM_CHAT:-}"
+      IMPORT_TOKEN: ${IMPORT_TOKEN:?Set a random IMPORT_TOKEN}
+      BACKEND_URL: http://backend:8080
+      SEARCH_VISION_URL: ""
+      OLLAMA_URL: ""
+      IMPORT_AI_ENABLED: "false"
+      IMPORT_STRICT_MEDIA: "true"
+      VIDEO_DIR: /videos
+      SESSION_DIR: /app/sessions
+      DATA_DIR: /app/data
+      IMPORT_LIMIT_PER_RUN: ${IMPORT_LIMIT_PER_RUN:-500}
+      IMPORT_STOP_AFTER_IMPORTED_HITS: ${IMPORT_STOP_AFTER_IMPORTED_HITS:-80}
+      MAX_VIDEO_SIZE_MB: ${MAX_VIDEO_SIZE_MB:-500}
+      MAX_STORAGE_BYTES: ${MAX_STORAGE_BYTES:-0}
+      MIN_FREE_STORAGE_BYTES: ${MIN_FREE_STORAGE_BYTES:-5368709120}
+      AUTO_IMPORT_ENABLED: "${AUTO_IMPORT_ENABLED:-false}"
+      AUTO_IMPORT_INTERVAL_SECONDS: ${AUTO_IMPORT_INTERVAL_SECONDS:-3600}
+    volumes:
+      - media_data:/videos
+      - importer_sessions:/app/sessions
+      - importer_data:/app/data
+    mem_limit: 768m
+    cpus: 1
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8090/health',timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+
+  video-search:
+    <<: *secure
+    profiles: [search]
+    build: ./video-search
+    image: ${CLOUD_SEARCH_IMAGE:-melltok-cloud-video-search}
+    networks: [media]
+    environment:
+      IMPORT_TOKEN: "${CLOUD_SEARCH_TOKEN:-}"
+      SEARCH_ENABLE_EVIDENCE: "${CLOUD_SEARCH_ENABLE_EVIDENCE:-false}"
+      SEARCH_INDEX_MODE: "${CLOUD_SEARCH_INDEX_MODE:-full}"
+    volumes:
+      - media_data:/videos:ro
+      - search_models:/models
+      - search_index:/index
+    cpus: 2
+    mem_limit: "${CLOUD_SEARCH_MEM_LIMIT:-3g}"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8091/health',timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 120s
+
+  prometheus:
+    <<: *secure
+    profiles: [monitoring]
+    image: prom/prometheus:v2.55.1
+    networks: [monitoring]
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=7d"]
+    volumes:
+      - ./ops/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    mem_limit: 256m
+
+  grafana:
+    <<: *secure
+    profiles: [monitoring]
+    image: grafana/grafana:11.3.1
+    networks: [monitoring]
+    depends_on: [prometheus]
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-}
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        test -n "$$GF_SECURITY_ADMIN_PASSWORD" || { echo "Set GRAFANA_ADMIN_PASSWORD"; exit 1; }
+        exec /run.sh
+    volumes:
+      - grafana_data:/var/lib/grafana
+    mem_limit: 256m
+
+networks:
+  database:
+    internal: true
+  media: {}
+  monitoring: {}
+
+volumes:
+  incoming:
+  verdicts:
+  postgres_data:
+  media_data:
+  maintenance_data:
+  importer_sessions:
+  importer_data:
+  search_models:
+  search_index:
+  prometheus_data:
+  grafana_data:

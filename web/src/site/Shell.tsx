@@ -84,7 +84,7 @@ export function Shell({ auth,mode,filters,setFilters,shorts,canSwitch,navigate,t
     <header className="topbar">
       <div className="logo-area">
         <button className="icon-btn menu-trigger" onClick={()=>setDrawer(!drawer)} aria-expanded={drawer} aria-label="Меню">{drawer?<X/>:<Menu/>}</button>
-        <a className="wordmark" href="/" onClick={e=>{e.preventDefault(); go('/')}}><img src="/mell.svg" alt=""/>MellTok</a>
+        <a className="wordmark" href="/" onClick={e=>{e.preventDefault(); go('/')}}><img src="/mell-192.png" alt=""/>MellTok</a>
       </div>
       <div className="site-search popup-host">
         <form ref={search} className="search-box" role="search" onSubmit={e=>{e.preventDefault();go(searchPath(filters));input.current?.blur()}}>
@@ -172,9 +172,8 @@ export function Shell({ auth,mode,filters,setFilters,shorts,canSwitch,navigate,t
           <button title="Без сети" onClick={()=>location.assign('/offline.html')}><MonitorPlay/><span>Без сети</span></button>
           <button title="Установить MellTok" className="install-link" onClick={()=>{setDrawer(false);install()}}><Download/><span>Установить MellTok</span></button>
           <button title="Оформление" aria-label="Оформление" onClick={()=>{setDrawer(false);appearance()}}><Palette/><span>Оформление</span></button>
-          {auth?.role==='ADMIN' && <button onClick={()=>go('/admin')} title="Управление"><Shield/><span>Управление</span></button>}
           <button title="Горячие клавиши" onClick={()=>{setDrawer(false);shortcuts()}}><Keyboard/><span>Горячие клавиши</span></button>
-          <a title="Лицензии" aria-label="Лицензии" href="/licenses/notices.txt" target="_blank" rel="noopener noreferrer"><FileText/><span>Лицензии</span></a>
+          <a title="Лицензии" aria-label="Лицензии" href="/licenses/notices.html" target="_blank" rel="noopener noreferrer"><FileText/><span>Лицензии</span></a>
         </div>
        </div>
       </aside>

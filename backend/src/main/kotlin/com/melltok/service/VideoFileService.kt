@@ -19,10 +19,11 @@ class VideoFileService(
     @Value("\${app.video-dir:/videos}") videoDirectory: String,
     @Value("\${app.max-storage-bytes:0}") maxStorageBytes: Long,
     @Value("\${app.min-free-storage-bytes:0}") minFreeStorageBytes: Long = 0,
-    @Value("\${app.isolated-decode:false}") private val isolatedDecode: Boolean = false
+    @Value("\${app.isolated-decode:false}") val isolatedDecode: Boolean = false
 ) {
     val baseDir: Path = Path.of(videoDirectory).toAbsolutePath().normalize().also { Files.createDirectories(it) }
     internal val capacity = StorageCapacity(baseDir, maxStorageBytes, minFreeStorageBytes)
+    private val inspectionSlot = java.util.concurrent.Semaphore(1)
     private val trashDir = baseDir.resolve(".trash").also { Files.createDirectories(it) }
 
     fun resolveExisting(fileName: String): Path {
@@ -33,36 +34,92 @@ class VideoFileService(
 
     fun resolveOptional(fileName: String?): Path? = fileName?.let { runCatching { resolveExisting(it) }.getOrNull() }
 
-    fun store(file: MultipartFile): Pair<String, Path> {
+    fun store(file: MultipartFile): StoredUpload {
         if (file.isEmpty) throw ValidationException("Uploaded file is empty")
         val extension = file.originalFilename?.substringAfterLast('.', "mp4")
             ?.lowercase()?.takeIf { it in setOf("mp4", "mov", "mkv", "webm", "avi", "m4v") } ?: "mp4"
         val fileName = "upload_${UUID.randomUUID()}.$extension"
         val destination = safeResolve(fileName)
+        var inspection: UploadInspection? = null
         if (isolatedDecode) {
-            capacity.status().requireSpace(file.size)
+            if (file.size > 500L * 1024 * 1024) throw UploadRejected("SIZE_LIMIT")
+            if (!inspectionSlot.tryAcquire()) throw UploadRejected("SCAN_BUSY")
             val incoming = Path.of("/incoming", fileName)
             val partial = incoming.resolveSibling(".$fileName.part")
             val verdict = Path.of("/verdicts", fileName)
             try {
+                capacity.status().requireSpace(file.size)
                 file.inputStream.use { Files.copy(it, partial) }
                 Files.setPosixFilePermissions(partial, java.nio.file.attribute.PosixFilePermissions.fromString("r--r--r--"))
                 Files.move(partial, incoming, StandardCopyOption.ATOMIC_MOVE)
-                val deadline = System.nanoTime() + 180_000_000_000L
+                val deadline = System.nanoTime() + 330_000_000_000L
                 while (!Files.isRegularFile(verdict, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
-                    if (System.nanoTime() >= deadline) throw ValidationException("Video check timed out")
+                    if (System.nanoTime() >= deadline) throw UploadRejected("SCAN_FAILED")
                     Thread.sleep(150)
                 }
-                if (Files.size(verdict) != 2L || Files.readString(verdict) != "ok")
-                    throw ValidationException("Video could not be decoded")
+                if (Files.size(verdict) !in 1..256) throw UploadRejected("SCAN_FAILED")
+                inspection = UploadInspection.parse(Files.readString(verdict))
                 capacity.store(file.size, { Files.newInputStream(incoming) }, destination)
             } finally {
-                Files.deleteIfExists(partial)
-                Files.deleteIfExists(incoming)
-                Files.deleteIfExists(verdict)
+                try {
+                    Files.deleteIfExists(partial)
+                    Files.deleteIfExists(incoming)
+                    Files.deleteIfExists(verdict)
+                } finally { inspectionSlot.release() }
             }
         } else capacity.store(file.size, { file.inputStream }, destination)
-        return fileName to destination
+        return StoredUpload(fileName, destination, inspection)
+    }
+
+    fun inspectImported(path: Path, expectedHash: String): InspectedImport {
+        if (!isolatedDecode) throw UploadRejected("SCAN_FAILED")
+        val size = Files.size(path)
+        if (size !in 1..(500L * 1024 * 1024)) throw UploadRejected("SIZE_LIMIT")
+        val extension = path.fileName.toString().substringAfterLast('.').lowercase()
+        if (extension !in setOf("mp4", "mov", "mkv", "webm", "avi", "m4v")) throw UploadRejected("INVALID_MEDIA")
+        if (!inspectionSlot.tryAcquire()) throw UploadRejected("SCAN_BUSY")
+        val key = UUID.randomUUID().toString()
+        val name = "import_" + key + "." + extension
+        val incoming = Path.of("/incoming", name)
+        val partial = incoming.resolveSibling("." + name + ".part")
+        val verdict = Path.of("/verdicts", name)
+        val scannerPreview = verdict.resolveSibling(name + ".preview.jpg")
+        val scannerSheet = verdict.resolveSibling(name + ".thumbs.jpg")
+        val preview = "preview_import_" + key + ".jpg"
+        val sheet = "thumbs_import_" + key + ".jpg"
+        val generated = listOf(preview, sheet)
+        try {
+            // Reserve room for the temporary inspection copy as well as the media already present.
+            capacity.status().requireSpace(size)
+            Files.copy(path, partial)
+            Files.setPosixFilePermissions(partial, java.nio.file.attribute.PosixFilePermissions.fromString("r--r--r--"))
+            Files.move(partial, incoming, StandardCopyOption.ATOMIC_MOVE)
+            val deadline = System.nanoTime() + 420_000_000_000L
+            while (!Files.isRegularFile(verdict, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                if (System.nanoTime() >= deadline) throw UploadRejected("SCAN_FAILED")
+                Thread.sleep(150)
+            }
+            if (Files.size(verdict) !in 1..256) throw UploadRejected("SCAN_FAILED")
+            val inspection = UploadInspection.parse(Files.readString(verdict))
+            if (inspection.hash != expectedHash || sha256(path) != expectedHash) throw UploadRejected("SCAN_FAILED")
+            for ((source, target) in listOf(scannerPreview to preview, scannerSheet to sheet)) {
+                if (!Files.isRegularFile(source, java.nio.file.LinkOption.NOFOLLOW_LINKS) ||
+                    Files.size(source) !in 4..(2L * 1024 * 1024)) throw UploadRejected("SCAN_FAILED")
+                capacity.store(Files.size(source), { Files.newInputStream(source) }, safeResolve(target))
+            }
+            return InspectedImport(inspection, preview, sheet)
+        } catch (e: Exception) {
+            generated.forEach { runCatching { Files.deleteIfExists(safeResolve(it)) } }
+            throw e
+        } finally {
+            try {
+                listOf(partial, incoming, verdict, scannerPreview, scannerSheet).forEach { runCatching { Files.deleteIfExists(it) } }
+            } finally { inspectionSlot.release() }
+        }
+    }
+
+    fun cleanupImportedImages(names: Collection<String>) {
+        names.forEach { Files.deleteIfExists(safeResolve(it)) }
     }
 
     fun sha256(path: Path): String {
@@ -126,7 +183,24 @@ class VideoFileService(
                 .filter { Files.getLastModifiedTime(it).toInstant().isBefore(cutoff) }
                 .forEach { if (Files.deleteIfExists(it)) deleted++ }
         }
-        deleted
+        deleted + if (isolatedDecode) cleanupStaleScanInput(Path.of("/incoming"), cutoff) else 0
+    }
+
+    internal fun cleanupStaleScanInput(inbox: Path, cutoff: java.time.Instant): Int {
+        if (!Files.isDirectory(inbox, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return 0
+        val names = Regex("""(?:upload|import)_[a-f0-9-]{36}\.(?:mp4|mov|mkv|webm|avi|m4v)|\.(?:upload|import)_[a-f0-9-]{36}\.(?:mp4|mov|mkv|webm|avi|m4v)\.part""")
+        var count = 0
+        Files.list(inbox).use { entries ->
+            entries.filter { names.matches(it.fileName.toString()) }
+                .filter { Files.isRegularFile(it, java.nio.file.LinkOption.NOFOLLOW_LINKS) }
+                .forEach { path ->
+                    if (runCatching {
+                        Files.getLastModifiedTime(path, java.nio.file.LinkOption.NOFOLLOW_LINKS).toInstant().isBefore(cutoff) &&
+                            Files.deleteIfExists(path)
+                    }.getOrDefault(false)) count++
+                }
+        }
+        return count
     }
 
     private fun safeResolve(fileName: String): Path {

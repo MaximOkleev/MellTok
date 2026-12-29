@@ -50,7 +50,7 @@ export function createNavigation({
     selectedVideo, missing, videos, feedMode, filters, cursor, listRef, selectedVideoRef,
     playNextRef, selectVideo, loadVideoCollection, setVideos, setSelectedId, setMissing,
     searchTimerRef, feedAbortRef, resetPagination, setFeedMode, applyFilters, queueRef,
-    setCursor, loadHome, loadFeed, loadLatestVideos, loadPopular, loadFavorites,
+    setCursor, searchCoverage, setSearchCoverage, loadHome, loadFeed, loadLatestVideos, loadPopular, loadFavorites,
     loadHistory, loadContinueWatching
   } = feed
   const { flushCurrentVideo } = playback
@@ -68,7 +68,7 @@ export function createNavigation({
     const current=readRoute(new URL(location.href))
     const savedFilters = current.kind==='search' ? current.filters : feedMode==='search' ? filters : emptyFilters
     saved.set(key,{path,sessionKey:auth?.sessionKey,mode:feedMode,filters:savedFilters,videos,id:selectedVideo.id,
-      shorts:shortsMode,cursor,time:videoRef.current?.currentTime || 0,scroll:listRef.current?.scrollTop || 0,top:window.scrollY})
+      shorts:shortsMode,cursor,searchCoverage,time:videoRef.current?.currentTime || 0,scroll:listRef.current?.scrollTop || 0,top:window.scrollY})
     if(saved.size>12) saved.delete(saved.keys().next().value!)
     window.history.replaceState({...window.history.state,key},'',path)
   }
@@ -210,6 +210,7 @@ export function createNavigation({
         return {...current,matchTimeSec:item.matchTimeSec,matchSource:item.matchSource}
       }))
       setCursor(saved.cursor)
+      setSearchCoverage(saved.searchCoverage ?? null)
       setSelectedId(saved.id)
       pendingTime.current={id:saved.id,time:saved.time,play:saved.shorts}
       requestAnimationFrame(()=>{

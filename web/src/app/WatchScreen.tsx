@@ -55,7 +55,7 @@ export function WatchScreen({
   const {
     selectedVideo, videos, selectedIndex, hasNext, missing, loadingFeed, feedError, feedMode,
     pageTitle, filters, editSearch, localDurations, listRef, loadMore, loadMoreError,
-    cursor, loadingMore, moveSelection
+    cursor, loadingMore, moveSelection, searchCoverage
   } = feed
   const { showReportDialog, likeSelected, favoriteSelected, notInterestedSelected,
     removeSelectedFromHistory, openReport } = actions
@@ -68,7 +68,7 @@ export function WatchScreen({
   const stepper=useGlass('selection')
   const retry=()=>navigate(location.pathname+location.search,true)
   const emptyView=<div className="empty-feed">
-    <div className="empty-art"><img src="/mell.svg" alt=""/></div>
+    <div className="empty-art"><img src="/mell-192.png" alt=""/></div>
     <h2 aria-live="polite">{loadingFeed?'Загружаем видео…':missing?'Видео недоступно':feedError?'Не удалось загрузить видео':
       feedMode==='search'?'Ничего не найдено':feedMode==='favorites'?'В избранном пока пусто':
       feedMode==='collection'?'В коллекции пока нет доступных видео':feedMode==='history'?'История пуста':feedMode==='continue'?'Нет незавершённых видео':feedMode==='recommended'?'Вы посмотрели все рекомендации':'Здесь появятся видео'}</h2>
@@ -101,6 +101,7 @@ export function WatchScreen({
                 <AppleButton onClick={goForward} disabled={!hasNext} aria-label="Следующий ролик"><ChevronRight/></AppleButton>
               </div>}
             </div>
+            {feedMode==='search' && !loadingFeed && searchCoverage && <p className="search-coverage" role="status">{searchCoverage==='EXTENDED' ? 'Поиск по метаданным и кадрам доступен.' : searchCoverage==='PARTIAL' ? 'Расширенный индекс пока неполный: показаны доступные совпадения.' : searchCoverage==='UNAVAILABLE' ? 'Поиск по кадрам временно недоступен. Результаты по подписи, категории и тегам остаются доступны.' : 'Сейчас поиск по подписи, категории и тегам. Поиск по кадрам не включён для этого запроса.'} <button type="button" className="reset-link" onClick={()=>navigate(searchPath(filters),true)}>Обновить</button></p>}
             {shortsMode ? (
               <Shorts collect={collect} watchLater={watchLater} savingLater={savingLater}
                 busy={busy} shortsFullscreen={shortsFullscreen} shortsPausedByUser={shortsPausedByUser}

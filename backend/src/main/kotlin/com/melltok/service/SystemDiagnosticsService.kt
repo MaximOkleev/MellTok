@@ -37,8 +37,8 @@ class SystemDiagnosticsService(
             )
         registry.timer("database_query_seconds", "operation", "health_check")
             .record(System.nanoTime() - databaseStarted, TimeUnit.NANOSECONDS)
-        val importer = health("${importerUrl.trimEnd('/')}/health")
-        val ollama = health("${ollamaUrl.trimEnd('/')}/api/tags")
+        val importer = optionalHealth(importerUrl, "/health")
+        val ollama = optionalHealth(ollamaUrl, "/api/tags")
         val storage = storage()
         return SystemDiagnosticsDto(
             backup = maintenance("backup"),
@@ -66,6 +66,10 @@ class SystemDiagnosticsService(
             failure.ifBlank { null }, state.getProperty("details")?.ifBlank { null }).joinToString(" · ")
         DependencyHealthDto(status, message)
     }.getOrElse { DependencyHealthDto("UNKNOWN", "Нет отчёта. Проверьте расписание.") }
+
+    private fun optionalHealth(base: String, path: String): DependencyHealthDto =
+        if (base.isBlank()) DependencyHealthDto("DISABLED", "Не настроено в этом режиме")
+        else health(base.trimEnd('/') + path)
 
     private fun health(url: String): DependencyHealthDto = runCatching {
         restTemplate.getForEntity(url, String::class.java)
@@ -130,6 +134,7 @@ class SystemDiagnosticsService(
             ?: 0.0
 
     private fun importerMetricMeanSeconds(name: String): Double? {
+        if (importerUrl.isBlank()) return null
         val body = runCatching {
             restTemplate.getForObject("${importerUrl.trimEnd('/')}/metrics", String::class.java)
         }.getOrNull() ?: return null

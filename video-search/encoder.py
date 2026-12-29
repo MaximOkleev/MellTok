@@ -23,12 +23,12 @@ def unit(x):
 
 
 class Encoder:
-    def __init__(self, models=Path("/models")):
+    def __init__(self, models=Path("/models"), *, with_vision=True):
         self.text = session(models / "text.onnx", 2)
         self.tokenizer = Tokenizer.from_file(str(models / "tokenizer.json"))
         self.tokenizer.enable_truncation(max_length=128)
         self.projection = load_file(str(models / "dense.safetensors"))["linear.weight"]
-        self.vision = session(models / "vision.onnx", 4)
+        self.vision = session(models / "vision.onnx", 4) if with_vision else None
 
     @lru_cache(maxsize=128)
     def query(self, text):
@@ -40,6 +40,8 @@ class Encoder:
         return unit(hidden.mean(axis=0) @ self.projection.T)
 
     def frames(self, images):
+        if self.vision is None:
+            raise ValueError("Text-only encoder cannot index frames")
         pixels = np.stack([np.asarray(ImageOps.fit(image.convert("RGB"), (224, 224),
                                  method=Image.Resampling.BICUBIC)) for image in images]).astype(np.float32) / 255
         pixels -= np.array([0.48145466, 0.4578275, 0.40821073], dtype=np.float32)

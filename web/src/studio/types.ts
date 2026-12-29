@@ -132,6 +132,7 @@ export type SystemDiagnostics = {
 }
 
 export type AiJobResult = {
+  videoIds: number[]
   id: string
   status: string
   updated: number

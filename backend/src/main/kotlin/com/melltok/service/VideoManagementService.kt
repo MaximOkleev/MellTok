@@ -33,7 +33,10 @@ class VideoManagementService(
     private val files: VideoFileService,
     @org.springframework.beans.factory.annotation.Value("\${app.quarantine-uploads:false}")
     private val quarantineUploads: Boolean = false,
-    private val entityManager: jakarta.persistence.EntityManager? = null
+    private val entityManager: jakarta.persistence.EntityManager? = null,
+    private val aiJobs: VideoAiJobService? = null,
+    @org.springframework.beans.factory.annotation.Value("\${importer.strict-media:false}")
+    private val strictMedia: Boolean = false
 ) {
     private fun record(actor: Long, video: Video, action: AccountAction) {
         entityManager?.persist(AccountAudit(actorId = actor, targetId = requireNotNull(video.id), action = action))
@@ -58,9 +61,10 @@ class VideoManagementService(
 
     @Transactional
     fun updateStatus(videoId: Long, statusName: String, user: User): VideoDto {
-        val video = videos.requireVideo(videoId)
+        val video = videos.lockAllByIdIn(listOf(videoId)).singleOrNull() ?: throw NotFoundException("Video not found")
         val status = parseStatus(statusName)
         if (status == VideoStatus.DELETED) throw ValidationException("Use the delete endpoint for permanent deletion")
+        if (status == VideoStatus.ACTIVE) video.requireUploadApproval()
         video.status = status
         record(user.id, video, AccountAction.valueOf("VIDEO_" + status.name))
         video.updatedAt = Instant.now()
@@ -101,6 +105,7 @@ class VideoManagementService(
                 video.tags = tags.take(8).joinToString(", ").ifBlank { null }
                 video.tagsSource = MetadataSource.MANUAL
             }
+            if (nextStatus == VideoStatus.ACTIVE) video.requireUploadApproval()
             if (nextStatus != null) video.status = nextStatus
             if (actor != null) record(actor, video, nextStatus?.let { AccountAction.valueOf("VIDEO_" + it.name) }
                 ?: AccountAction.VIDEO_EDIT)
@@ -112,51 +117,90 @@ class VideoManagementService(
 
     @Transactional
     fun importVideo(request: ImportVideoRequest): ImportVideoResponse {
-        request.telegramMessageId?.let { id ->
+        if (strictMedia) {
+            val id = request.telegramMessageId
+            if (id == null || id <= 0 || request.sourceChatId.isNullOrBlank() ||
+                !request.storedFileName.matches(Regex("tg_" + id + "\\.(mp4|mov|mkv|webm|avi|m4v)")) ||
+                request.fileHash == null || request.sizeBytes == null ||
+                request.previewFileName != null || request.thumbnailSheetFileName != null)
+                throw ValidationException("Cloud import requires source, exact file identity and server-generated previews")
+        } else request.telegramMessageId?.let { id ->
             videos.findByTelegramMessageId(id)?.let { return ImportVideoResponse(false, mapper.toDto(it, null)) }
         }
         val path = files.resolveExisting(request.storedFileName)
+        if (strictMedia && (request.sizeBytes != Files.size(path) || Files.size(path) !in 1..(500L * 1024 * 1024)))
+            throw ValidationException("File size does not match stored media")
         val actualHash = files.sha256(path)
         if (request.fileHash != null && !request.fileHash.equals(actualHash, true)) {
             throw ValidationException("File hash does not match stored media")
+        }
+        if (strictMedia) request.telegramMessageId?.let { id ->
+            videos.findByTelegramMessageId(id)?.let { existing ->
+                if (existing.sourceChatId != request.sourceChatId || existing.fileHash != actualHash)
+                    throw ConflictException("Telegram message is already registered with different source or media")
+                val original = files.resolveExisting(existing.storedFileName)
+                if (files.sha256(original) != actualHash) throw ConflictException("Registered media has changed")
+            }
         }
         videos.findByFileHash(actualHash)?.let { existing ->
             // A retry or a stale DB hash alone must never authorize cleanup.
             val incoming = listOfNotNull(request.storedFileName, request.previewFileName, request.thumbnailSheetFileName)
             val original = files.resolveOptional(existing.storedFileName)
+            if (strictMedia && (original == null || files.sha256(original) != actualHash))
+                throw ConflictException("Registered media is missing or has changed")
             val verified = original != null && !Files.isSameFile(path, original) &&
                 videos.countMediaReferences(incoming) == 0L && files.sha256(original) == actualHash
             return ImportVideoResponse(false, mapper.toDto(existing, null), existing.storedFileName.takeIf { verified })
         }
 
-        val confidence = request.aiConfidence?.coerceIn(0.0, 1.0)
-        val category = MetadataNormalizer.category(request.category, confidence)
-        val analysis = if (request.aiStatus == null && confidence == null && request.aiError == null)
+        val scanned = if (strictMedia) files.inspectImported(path, actualHash) else null
+        if (scanned != null && TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(object : TransactionSynchronization {
+                override fun afterCompletion(status: Int) {
+                    if (status == TransactionSynchronization.STATUS_ROLLED_BACK)
+                        files.cleanupImportedImages(listOf(scanned.preview, scanned.thumbnailSheet))
+                }
+            })
+        }
+        val confidence = request.aiConfidence?.coerceIn(0.0, 1.0).takeUnless { strictMedia }
+        val category = MetadataNormalizer.category(request.category.takeUnless { strictMedia }, confidence)
+        val analysis = if (strictMedia || (request.aiStatus == null && confidence == null && request.aiError == null))
             VideoAiStatus.PENDING else analysisStatus(request.aiStatus, request.aiError, category)
         val source = if (confidence != null) MetadataSource.AI else MetadataSource.IMPORT
         val video = videos.save(
             Video(
                 telegramMessageId = request.telegramMessageId,
                 storedFileName = request.storedFileName,
-                previewFileName = request.previewFileName?.also(files::resolveExisting),
-                thumbnailSheetFileName = request.thumbnailSheetFileName?.also(files::resolveExisting),
+                previewFileName = scanned?.preview ?: request.previewFileName?.also(files::resolveExisting),
+                thumbnailSheetFileName = scanned?.thumbnailSheet ?: request.thumbnailSheetFileName?.also(files::resolveExisting),
                 originalFileName = request.originalFileName,
                 sourceChatId = request.sourceChatId,
                 sourceMessageUrl = request.sourceMessageUrl,
+                sourceAuthor = request.sourceAuthor?.trim()?.take(255)?.ifBlank { null },
                 sizeBytes = Files.size(path),
-                durationSec = request.durationSec,
+                durationSec = scanned?.inspection?.seconds ?: request.durationSec,
+                status = if (scanned != null) VideoStatus.QUARANTINED else VideoStatus.ACTIVE,
+                publicationRights = scanned?.let { "UNKNOWN" },
+                uploadReview = scanned?.let { "PENDING" },
+                visualSignature = scanned?.inspection?.signature,
+                similarVideoId = scanned?.inspection?.let { scan ->
+                    videos.visualCandidates(scan.seconds).firstOrNull { scan.similar(it.visualSignature) }?.id
+                },
+                uploadWidth = scanned?.inspection?.width,
+                uploadHeight = scanned?.inspection?.height,
                 fileHash = actualHash,
                 caption = MetadataNormalizer.caption(request.caption),
                 category = category,
-                tags = MetadataNormalizer.tags(request.tags),
+                tags = MetadataNormalizer.tags(request.tags.takeUnless { strictMedia }),
                 categorySource = source,
                 tagsSource = source,
                 aiConfidence = confidence,
                 aiStatus = analysis,
-                aiError = analysisError(analysis, request.aiError),
+                aiError = analysisError(analysis, request.aiError.takeUnless { strictMedia }),
                 processingStatus = VideoProcessingStatus.READY
             )
         )
+        if (strictMedia) requireNotNull(aiJobs).enqueueImported(requireNotNull(video.id))
         return ImportVideoResponse(true, mapper.toDto(video, null))
     }
 
@@ -166,7 +210,7 @@ class VideoManagementService(
         val cleanCategory = MetadataNormalizer.category(category, strict = !category.isNullOrBlank())
         val cleanTags = MetadataNormalizer.tags(tags)
         validateVideoUpload(file)
-        val (fileName, path) = files.store(file)
+        val (fileName, path, inspection) = files.store(file)
         try {
             // Also covers commit-time failures, which occur after this method returns.
             if (TransactionSynchronizationManager.isSynchronizationActive()) {
@@ -177,6 +221,10 @@ class VideoManagementService(
                 })
             }
             val hash = files.sha256(path)
+            if (inspection != null && hash != inspection.hash) throw UploadRejected("SCAN_FAILED")
+            val similarId = inspection?.let { scan ->
+                videos.visualCandidates(scan.seconds).firstOrNull { scan.similar(it.visualSignature) }?.id
+            }
             videos.findByFileHash(hash)?.let {
                 Files.deleteIfExists(path)
                 throw ConflictException("This video file already exists")
@@ -185,7 +233,14 @@ class VideoManagementService(
                 Video(
                     storedFileName = fileName,
                     originalFileName = file.originalFilename?.take(255),
-                    status = if (quarantineUploads) VideoStatus.QUARANTINED else VideoStatus.ACTIVE,
+                    status = if (quarantineUploads || inspection != null) VideoStatus.QUARANTINED else VideoStatus.ACTIVE,
+                    uploadReview = inspection?.let { "PENDING" },
+                    publicationRights = inspection?.let { "UNKNOWN" },
+                    visualSignature = inspection?.signature,
+                    similarVideoId = similarId,
+                    uploadWidth = inspection?.width,
+                    uploadHeight = inspection?.height,
+                    durationSec = inspection?.seconds,
                     sizeBytes = Files.size(path),
                     fileHash = hash,
                     caption = cleanCaption,
@@ -197,6 +252,7 @@ class VideoManagementService(
                 )
             )
             record(user.id, video, AccountAction.VIDEO_UPLOAD)
+            if (inspection != null) aiJobs?.enqueue(listOf(requireNotNull(video.id)), false, user)
             return mapper.toDto(video, user)
         } catch (error: Exception) {
             try {
@@ -206,6 +262,29 @@ class VideoManagementService(
             }
             throw error
         }
+    }
+
+    @Transactional
+    fun approveUpload(videoId: Long, request: ApproveUploadRequest, user: User): VideoDto {
+        if (!request.reviewed) throw ValidationException("Manual review confirmation required")
+        val video = videos.lockAllByIdIn(listOf(videoId)).singleOrNull() ?: throw NotFoundException("Video not found")
+        if (video.status != VideoStatus.QUARANTINED || video.uploadReview == null ||
+            video.visualSignature == null || video.processingStatus != VideoProcessingStatus.READY)
+            throw ConflictException("Video is not awaiting manual upload review")
+        if ((video.uploadReview != "CLEAR" || video.similarVideoId != null) && !request.acceptWarnings)
+            throw ConflictException("Review warnings must be acknowledged")
+        if (video.publicationRights != null && !request.publicationAuthorized)
+            throw ConflictException("Confirm that this video may be published")
+        val path = files.resolveExisting(video.storedFileName)
+        if (files.sha256(path) != video.fileHash) throw UploadRejected("SCAN_FAILED")
+        if (video.publicationRights != null) video.publicationRights = "AUTHORIZED"
+        request.sourceAuthor?.trim()?.take(255)?.ifBlank { null }?.let { video.sourceAuthor = it }
+        if (video.uploadReview == "PENDING") video.uploadReview = "UNCERTAIN"
+        video.uploadApprovedAt = Instant.now()
+        video.status = VideoStatus.ACTIVE
+        video.updatedAt = Instant.now()
+        record(user.id, video, AccountAction.VIDEO_ACTIVE)
+        return mapper.toDto(videos.save(video), user)
     }
 
     @Transactional

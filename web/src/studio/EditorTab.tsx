@@ -9,7 +9,7 @@ export function EditorTab({
   setBulkTagRemove, bulkStatus, setBulkStatus, uploadFile, setUploadFile, uploadCaption,
   setUploadCaption, uploadPause, selectedVideo, uploadVideo, reprocessSelected, toggleVideoSelection,
   clearSelectedVideos, selectVisibleVideos, selectCurrentVideo, bulkDeleteVideos,
-  bulkUpdateVideos
+  bulkUpdateVideos, reviewMedia, setReviewMedia, openUploadReview, approveUploadReview
 }: StudioModel['editor']) {
   return (
     <div className="content-tab-panel">
@@ -66,6 +66,21 @@ export function EditorTab({
         </div>
         {uploadPause && <p className="storage-pause" role="alert">{uploadPause}</p>}
       </div>
+      {reviewMedia && (
+        <section className="upload-panel">
+          <h3>Ручная проверка видео #{reviewMedia.id}</h3>
+          <video key={reviewMedia.url} src={mediaUrl(reviewMedia.url)} controls preload="metadata" style={{ maxWidth: '100%', maxHeight: 420 }} />
+          <p>Проверка ИИ: {({
+            PENDING: 'ожидает локального обработчика', CLEAR: 'на выборочных кадрах явных признаков не найдено',
+            SENSITIVE: 'возможен чувствительный контент', VIOLENCE: 'возможное насилие', UNCERTAIN: 'неопределённый результат'
+          })[reviewMedia.uploadReview || 'UNCERTAIN']}. ИИ не заменяет просмотр.</p>
+          {reviewMedia.publicationRights === 'UNKNOWN' && <p>Перед публикацией нужно подтвердить право на распространение. Автор: {reviewMedia.sourceAuthor || 'не указан'}.</p>}
+          {reviewMedia.sourceMessageUrl && <p>Источник: <a href={reviewMedia.sourceMessageUrl.startsWith('https://t.me/') ? reviewMedia.sourceMessageUrl : undefined} target="_blank" rel="noreferrer">Telegram</a></p>}
+          {reviewMedia.similarVideoId != null && <p>Возможный визуальный дубль видео #{reviewMedia.similarVideoId}.</p>}
+          <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void approveUploadReview()}>Просмотрено: одобрить публикацию</button>
+          <button type="button" className="btn btn-secondary" onClick={() => setReviewMedia(null)}>Закрыть</button>
+        </section>
+      )}
       <div className="bulk-panel bulk-modal-panel">
         <div className="bulk-head">
           <div>
@@ -141,6 +156,7 @@ export function EditorTab({
 
       <div className="bulk-video-list">
         {videos.map((video) => (
+          <React.Fragment key={video.id}>
             <label className={`bulk-video-row ${selectedVideos.includes(video.id) ? 'selected' : ''}`} key={video.id}>
               <input
                   type="checkbox"
@@ -160,6 +176,8 @@ export function EditorTab({
                 {video.aiStatus && <span>{videoAnalysisLabel(video)}</span>}
               </div>
             </label>
+            {video.uploadReview && !video.uploadApprovedAt && <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => void openUploadReview(video.id)}>Проверить загрузку #{video.id}</button>}
+          </React.Fragment>
         ))}
 
         {videos.length === 0 && (

@@ -31,7 +31,7 @@ class LabelsTest(unittest.TestCase):
 
         prompts = declaration("video-search/topics.py", "PROMPTS")
         self.assertEqual(labels.TOPICS, {key.value for key in prompts.keys})
-        choices = declaration("telegram-importer/analysis.py", "CHOICES")
+        choices = declaration("telegram-importer/topic_inference.py", "CHOICES")
         self.assertEqual(labels.TOPICS | {"Другое"}, set(ast.literal_eval(choices.args[0].args[1])))
         ui = (root / "web/src/studio/categories.ts").read_text(encoding="utf-8")
         self.assertEqual(labels.TOPICS, set(re.findall("'([^']+)'", ui.split("interestTopics = [")[1].split("]")[0])))

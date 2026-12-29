@@ -116,6 +116,85 @@ class AdminMediaIntegrationTest @Autowired constructor(
         assertTrue(resolved.all { it.resolution == "Видео возвращено в ленту" && it.resolvedAt != null })
     }
 
+    @Test
+    fun `manual upload approval is exclusive to reviewed and intact media`() {
+        val token = adminToken("upload-review-admin")
+        val media = createFile("mp4", "synthetic".toByteArray())
+        val video = videos.saveAndFlush(Video(storedFileName = media.fileName.toString(),
+            status = VideoStatus.QUARANTINED, fileHash = files.sha256(media), uploadReview = "PENDING",
+            visualSignature = "0".repeat(90), uploadWidth = 160, uploadHeight = 240))
+        val id = requireNotNull(video.id)
+        val route = "/api/admin/videos/$id/upload-approval"
+        val ordinary = auth.register("upload-review-viewer", "strong-pass-1")
+        fun approve(body: String, authorization: String = token) = mvc.post(route) {
+            header(HttpHeaders.AUTHORIZATION, authorization)
+            contentType = org.springframework.http.MediaType.APPLICATION_JSON
+            content = body
+        }
+        approve("""{"reviewed":true,"acceptWarnings":true}""", "Bearer ${ordinary.token}").andExpect { status { isForbidden() } }
+        approve("""{"reviewed":false,"acceptWarnings":true}""").andExpect { status { isBadRequest() } }
+        approve("""{"reviewed":true}""").andExpect { status { isConflict() } }
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch("/api/admin/videos/$id/status")
+            .header(HttpHeaders.AUTHORIZATION, token).contentType("application/json").content("""{"status":"ACTIVE"}"""))
+            .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isConflict)
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch("/api/admin/videos/bulk-meta")
+            .header(HttpHeaders.AUTHORIZATION, token).contentType("application/json").content("""{"ids":[$id],"status":"ACTIVE"}"""))
+            .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isConflict)
+        mvc.get("/api/videos/$id/file").andExpect { status { isNotFound() } }
+    }
+
+    @Test
+    fun `explicit manual decision acknowledges pending AI warning and publishes`() {
+        val token = adminToken("upload-approve-admin")
+        val media = createFile("mp4", "synthetic approved".toByteArray())
+        val video = videos.saveAndFlush(Video(storedFileName = media.fileName.toString(),
+            status = VideoStatus.QUARANTINED, fileHash = files.sha256(media), uploadReview = "PENDING",
+            visualSignature = "0".repeat(90), uploadWidth = 160, uploadHeight = 240))
+        val id = requireNotNull(video.id)
+        mvc.post("/api/admin/videos/$id/upload-approval") {
+            header(HttpHeaders.AUTHORIZATION, token)
+            contentType = org.springframework.http.MediaType.APPLICATION_JSON
+            content = """{"reviewed":true,"acceptWarnings":true}"""
+        }.andExpect {
+            status { isOk() }
+            jsonPath("$.status") { value("ACTIVE") }
+            jsonPath("$.uploadReview") { value("UNCERTAIN") }
+            jsonPath("$.uploadApprovedAt") { exists() }
+        }
+        mvc.get("/api/videos/$id/file").andExpect { status { isOk() } }
+    }
+
+    @Test
+    fun `new cloud media needs explicit publication rights in addition to review`() {
+        val token = adminToken("rights-admin")
+        val media = createFile("mp4", "synthetic rights".toByteArray())
+        val video = videos.saveAndFlush(Video(storedFileName = media.fileName.toString(),
+            status = VideoStatus.QUARANTINED, fileHash = files.sha256(media), uploadReview = "PENDING",
+            publicationRights = "UNKNOWN", sourceAuthor = "Reported creator",
+            visualSignature = "0".repeat(90), uploadWidth = 160, uploadHeight = 240))
+        val id = requireNotNull(video.id)
+        mvc.post("/api/admin/videos/$id/upload-approval") {
+            header(HttpHeaders.AUTHORIZATION, token)
+            contentType = org.springframework.http.MediaType.APPLICATION_JSON
+            content = """{"reviewed":true,"acceptWarnings":true}"""
+        }.andExpect { status { isConflict() } }
+        mvc.get("/api/videos/$id/file").andExpect { status { isNotFound() } }
+        mvc.post("/api/admin/videos/$id/upload-approval") {
+            header(HttpHeaders.AUTHORIZATION, token)
+            contentType = org.springframework.http.MediaType.APPLICATION_JSON
+            content = """{"reviewed":true,"acceptWarnings":true,"publicationAuthorized":true}"""
+        }.andExpect {
+            status { isOk() }
+            jsonPath("$.publicationRights") { value("AUTHORIZED") }
+            jsonPath("$.sourceAuthor") { value("Reported creator") }
+        }
+        mvc.get("/api/videos/$id").andExpect {
+            status { isOk() }
+            jsonPath("$.publicationRights") { doesNotExist() }
+            jsonPath("$.sourceAuthor") { doesNotExist() }
+        }
+    }
+
     private fun adminToken(username: String): String {
         val response = auth.register(username, "strong-pass-1")
         val user = users.findByUsername(username)!!

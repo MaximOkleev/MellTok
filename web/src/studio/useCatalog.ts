@@ -4,7 +4,7 @@ import { type AdminTab } from '../site/navigation'
 import {
   bulkDeleteVideos as bulkDeleteVideosRequest, bulkUpdateVideoMetadata,
   deleteVideo as deleteVideoRequest, getAdminVideos, reprocessVideo,
-  uploadVideo as uploadVideoRequest, updateVideoMetadata, updateVideoStatus
+  uploadVideo as uploadVideoRequest, updateVideoMetadata, updateVideoStatus, approveManualUpload, getAdminMediaVideo
 } from '../api/admin-api'
 import { getUserErrorMessage, isApiError } from '../api/errors'
 import { type VideoDto as Video, getVideosByCategory, getVideosByTag } from '../api/video-api'
@@ -48,11 +48,13 @@ export function useCatalog({
   const [uploadFile, setUploadFile] = useState<File | null>(null)
   const [uploadCaption, setUploadCaption] = useState('')
   const [uploadPause, setUploadPause] = useState('')
+  const [reviewMedia, setReviewMedia] = useState<Video | null>(null)
 
   useEffect(() => {
     setUploadFile(null)
     setUploadCaption('')
     setUploadPause('')
+    setReviewMedia(null)
   }, [auth?.sessionKey])
 
   const [bulkFilterCategory, setBulkFilterCategory] = useState('')
@@ -104,6 +106,41 @@ export function useCatalog({
     } finally {
       if (sessionKeyRef.current === auth.sessionKey) setBusy(false)
     }
+  }
+
+  async function openUploadReview(videoId: number): Promise<void> {
+    if (!auth?.sessionKey || auth.role !== 'ADMIN') return
+    setBusy(true)
+    setError('')
+    try {
+      const row = await getAdminMediaVideo(auth.sessionKey, videoId)
+      if (sessionKeyRef.current === auth.sessionKey && adminActive.current) setReviewMedia(row)
+    } catch (err) {
+      setError(getUserErrorMessage(err))
+    } finally { setBusy(false) }
+  }
+
+  async function approveUploadReview(): Promise<void> {
+    if (!auth?.sessionKey || auth.role !== 'ADMIN' || !reviewMedia) return
+    const warn = reviewMedia.uploadReview !== 'CLEAR' || reviewMedia.similarVideoId != null
+    if (!window.confirm(warn
+      ? 'Есть предупреждение или проверка ИИ не завершена. Подтверждаете, что лично просмотрели видео, проверили содержание и права на публикацию?'
+      : 'Подтверждаете, что лично просмотрели видео, проверили содержание и права на публикацию?')) return
+    const author = reviewMedia.publicationRights === 'UNKNOWN' && !reviewMedia.sourceAuthor
+      ? window.prompt('Укажите автора видео, если он известен (можно оставить пустым).', '') : undefined
+    if (author === null) return
+    setBusy(true)
+    setError('')
+    try {
+      const updated = await approveManualUpload(auth.sessionKey, reviewMedia.id, warn, author?.trim().slice(0, 255))
+      if (sessionKeyRef.current !== auth.sessionKey || !adminActive.current) return
+      setVideos(current => current.map(row => row.id === updated.id ? updated : row))
+      setReviewMedia(null)
+      setMessage('Видео одобрено и опубликовано.')
+      await loadStats(auth.sessionKey)
+    } catch (err) {
+      setError(getUserErrorMessage(err, 'Не удалось одобрить загрузку.'))
+    } finally { setBusy(false) }
   }
 
   async function reprocessSelected(): Promise<void> {
@@ -295,7 +332,7 @@ export function useCatalog({
       bulkTagRemove, setBulkTagRemove, bulkStatus, setBulkStatus, uploadFile, setUploadFile,
       uploadCaption, setUploadCaption, uploadPause, selectedVideo, uploadVideo, reprocessSelected,
       toggleVideoSelection, clearSelectedVideos, selectVisibleVideos, selectCurrentVideo,
-      bulkDeleteVideos, bulkUpdateVideos
+      bulkDeleteVideos, bulkUpdateVideos, reviewMedia, setReviewMedia, openUploadReview, approveUploadReview
     }
   }
 }

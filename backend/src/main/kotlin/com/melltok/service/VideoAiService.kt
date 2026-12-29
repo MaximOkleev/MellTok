@@ -20,7 +20,7 @@ class VideoAiService(
     private val registry: MeterRegistry,
     @param:Value("\${importer.url:http://telegram-importer:8090}") private val importerUrl: String,
     @param:Value("\${importer.token:}") private val importToken: String
-) {
+) : VideoAiExecutor {
     fun analyzeVideos(videoIds: List<Long>, user: User, reprocess: Boolean = false): Map<String, Any> {
         val completion = process(videoIds, reprocess)
         return mapOf(
@@ -43,11 +43,13 @@ class VideoAiService(
         }
     }
 
-    fun analyzeTargets(targets: List<VideoAiTarget>, reprocess: Boolean): List<VideoAiResult> {
+    override fun analyzeTargets(targets: List<VideoAiTarget>, reprocess: Boolean): List<VideoAiResult> {
         // The slow path may wait for a local VLM per clip. Bound each HTTP call independently.
         return targets.chunked(4).flatMap { batch ->
             val ids = batch.map { it.id }.toSet()
-            analyzeBatch(batch, reprocess).filter { it.id in ids }
+            val results = if (batch.any { it.reviewRequired }) batch.flatMap { analyzeBatch(listOf(it), reprocess) }
+                else analyzeBatch(batch, reprocess)
+            results.filter { it.id in ids }
         }
     }
 
@@ -75,7 +77,7 @@ class VideoAiService(
         "storedFileName" to target.storedFileName,
         "previewFileName" to target.previewFileName,
         "thumbnailSheetFileName" to target.thumbnailSheetFileName
-    )
+    ) + if (target.reviewRequired) mapOf("reviewRequired" to true) else emptyMap()
 
     private fun parseResult(raw: Any?): VideoAiResult? {
         val item = raw as? Map<*, *> ?: return null
@@ -89,7 +91,8 @@ class VideoAiService(
             thumbnailSheetFileName = item["thumbnailSheetFileName"]?.toString(),
             durationSec = (item["durationSec"] as? Number)?.toInt(),
             aiStatus = item["aiStatus"] as? String,
-            aiError = item["aiError"] as? String
+            aiError = item["aiError"] as? String,
+            contentReview = (item["contentReview"] as? String)?.takeIf { it in reviewCodes }
         )
     }
 

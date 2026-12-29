@@ -3,6 +3,7 @@
 ai:
   jobs:
     initial-delay-ms: 3600000
+    reap-initial-delay-ms: 3600000
 
 spring:
   datasource:

@@ -1,5 +1,7 @@
 """Compare both retrieval policies on one frozen snapshot. No user/account data."""
+import argparse
 import csv
+import resource
 import json
 import sqlite3
 import time
@@ -68,9 +70,14 @@ def evaluate(index, ids, cases, legacy, strict=False):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--text-only", action="store_true", help="Evaluate prepared vectors without loading the vision tower")
+    args = parser.parse_args()
     root = Path("/work")
     ids = {x["name"]: x["id"] for x in json.loads((root / "catalog.json").read_text())}
-    index = Index(Encoder())
+    started = time.monotonic()
+    index = Index(Encoder(with_vision=not args.text_only))
+    startup_seconds = round(time.monotonic() - started, 3)
     with sqlite3.connect("file:/work/clip-v2.sqlite?mode=ro", uri=True) as db:
         for name in ids:
             uniform, ticks, vectors = index._cached(db, name)
@@ -80,6 +87,9 @@ def main():
           sum(len(t) for _, t in index.timelines.values()))
     # Exclude one-time model and reference prompt initialization for both.
     index.search("прогрев модели")
+    current_rss = next(line for line in Path('/proc/self/status').read_text().splitlines() if line.startswith('VmRSS:'))
+    print('Model mode', 'text-only' if args.text_only else 'full', 'startup_sec', startup_seconds, current_rss,
+          'peak_rss_kib', resource.getrusage(resource.RUSAGE_SELF).ru_maxrss, flush=True)
     for filename in ("search-queries.csv", "search-holdout.csv"):
         with Path(__file__).with_name(filename).open(encoding="utf-8-sig") as file:
             cases = list(csv.DictReader(file, delimiter=";"))

@@ -192,7 +192,7 @@ export function Onboarding({
                   </div>
               ) : (
                   <div className="empty-state">
-                    <img src="/mell.svg" alt="" />
+                    <img src="/mell-192.png" alt="" />
                     <h2>Карточек пока нет</h2>
                     <p>Интересы уже сохранены, лента начнёт подстраиваться сразу.</p>
                     <button className="btn btn-primary" type="button" onClick={() => void finishOnboarding()}>

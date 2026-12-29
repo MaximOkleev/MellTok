@@ -71,6 +71,8 @@ class ApiExceptionHandler {
         HttpMessageNotReadableException::class
     )
     fun badRequest(e: Exception, request: HttpServletRequest): ResponseEntity<ApiErrorResponse> {
+        if (e is com.melltok.service.UploadRejected)
+            return response(HttpStatus.BAD_REQUEST, e, request, code = e.reason)
         if (e is StorageCapacityException) return response(
             HttpStatus.INSUFFICIENT_STORAGE, e, request, code = "STORAGE_${e.reason.uppercase()}"
         )

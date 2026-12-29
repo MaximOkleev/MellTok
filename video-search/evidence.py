@@ -35,7 +35,7 @@ def topic_sources(details, parts):
     return groups
 
 
-def load_evidence(folder, stamps):
+def load_evidence(folder, stamps, hashes=None):
     try:
         path = Path(folder) / "evidence.json"
         if path.is_symlink() or path.stat().st_size > 64 * 1024**2:
@@ -45,7 +45,8 @@ def load_evidence(folder, stamps):
                        and p.get("source") in ("frame", "speech")
                        and isinstance(p.get("start"), (int, float))
                        and math.isfinite(p["start"]) and 0 <= p["start"] <= 86400]
-                for name, row in data.items() if name in stamps and stamps[name] == row["stamp"]}
+                for name, row in data.items() if name in stamps and stamps[name] == row["stamp"]
+                and (hashes is None or hashes.get(name) is not None and row.get("sha256") == hashes[name])}
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
         return {}
 

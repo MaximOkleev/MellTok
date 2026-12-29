@@ -22,7 +22,7 @@ export default function Studio({ studio, leaveSection, navigate }: Props) {
     <div className="studio">
       <div className="bulk-modal content-center-modal">
         <div className="studio-head">
-          <a className="wordmark" href="/" onClick={e=>{e.preventDefault();navigate('/')}}><img src="/mell.svg" alt=""/>MellTok</a>
+          <a className="wordmark" href="/" onClick={e=>{e.preventDefault();navigate('/')}}><img src="/mell-192.png" alt=""/>MellTok</a>
           <span>Управление</span>
           <AppleButton className="soft" onClick={leaveSection}><ArrowLeft/>К просмотру</AppleButton>
         </div>

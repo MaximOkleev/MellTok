@@ -3,14 +3,14 @@
 .personal-list>div,.personal-row,.interest-options,.interest-options button {display:flex;align-items:center;gap:8px}
 .personal-list>div {border-top:1px solid var(--line);padding:4px 0}
 .personal-entry {display:grid;min-width:0;flex:1}
-.personal-resume {display:flex;align-items:center;gap:7px;justify-self:start;min-height:36px;color:#ff88a5;font-size:13px;font-weight:700}
+.personal-resume {display:flex;align-items:center;gap:7px;justify-self:start;min-height:36px;color:#ff9e99;font-size:13px;font-weight:700}
 .personal-resume svg.lucide {width:13px;height:13px}
 .personal-resume:hover {color:var(--ink)}
 .organize-caption,.site-dialog [role=status] {overflow-wrap:anywhere}
 .organize-list {max-height:54dvh}
 .organize-list>div {gap:3px}
 .organize-list>div>span {flex:1;min-width:0;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere;font-weight:650}
-.organize-list>div[aria-current=true]>span {color:#ff88a5}
+.organize-list>div[aria-current=true]>span {color:#ff9e99}
 .organize-list .icon-btn {flex:none;width:40px;height:40px}
 .personal-row {flex:1;min-width:0;min-height:44px;text-align:left;font-weight:650}
 .personal-row span {flex:1;overflow-wrap:anywhere}
@@ -19,7 +19,7 @@
 .personal-list svg,.interest-options svg {width:18px;height:18px;flex-shrink:0}
 .interest-options {flex-wrap:wrap}
 .interest-options button {padding:10px 14px;border:1px solid var(--line);border-radius:24px;font-size:14px;min-height:42px}
-.interest-options button[aria-pressed=true] {border-color:var(--accent);background:#ff477620}
+.interest-options button[aria-pressed=true] {border-color:var(--accent);background:#ff626820}
 .site-dialog .pair {display:flex;gap:10px}
 .site-dialog .pair>* {flex:1}
 .site-dialog [role=status]:empty {display:none}

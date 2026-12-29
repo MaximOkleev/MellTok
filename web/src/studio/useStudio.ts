@@ -10,7 +10,7 @@ import { type AdminStats } from './types'
 import { useCatalog } from './useCatalog'
 import { useModeration } from './useModeration'
 import { useStudioTools } from './useStudioTools'
-import { analysisResult, combineAnalysisJobs, waitForAiJob, type RunAnalysis } from './jobs'
+import { aiJobProgress, analysisResult, combineAnalysisJobs, isTerminalAiJob, waitForAiJob, type RunAnalysis } from './jobs'
 
 type Options = {
   auth: Auth | null
@@ -108,11 +108,15 @@ export function useStudio({
   }
 
   const [analysis, setAnalysis] = useState<{ sessionKey: string; version: number; text: string } | null>(null)
-  const runAnalysis: RunAnalysis = async enqueue => {
+  const submission = useRef(0)
+  const runAnalysis: RunAnalysis = async (enqueue, action) => {
     if (!auth?.sessionKey || auth.role !== 'ADMIN') return
     const { sessionKey } = auth
     const version = collectionVersion.current
-    const isCurrent = () => adminActive.current && sessionKeyRef.current === sessionKey && version === collectionVersion.current
+    const request = ++submission.current
+    let released = false
+    const isCurrent = () => request === submission.current && adminActive.current &&
+      sessionKeyRef.current === sessionKey && version === collectionVersion.current
     if (!isCurrent()) return
     setBusy(true)
     setError('')
@@ -123,15 +127,33 @@ export function useStudio({
       if (!isCurrent()) return
       const jobs = Array.isArray(queued) ? queued : [queued]
       if (!jobs.length) {
-        setAnalysis({ sessionKey, version, text: 'В каталоге больше нет видео с ошибками ИИ.' })
+        setAnalysis({ sessionKey, version, text: action === 'unprocessed'
+          ? 'Все подходящие видео уже обработаны или стоят в очереди.'
+          : 'Нет видео с ошибками ИИ, доступных для повторной обработки.' })
         return
+      }
+      if (action) {
+        const count = jobs.reduce((sum, job) => sum + job.videoIds.length, 0)
+        setAnalysis({ sessionKey, version, text: `Задание сохранено на сервере. Видео в партии — ${count}.` })
+        // A sleeping laptop must not lock the entire studio. The queue panel polls its own snapshot.
+        setBusy(false)
+        released = true
+        if (action === 'unprocessed') return
       }
       const results = []
       for (const [index, job] of jobs.entries()) {
-        const text = jobs.length > 1 ? `Обрабатываем задание ${index + 1} из ${jobs.length}…` : `Обрабатываем задание ${job.id.slice(0, 8)}…`
-        setAnalysis({ sessionKey, version, text })
-        const result = await waitForAiJob(sessionKey, job, isCurrent)
+        const prefix = jobs.length > 1 ? `Задание ${index + 1} из ${jobs.length}. ` : ''
+        const result = await waitForAiJob(sessionKey, job, isCurrent, progress => {
+          if (!action && isCurrent()) setAnalysis({ sessionKey, version, text: prefix + aiJobProgress(progress) })
+        })
         if (!result || !isCurrent()) return
+        if (!isTerminalAiJob(result)) {
+          if (action) return
+          const text = prefix + aiJobProgress(result) + '. Задание сохранено на сервере.'
+          setAnalysis({ sessionKey, version, text })
+          setMessage(text)
+          return
+        }
         results.push(result)
         setVideos(analysisResult(result).merge)
       }
@@ -146,7 +168,7 @@ export function useStudio({
       setAnalysis({ sessionKey, version, text })
       setError(text)
     } finally {
-      if (isCurrent()) setBusy(false)
+      if (!released && isCurrent()) setBusy(false)
     }
   }
 

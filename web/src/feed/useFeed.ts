@@ -4,8 +4,9 @@ import { emptyFilters, searchPath, titles, type Filters, type FeedMode } from '.
 import { getUserErrorMessage } from '../api/errors'
 import { getRecommendationPage } from '../api/recommendation-api'
 import { collectionPage } from '../api/personal'
-import { searchVideos } from '../api/search-api'
+import { searchVideos, type SearchCoverage } from '../api/search-api'
 import { nextFeedBatch } from '../api/shorts-pagination'
+import { stableSearchPage, searchMetadataOnly } from './searchCoverage'
 import {
   getLibraryPage, type LibrarySection, type VideoDto as Video, getLatestVideos,
   getPopularVideos, getVideoFeed
@@ -36,7 +37,10 @@ async function loadNextBatch(cursor: FeedCursor, knownIds: Set<number>, options:
       return {items,page,nextPage:nextCursor??undefined,hasMore:!!nextCursor}
     }
     if (cursor.kind === 'recommended') return getRecommendationPage(options, cursor.sessionId, page)
-    if (cursor.kind === 'search') return searchVideos({ ...cursor.filters, page }, options)
+    if (cursor.kind === 'search') {
+      const data = await searchVideos({ ...cursor.filters, page, metadataOnly: searchMetadataOnly(cursor.coverage) }, options)
+      return stableSearchPage(cursor.coverage, data)
+    }
     const items = await getLatestVideos(20, options, page || undefined)
     return { items, page, nextPage: items[items.length - 1]?.id, hasMore: items.length === 20 }
   }, options.signal)
@@ -81,6 +85,7 @@ export function useFeed({
   const [loadingMore, setLoadingMore] = useState(false)
   const [cursor, setCursor] = useState<FeedCursor | null>(null)
   const [loadMoreError, setLoadMoreError] = useState('')
+  const [searchCoverage, setSearchCoverage] = useState<SearchCoverage | null>(null)
   const moreRequestRef = useRef<AbortController | null>(null)
   const advanceFromRef = useRef<number | null>(null)
   const playNextRef = useRef<number | null>(null)
@@ -141,6 +146,7 @@ export function useFeed({
     setLoadingMore(false)
     setCursor(null)
     setLoadMoreError('')
+    setSearchCoverage(null)
   }
 
   async function loadVideoCollection(
@@ -171,6 +177,7 @@ export function useFeed({
       onCollectionLoaded()
       setFeedMode(nextMode)
       setCursor(Array.isArray(data) ? null : data.cursor)
+      setSearchCoverage(Array.isArray(data) ? null : data.searchCoverage ?? null)
       setShortsPausedByUser(false)
       if (nextMode !== 'search') {
         applyFilters(emptyFilters)
@@ -251,7 +258,8 @@ export function useFeed({
     if (!filters.q && !filters.category && !filters.tag && filters.sort === 'relevance') return loadHome()
     await loadVideoCollection(async (options) => {
       const data = await searchVideos({ ...filters, page: 0 }, options)
-      return { items: data.items, cursor: data.hasMore ? { kind: 'search', filters, page: 1 } : null }
+      return { items: data.items, searchCoverage: data.searchCoverage,
+        cursor: data.hasMore ? { kind: 'search', filters, page: 1, coverage: data.searchCoverage } : null }
     }, 'search', 'Ничего не найдено. Измените запрос или сбросьте фильтры.')
   }
 
@@ -355,7 +363,7 @@ export function useFeed({
   return {
     videos, setVideos, selectedId, setSelectedId, feedMode, setFeedMode, localDurations,
     setLocalDurations, filters, applyFilters, editSearch, searchTimerRef, missing, setMissing,
-    loadingFeed, feedError, loadingMore, cursor, setCursor, loadMoreError, playNextRef,
+    loadingFeed, feedError, loadingMore, cursor, setCursor, loadMoreError, playNextRef, searchCoverage, setSearchCoverage,
     queueRef, listRef, impressionRef, selectedVideoRef, feedModeRef, feedAbortRef,
     collectionVersion, selectedVideo, selectedIndex, resetPagination, loadVideoCollection, loadMore,
     loadHome, loadFeed, selectVideo, moveSelection, moveShort, loadFavorites, loadPopular,

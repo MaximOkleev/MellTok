@@ -1,4 +1,6 @@
 import base64
+import time
+import os
 import sqlite3
 import tempfile
 import unittest
@@ -21,7 +23,8 @@ class SearchTests(unittest.TestCase):
         index = Index(Mock())
         with patch.object(server, "index", index):
             self.assertEqual("starting", client.get("/health").json["textIndexMode"])
-            index.last_sync = 1
+            self.assertFalse(client.get('/health').json['ready'])
+            index.last_sync = time.time()
             index.sync_ms = 81
             self.assertEqual("scan", client.get("/health").json["textIndexMode"])
             index.postings = {"private": {"clip"}}
@@ -29,6 +32,30 @@ class SearchTests(unittest.TestCase):
             self.assertEqual(81, result.json["syncMs"])
             self.assertEqual("postings", result.json["textIndexMode"])
             self.assertNotIn(b"private", result.data)
+            self.assertEqual('READY', result.json['indexState'])
+            index.errors = 1
+            self.assertEqual('PARTIAL', client.get('/health').json['indexState'])
+            index.last_sync = time.time() - 181
+            self.assertEqual(503, client.get('/health').status_code)
+
+    def test_search_endpoint_exposes_partial_coverage_and_never_uses_stale_index(self):
+        with patch.dict("os.environ", IMPORT_TOKEN="test"), patch("threading.Thread.start"):
+            import server
+        client = server.app.test_client()
+        index = Mock()
+        index.coverage.return_value = "STARTING"
+        with patch.object(server, "index", index):
+            def query():
+                return client.post("/search", json={"query":"synthetic"}, headers={"X-Import-Token":"test"})
+            self.assertEqual(503, query().status_code)
+            index.checked_search.assert_not_called()
+            index.coverage.return_value = "READY"
+            index.checked_search.return_value = (["clip.mp4"], False)
+            self.assertEqual("EXTENDED", query().headers["X-MellTok-Search-Coverage"])
+            index.checked_search.return_value = ([], True)
+            self.assertEqual("PARTIAL", query().headers["X-MellTok-Search-Coverage"])
+            index.coverage.return_value = "STALE"
+            self.assertEqual(503, query().status_code)
 
     def test_postings_preserve_phrase_order_fallback_and_removal(self):
         from evidence import build_postings, candidates
@@ -179,6 +206,28 @@ class SearchTests(unittest.TestCase):
             self.assertEqual({}, index.rows)
             self.assertEqual({}, index.timelines)
             self.assertEqual(0, conn.execute("select count(*) from clips").fetchone()[0])
+
+    @patch("indexer.encode")
+    def test_same_size_and_mtime_changed_media_never_returns_stale_hit(self, encode):
+        with tempfile.TemporaryDirectory() as folder, sqlite3.connect(":memory:") as conn:
+            path = Path(folder) / "clip.mp4"
+            path.write_bytes(b"first")
+            vector = np.ones((2,512), dtype=np.float32)
+            encode.return_value = vector[:1], np.array([0.0], dtype=np.float32), vector
+            index = Index(Mock(), Path(folder))
+            index.sync(conn)
+            index.encoder.query.return_value = np.ones(512, dtype=np.float32)
+            index.topics.queries = np.zeros((2,512), dtype=np.float32)
+            hits, stale = index.checked_search("query")
+            self.assertEqual(["clip.mp4"], hits)
+            self.assertFalse(stale)
+            old = path.stat()
+            time.sleep(0.03)  # Ensure the filesystem clock advances before restoring mtime.
+            path.write_bytes(b"other")
+            os.utime(path, ns=(old.st_atime_ns, old.st_mtime_ns))
+            self.assertEqual(([], True), index.checked_search("query"))
+            index.sync(conn)
+            self.assertEqual(2, encode.call_count)
 
     def test_only_stable_multiframe_matches_have_topics(self):
         model = Topics(None)
