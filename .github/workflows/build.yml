@@ -10,6 +10,22 @@ on:
     branches: [ "main" ]
 
 jobs:
+  worker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Verify generated worker contract
+        run: |
+          python -B scripts/generate-worker-contract.py
+          git diff --exit-code -- docs/worker_contract.py
+      - name: Test worker offline
+        run: python -B -m unittest discover -s ai-worker -v
+
   services:
     runs-on: ubuntu-latest
     steps:
@@ -23,6 +39,8 @@ jobs:
           docker run --rm --mount "type=bind,src=$RUNNER_TEMP/melltok-av,dst=/var/lib/clamav" --entrypoint sh melltok-upload-check:verify -ec 'chown clamav:clamav /var/lib/clamav; freshclam --stdout'
       - name: Build and verify backend, importer and video search with PostgreSQL
         run: python3 scripts/verify-images.py --build --hardened --av-database "$RUNNER_TEMP/melltok-av"
+      - name: Verify worker recovery on isolated PostgreSQL with synthetic media
+        run: python3 -B scripts/verify-worker.py
       - name: Verify antivirus and strict cloud import
         run: |
           python3 scripts/verify-upload.py --image melltok-upload-check:verify --av-database "$RUNNER_TEMP/melltok-av"
