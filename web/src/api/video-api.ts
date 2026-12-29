@@ -35,6 +35,8 @@ export type VideoDto = {
   similarVideoId?: number | null
   uploadWidth?: number | null
   uploadHeight?: number | null
+  sourceAuthor?: string | null
+  publicationRights?: 'UNKNOWN' | 'AUTHORIZED' | null
   categorySource?: string
   tagsSource?: string
   maxProgressSec?: number | null

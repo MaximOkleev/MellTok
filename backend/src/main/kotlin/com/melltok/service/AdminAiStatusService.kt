@@ -117,7 +117,7 @@ class AdminAiStatusService(
 
     private fun health(base: String, path: String): Map<*, *> {
         if (base.isBlank()) return emptyMap<String, Any>()
-        val headers = HttpHeaders().apply { set("X-Import-Token", token) }
+        val headers = HttpHeaders().apply { if (path == "/ai/health") set("X-Import-Token", token) }
         return try {
             client.exchange(base.trimEnd('/') + path, HttpMethod.GET, HttpEntity<Void>(headers), Map::class.java)
                 .body.orEmpty()

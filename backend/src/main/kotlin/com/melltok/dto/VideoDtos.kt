@@ -96,10 +96,19 @@ data class VideoDto(
     @get:JsonInclude(JsonInclude.Include.NON_NULL)
     val uploadWidth: Int? = null,
     @get:JsonInclude(JsonInclude.Include.NON_NULL)
-    val uploadHeight: Int? = null
+    val uploadHeight: Int? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val sourceAuthor: String? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val publicationRights: String? = null
 )
 
-data class ApproveUploadRequest(val reviewed: Boolean = false, val acceptWarnings: Boolean = false)
+data class ApproveUploadRequest(
+    val reviewed: Boolean = false,
+    val acceptWarnings: Boolean = false,
+    val publicationAuthorized: Boolean = false,
+    @field:Size(max = 255) val sourceAuthor: String? = null
+)
 
 data class ImportVideoRequest(
     val telegramMessageId: Long?,
@@ -112,6 +121,7 @@ data class ImportVideoRequest(
     val sourceChatId: String? = null,
     @field:Size(max = 1000)
     val sourceMessageUrl: String? = null,
+    @field:Size(max = 255) val sourceAuthor: String? = null,
     @field:Min(0)
     val sizeBytes: Long? = null,
     @field:Min(1)

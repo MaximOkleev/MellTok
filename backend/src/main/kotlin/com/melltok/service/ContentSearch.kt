@@ -19,7 +19,7 @@ data class SearchMatches(val moments: Map<String, SearchMoment?>, val coverage: 
 @Service
 class ContentSearch(
     @param:Value("\${search.vision.url:}") private val url: String,
-    @param:Value("\${importer.token:}") private val token: String,
+    @param:Value("\${search.vision.token:}") private val token: String,
     private val metrics: MeterRegistry,
     @param:Value("\${search.vision.mode:auto}") private val mode: String = "auto"
 ) {

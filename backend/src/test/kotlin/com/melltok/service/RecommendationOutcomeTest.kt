@@ -84,7 +84,8 @@ class RecommendationOutcomeTest @Autowired constructor(
         val user = users.save(User(username = "metrics-end", passwordHash = "unused"))
         val id = videos.saveAndFlush(Video(durationSec = 20)).id!!
         repeat(2) {
-            interactions.recordImpression(id, user, "recommended")
+            val impression = interactions.recordImpression(id, user, "recommended")
+            assertEquals(0, impression.shownAt.nano % 1000)
             playback.saveProgress(id, user, VideoProgressRequest(20, 20, 20.0))
         }
         assertEquals(1, impressions.findAll().count { it.videoId == id && it.outcome == "complete" })

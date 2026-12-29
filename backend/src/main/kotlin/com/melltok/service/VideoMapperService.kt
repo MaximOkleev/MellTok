@@ -85,7 +85,9 @@ class VideoMapperService(
             uploadApprovedAt = video.uploadApprovedAt.takeIf { context.admin },
             similarVideoId = video.similarVideoId.takeIf { context.admin },
             uploadWidth = video.uploadWidth.takeIf { context.admin },
-            uploadHeight = video.uploadHeight.takeIf { context.admin }
+            uploadHeight = video.uploadHeight.takeIf { context.admin },
+            sourceAuthor = video.sourceAuthor.takeIf { context.admin },
+            publicationRights = video.publicationRights.takeIf { context.admin }
         )
     }
 }

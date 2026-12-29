@@ -6,6 +6,7 @@ import com.melltok.exception.ConflictException
 import java.nio.file.Path
 
 data class StoredUpload(val name: String, val path: Path, val inspection: UploadInspection?)
+data class InspectedImport(val inspection: UploadInspection, val preview: String, val thumbnailSheet: String)
 
 data class UploadInspection(val hash: String, val width: Int, val height: Int, val seconds: Int, val signature: String) {
     companion object {
@@ -41,6 +42,8 @@ class UploadRejected(val reason: String) : ValidationException("Upload check fai
 internal val reviewCodes = setOf("CLEAR", "SENSITIVE", "VIOLENCE", "UNCERTAIN")
 
 fun Video.requireUploadApproval() {
+    if (publicationRights != null && publicationRights != "AUTHORIZED")
+        throw ConflictException("Publication rights must be confirmed")
     if (uploadReview != null && (uploadApprovedAt == null || uploadReview !in reviewCodes || visualSignature == null))
         throw ConflictException("Manual approval required")
 }

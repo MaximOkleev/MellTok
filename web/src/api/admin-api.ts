@@ -119,9 +119,9 @@ export function updateVideoStatus(sessionKey: string, videoId: number, status: s
   })
 }
 
-export function approveManualUpload(sessionKey: string, id: number, acceptWarnings: boolean): Promise<VideoDto> {
+export function approveManualUpload(sessionKey: string, id: number, acceptWarnings: boolean, sourceAuthor?: string): Promise<VideoDto> {
   return apiClient.request<VideoDto>('POST', `/api/admin/videos/${id}/upload-approval`, {
-    sessionKey, body: { reviewed: true, acceptWarnings }
+    sessionKey, body: { reviewed: true, acceptWarnings, publicationAuthorized: true, sourceAuthor }
   })
 }
 

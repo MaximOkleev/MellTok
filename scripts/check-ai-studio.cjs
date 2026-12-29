@@ -17,7 +17,7 @@ async function check(browser, width, height) {
   const video = {id:1,url:'/api/videos/1/file',previewUrl:null,telegramMessageId:null,caption:'Synthetic',durationSec:10,status:'ACTIVE',processingStatus:'READY',
     views:0,likes:0,createdAt:'2026-01-01T00:00:00Z'}
   let reviewed = false
-  const review = {...video,id:2,status:'QUARANTINED',uploadReview:'PENDING',similarVideoId:1}
+  const review = {...video,id:2,status:'QUARANTINED',uploadReview:'PENDING',similarVideoId:1,publicationRights:'UNKNOWN',sourceAuthor:'Synthetic creator'}
   await page.route('**/*', route => {
     const req = route.request()
     const {pathname:p,searchParams:q} = new URL(req.url())
@@ -26,7 +26,7 @@ async function check(browser, width, height) {
     if (p === '/api/admin/videos') return json({items:[video,review],total:105,page:0,size:50,hasMore:true})
     if (p === '/api/admin/videos/2/media-access') return json({...review,url:'/api/admin/media/2/file?grant=synthetic'})
     if (p === '/api/admin/videos/2/upload-approval') {
-      assert.deepEqual(req.postDataJSON(), {reviewed:true,acceptWarnings:true})
+      assert.deepEqual(req.postDataJSON(), {reviewed:true,acceptWarnings:true,publicationAuthorized:true})
       reviewed = true
       return json({...review,status:'ACTIVE',uploadReview:'UNCERTAIN',uploadApprovedAt:'2026-01-01T00:00:00Z'})
     }

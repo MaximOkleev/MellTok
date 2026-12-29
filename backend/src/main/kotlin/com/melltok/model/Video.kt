@@ -52,6 +52,8 @@ class Video(
     var originalFileName: String? = null,
     var sourceChatId: String? = null,
     var sourceMessageUrl: String? = null,
+    @Column(length = 255) var sourceAuthor: String? = null,
+    @Column(length = 16) var publicationRights: String? = null,
     var sizeBytes: Long? = null,
     var durationSec: Int? = null,
 

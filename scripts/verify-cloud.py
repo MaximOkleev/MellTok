@@ -27,6 +27,7 @@ def main():
     parser.add_argument("--av-database", type=Path, required=True, help="Prepared disposable ClamAV signatures")
     parser.add_argument("--search-only", action="store_true", help="Use a single synthetic upload for search validation; omit upload regressions")
     parser.add_argument("--browser-check", action="store_true", help="Check the search coverage banner in local Chrome")
+    parser.add_argument("--import-check", action="store_true", help="Exercise Telegram import with synthetic messages and isolated scanner")
     parser.add_argument("--expired-lease", action="store_true", help="Exercise V24 persisted lease recovery on restart")
     args = parser.parse_args()
     if not args.av_database.is_dir():
@@ -85,6 +86,7 @@ def main():
             assert uploaded["status"] == "QUARANTINED", uploaded["status"]
             vid = uploaded["id"]
             assert uploaded["uploadReview"] == "PENDING" and uploaded["uploadWidth"] == 160
+            assert uploaded["publicationRights"] == "UNKNOWN"
             blocked = client.patch(origin + f"/api/admin/videos/{vid}/status", json={"status": "ACTIVE"}, timeout=30)
             assert blocked.status_code == 409, blocked.status_code
             assert client.get(origin + f"/api/videos/{vid}/file", timeout=30).status_code == 404
@@ -102,7 +104,8 @@ def main():
                                     stdout=subprocess.PIPE).stdout
                 similar = api("POST", "admin/videos/upload", files={"file": ("alternate.mp4", alternate, "video/mp4")}).json()
                 assert similar["status"] == "QUARANTINED" and similar["similarVideoId"] == vid, similar
-            approved = api("POST", f"admin/videos/{vid}/upload-approval", json={"reviewed": True, "acceptWarnings": True}).json()
+            assert client.post(origin + f"/api/admin/videos/{vid}/upload-approval", json={"reviewed": True, "acceptWarnings": True}, timeout=30).status_code == 409
+            approved = api("POST", f"admin/videos/{vid}/upload-approval", json={"reviewed": True, "acceptWarnings": True, "publicationAuthorized": True}).json()
             assert approved["status"] == "ACTIVE" and approved["uploadReview"] == "UNCERTAIN"
             for feed in ("videos/latest", "videos/feed"):
                 assert vid in [v["id"] for v in api("GET", feed).json()]
@@ -157,9 +160,55 @@ def main():
                                     stdout=subprocess.PIPE).stdout.decode().strip()
                 assert recovered == "PENDING:PENDING", recovered
                 print("V24 persisted expired lease returned to QUEUED after backend restart.")
+            if args.import_check:
+                compose("run", "--rm", "-T", "--no-deps", "-e", "TELEGRAM_CHAT=melltok_synthetic",
+                        "-e", "TELEGRAM_API_ID=", "-e", "TELEGRAM_API_HASH=", "--entrypoint", "python",
+                        "telegram-importer", "-B", "-", input=(ROOT / "scripts/cloud-import-fixture.py").read_bytes(),
+                        timeout=900)
+                rows = api("GET", "admin/videos", params={"status":"QUARANTINED", "size":100}).json()["items"]
+                imported = next(v for v in rows if v["telegramMessageId"] == 3801)
+                imported_id = int(imported["id"])
+                assert imported["sourceAuthor"] == "Synthetic creator" and imported["publicationRights"] == "UNKNOWN"
+                assert imported["uploadReview"] == "PENDING" and imported["aiStatus"] == "PENDING"
+                assert imported["previewUrl"] and imported["thumbnailSheetUrl"]
+                assert all(v["telegramMessageId"] not in (3802, 3803, 3804) for v in rows)
+                for suffix in ("file", "preview", "thumbnail-sheet"):
+                    assert client.get(origin + f"/api/videos/{imported_id}/{suffix}", timeout=15).status_code == 404
+                assert client.patch(origin + f"/api/admin/videos/{imported_id}/status", json={"status":"ACTIVE"}, timeout=30).status_code == 409
+                assert client.post(origin + f"/api/admin/videos/{imported_id}/upload-approval",
+                                   json={"reviewed": True, "acceptWarnings": True}, timeout=30).status_code == 409
+                grant = api("POST", f"admin/videos/{imported_id}/media-access").json()
+                for key in ("previewUrl", "thumbnailSheetUrl"):
+                    jpeg = client.get(origin + grant[key], timeout=30)
+                    assert jpeg.status_code == 200 and jpeg.content.startswith(b"\xff\xd8")
+                assert not client.post(origin + "/internal", json={}, timeout=10).ok
+                approved_import = api("POST", f"admin/videos/{imported_id}/upload-approval",
+                                      json={"reviewed": True, "acceptWarnings": True, "publicationAuthorized": True}).json()
+                assert approved_import["status"] == "ACTIVE" and approved_import["publicationRights"] == "AUTHORIZED"
+                media = api("GET", f"videos/{imported_id}/file", headers={"Range":"bytes=0-63"})
+                assert media.status_code == 206 and len(media.content) == 64
+                for suffix in ("preview", "thumbnail-sheet"):
+                    assert requests.get(origin + f"/api/videos/{imported_id}/{suffix}", timeout=15).content.startswith(b"\xff\xd8")
+                public = requests.get(origin + f"/api/videos/{imported_id}", timeout=15).json()
+                assert "publicationRights" not in public and "sourceAuthor" not in public
+                def queued_import():
+                    sql = ("SELECT j.status || ':' || COALESCE(j.requested_by::text,'system') || ':' || i.status "
+                           "FROM video_ai_job_items i JOIN video_ai_jobs j ON j.id=i.job_id "
+                           f"WHERE i.video_id={imported_id}")
+                    return compose("exec", "-T", "postgres", "psql", "-XAt", "-U", "melltok", "-d", "melltok",
+                                   "-c", sql, stdout=subprocess.PIPE).stdout.decode().strip()
+                assert queued_import() == "QUEUED:system:PENDING"
+                compose("restart", "backend")
+                compose("up", "-d", "--wait", "--wait-timeout", "180", "--no-build")
+                assert queued_import() == "QUEUED:system:PENDING"
+                assert api("GET", f"videos/{imported_id}/file", headers={"Range":"bytes=0-63"}).content == media.content
+                print("Stage 38 cloud import: private quarantine, explicit rights, preview, timeline, Range and waiting job survived restart.")
             print("Cloud smoke: frontend, login, upload/quarantine, feed, text search, Range, favorites, disabled services and durable QUEUED job passed.")
         finally:
-            compose("down", "-v")
+            if args.import_check:
+                compose("--profile", "importer", "down", "-v")
+            else:
+                compose("down", "-v")
 
 
 if __name__ == "__main__":

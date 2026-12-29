@@ -1,4 +1,4 @@
-"""Networkless inspection of manual uploads. No catalog mount or model access."""
+"""Networkless inspection of manual uploads and Telegram imports. No catalog mount or model access."""
 import hashlib
 import json
 import math
@@ -83,20 +83,48 @@ def inspect(path):
         return "INVALID_MEDIA"
 
 
+def imported_images(path, seconds):
+    fmt = {".webm": "matroska", ".mkv": "matroska", ".avi": "avi"}.get(path.suffix, "mov")
+    source = ["-protocol_whitelist", "file", "-f", fmt, "-threads", "2", "-i", str(path)]
+    frames = (
+        (".preview.jpg", ["-ss", "0", *source, "-map", "0:v:0",
+                          "-vf", "scale=960:960:force_original_aspect_ratio=decrease"]),
+        (".thumbs.jpg", [*source, "-map", "0:v:0",
+                         "-vf", f"fps=10/{max(1, seconds)},scale=160:90:force_original_aspect_ratio=increase,crop=160:90,tile=10x1"]),
+    )
+    for suffix, args in frames:
+        jpeg = media(["ffmpeg", "-nostdin", "-v", "error", *args, "-frames:v", "1",
+                      "-threads", "1", "-q:v", "4", "-c:v", "mjpeg", "-f", "image2pipe", "pipe:1"], 30)
+        if not 4 <= len(jpeg) <= 2 * 1024 * 1024 or not jpeg.startswith(b"\xff\xd8") or not jpeg.endswith(b"\xff\xd9"):
+            raise ValueError("Invalid generated preview")
+        result = RESULTS / (path.name + suffix)
+        temp = RESULTS / (path.name + suffix + ".part")
+        temp.write_bytes(jpeg)
+        temp.replace(result)
+
+
 def poll():
     for path in INBOX.iterdir():
-        if not re.fullmatch(r"upload_[a-f0-9-]{36}\.(mp4|mov|webm|mkv|avi|m4v)", path.name):
+        if not re.fullmatch(r"(upload|import)_[a-f0-9-]{36}\.(mp4|mov|webm|mkv|avi|m4v)", path.name):
             continue
         result = RESULTS / path.name
         if result.exists() or path.is_symlink() or not path.is_file():
             continue
         verdict = inspect(path)
+        if path.name.startswith("import_") and verdict.startswith("CLEAN "):
+            try:
+                imported_images(path, int(verdict.split()[4]))
+            except (OSError, ValueError, subprocess.SubprocessError):
+                verdict = "INVALID_MEDIA"
+                for suffix in (".preview.jpg", ".thumbs.jpg", ".preview.jpg.part", ".thumbs.jpg.part"):
+                    (RESULTS / (path.name + suffix)).unlink(missing_ok=True)
         if path.is_file():
             temp = RESULTS / ".verdict"
             temp.write_text(verdict, encoding="ascii")
             temp.replace(result)
-    for result in RESULTS.glob("upload_*"):
-        if not (INBOX / result.name).exists():
+    for result in RESULTS.iterdir():
+        match = re.fullmatch(r"((upload|import)_[a-f0-9-]{36}\.(mp4|mov|webm|mkv|avi|m4v))(?:\.(?:preview|thumbs)\.jpg(?:\.part)?)?", result.name)
+        if match and not (INBOX / match.group(1)).exists():
             result.unlink(missing_ok=True)
 
 

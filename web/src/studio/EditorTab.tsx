@@ -74,6 +74,8 @@ export function EditorTab({
             PENDING: 'ожидает локального обработчика', CLEAR: 'на выборочных кадрах явных признаков не найдено',
             SENSITIVE: 'возможен чувствительный контент', VIOLENCE: 'возможное насилие', UNCERTAIN: 'неопределённый результат'
           })[reviewMedia.uploadReview || 'UNCERTAIN']}. ИИ не заменяет просмотр.</p>
+          {reviewMedia.publicationRights === 'UNKNOWN' && <p>Перед публикацией нужно подтвердить право на распространение. Автор: {reviewMedia.sourceAuthor || 'не указан'}.</p>}
+          {reviewMedia.sourceMessageUrl && <p>Источник: <a href={reviewMedia.sourceMessageUrl.startsWith('https://t.me/') ? reviewMedia.sourceMessageUrl : undefined} target="_blank" rel="noreferrer">Telegram</a></p>}
           {reviewMedia.similarVideoId != null && <p>Возможный визуальный дубль видео #{reviewMedia.similarVideoId}.</p>}
           <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void approveUploadReview()}>Просмотрено: одобрить публикацию</button>
           <button type="button" className="btn btn-secondary" onClick={() => setReviewMedia(null)}>Закрыть</button>

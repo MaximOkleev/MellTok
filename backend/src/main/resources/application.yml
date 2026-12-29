@@ -53,6 +53,9 @@ admin:
 importer:
   url: ${IMPORTER_URL:http://telegram-importer:8090}
   token: ${IMPORT_TOKEN:}
+  strict-media: ${IMPORT_STRICT_MEDIA:false}
+
+search.vision.token: ${SEARCH_TOKEN:${IMPORT_TOKEN:}}
 
 ai:
   jobs:

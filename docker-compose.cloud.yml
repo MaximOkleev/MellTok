@@ -47,11 +47,13 @@ services:
       JWT_SECRET: ${JWT_SECRET:?Set a random JWT_SECRET of at least 32 characters}
       IMPORT_TOKEN: ${IMPORT_TOKEN:?Set a random IMPORT_TOKEN of at least 24 characters}
       AI_LOCAL_WORKER_ENABLED: "false"
+      IMPORT_STRICT_MEDIA: "true"
       AI_REMOTE_LEASE_SECONDS: "${AI_REMOTE_LEASE_SECONDS:-90}"
       AI_REMOTE_MAX_FAILURES: "${AI_REMOTE_MAX_FAILURES:-3}"
       IMPORTER_URL: "${CLOUD_IMPORTER_URL:-}"
       SEARCH_VISION_URL: "${CLOUD_SEARCH_VISION_URL:-}"
       SEARCH_VISION_MODE: "${CLOUD_SEARCH_MODE:-metadata}"
+      SEARCH_TOKEN: "${CLOUD_SEARCH_TOKEN:-}"
       OLLAMA_URL: ""
       VIDEO_DIR: /videos
       APP_COOKIE_SECURE: "${COOKIE_SECURE:-false}"
@@ -108,6 +110,7 @@ services:
       SEARCH_VISION_URL: ""
       OLLAMA_URL: ""
       IMPORT_AI_ENABLED: "false"
+      IMPORT_STRICT_MEDIA: "true"
       VIDEO_DIR: /videos
       SESSION_DIR: /app/sessions
       DATA_DIR: /app/data
@@ -137,7 +140,7 @@ services:
     image: ${CLOUD_SEARCH_IMAGE:-melltok-cloud-video-search}
     networks: [media]
     environment:
-      IMPORT_TOKEN: ${IMPORT_TOKEN:?Set a random IMPORT_TOKEN}
+      IMPORT_TOKEN: "${CLOUD_SEARCH_TOKEN:-}"
       SEARCH_ENABLE_EVIDENCE: "${CLOUD_SEARCH_ENABLE_EVIDENCE:-false}"
       SEARCH_INDEX_MODE: "${CLOUD_SEARCH_INDEX_MODE:-full}"
     volumes:

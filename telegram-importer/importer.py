@@ -45,6 +45,14 @@ IMPORT_FAILED = Counter("import_jobs_failed", "Failed Telegram import jobs", ["m
 FFMPEG_SECONDS = Histogram("ffmpeg_processing_seconds", "FFmpeg processing time", ["operation"])
 AI_SECONDS = Histogram("ai_analysis_seconds", "AI analysis time", ["operation"])
 
+def strict_media():
+    return os.getenv("IMPORT_STRICT_MEDIA", "false").lower() in {"1", "true", "yes"}
+
+
+class ImportRejected(ValueError):
+    pass
+
+
 def get_video_meta(message):
     if not message or not message.media:
         return None
@@ -53,7 +61,11 @@ def get_video_meta(message):
         is_video = is_video or str(getattr(message.file, "mime_type", "") or "").startswith("video/")
     if not is_video:
         return None
+    forward = getattr(message, "fwd_from", None)
+    author = getattr(message, "post_author", None) or getattr(forward, "from_name", None)
     return {
+        "caption": str(getattr(message, "message", "") or "").strip()[:2000],
+        "source_author": str(author).strip()[:255] if author else None,
         "duration": int(getattr(message.file, "duration", 0) or 0) or None,
         "original_name": getattr(message.file, "name", None) or f"telegram_{message.id}.mp4",
         "size": int(getattr(message.file, "size", 0) or 0),
@@ -192,6 +204,7 @@ def send_to_backend(message_id: int, stored_name: str, meta: dict, preview_name:
             "originalFileName": meta["original_name"],
             "sourceChatId": str(CHAT_ID),
             "sourceMessageUrl": source_message_url(message_id),
+            "sourceAuthor": meta.get("source_author"),
             "sizeBytes": size,
             "durationSec": meta.get("duration"),
             "previewFileName": preview_name,
@@ -205,8 +218,20 @@ def send_to_backend(message_id: int, stored_name: str, meta: dict, preview_name:
             "aiConfidence": metadata["confidence"],
         },
         headers={"X-Import-Token": IMPORT_TOKEN},
-        timeout=90,
+        timeout=(10, 450) if strict_media() else 90,
+        allow_redirects=False,
     )
+    if response.is_redirect:
+        raise RuntimeError("Unexpected backend redirect")
+    if strict_media() and response.status_code in (400, 507):
+        try:
+            code = response.json().get("code")
+        except (ValueError, AttributeError):
+            code = None
+        if response.status_code == 507 and code in ("STORAGE_QUOTA", "STORAGE_DISK_RESERVE"):
+            raise StoragePaused(code.removeprefix("STORAGE_").lower(), size)
+        if code in ("AV_BLOCKED", "INVALID_MEDIA", "DURATION_LIMIT", "RESOLUTION_LIMIT", "SIZE_LIMIT"):
+            raise ImportRejected(code)
     response.raise_for_status()
     return response.json()
 
@@ -223,6 +248,7 @@ async def process_message(conn, message, counters: dict):
         raise ValueError("unexpected link in video storage")
     new_file = not file_path.exists()
     needs_download = not file_path.is_file() or file_path.stat().st_size == 0
+    strict = strict_media()
     if meta["size"] and meta["size"] > MAX_VIDEO_SIZE_BYTES:
         raise ValueError(f"video exceeds MAX_VIDEO_SIZE_MB ({meta['size']} bytes)")
     if needs_download:
@@ -235,31 +261,54 @@ async def process_message(conn, message, counters: dict):
                 raise RuntimeError("Telegram returned an empty file")
             if actual > MAX_VIDEO_SIZE_BYTES:
                 raise ValueError("downloaded video exceeds MAX_VIDEO_SIZE_MB")
+            if strict and meta["size"] and actual != meta["size"]:
+                raise ValueError("Telegram download length differs from declared size")
             lease.publish(file_path)
         counters["downloaded"] += 1
     size = file_path.stat().st_size
     if size > MAX_VIDEO_SIZE_BYTES:
         raise ValueError("stored video exceeds MAX_VIDEO_SIZE_MB")
+    if strict and meta["size"] and size != meta["size"]:
+        raise ValueError("Stored file length differs from Telegram declared size")
     file_hash = sha256(file_path)
     update_job(conn, message.id, "PROCESSING", file_hash=file_hash, size_bytes=size)
     generated_names = (f"preview_{message.id}.jpg", f"thumbs_{message.id}.jpg")
     new_images = {name for name in generated_names if not (VIDEO_DIR / name).exists()}
+    if strict:
+        # The networkless scanner on the server is the first component to decode new media.
+        preview_name = thumbnail_sheet_name = None
+        metadata = dict(title=meta.get("caption") or f"Видео #{message.id}", category=None, tags=None, confidence=None)
+    else:
+        try:
+            preview_name = make_preview(file_path, message.id)
+            if preview_name:
+                counters["previewed"] += 1
+            meta["duration"] = meta.get("duration") or probe_duration(file_path)
+            thumbnail_sheet_name = make_thumbnail_sheet(file_path, message.id, meta.get("duration"))
+        except StoragePaused as exc:
+            _rollback_partial(new_images | ({stored_name} if new_file else set()), exc)
+            raise
+        metadata = import_metadata(file_path, message.id, meta["duration"])
     try:
-        preview_name = make_preview(file_path, message.id)
-        if preview_name:
-            counters["previewed"] += 1
-        meta["duration"] = meta.get("duration") or probe_duration(file_path)
-        thumbnail_sheet_name = make_thumbnail_sheet(file_path, message.id, meta.get("duration"))
+        backend = send_to_backend(message.id, stored_name, meta, preview_name, thumbnail_sheet_name, metadata, file_hash, size)
     except StoragePaused as exc:
-        _rollback_partial(new_images | ({stored_name} if new_file else set()), exc)
+        if strict and new_file:
+            _rollback_partial({stored_name}, exc)
         raise
-    metadata = import_metadata(file_path, message.id, meta["duration"])
-    backend = send_to_backend(message.id, stored_name, meta, preview_name, thumbnail_sheet_name, metadata, file_hash, size)
+    except ImportRejected:
+        if strict and new_file:
+            with locked(VIDEO_DIR):
+                if file_path.is_file() and not file_path.is_symlink() and sha256(file_path) == file_hash:
+                    file_path.unlink()
+        raise
+    if strict and backend.get("saved") is True and backend.get("video", {}).get("previewUrl"):
+        counters["previewed"] += 1
     # Older backends and repeat registrations only return saved=false. Keep their files.
     original = backend.get("duplicateOfFile")
-    cleanup = (backend.get("saved") is False and new_file and isinstance(original, str)
+    cleanup = (backend.get("saved") is False and (new_file or strict) and isinstance(original, str)
                and Path(original).name == original and original != stored_name
-               and (VIDEO_DIR / original).is_file())
+               and not (VIDEO_DIR / original).is_symlink() and (VIDEO_DIR / original).is_file()
+               and (not strict or sha256(VIDEO_DIR / original) == file_hash))
     update_job(conn, message.id, "READY", file_name=original if cleanup else stored_name,
                file_hash=file_hash, size_bytes=size)
     if cleanup:

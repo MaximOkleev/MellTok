@@ -25,6 +25,22 @@ class VideoFileServiceTest {
     private fun service(quota: Long = 0) = VideoFileService(directory.toString(), quota)
 
     @Test
+    fun `scan scratch cleanup removes only abandoned protocol files`() {
+        val files = service()
+        val inbox = Files.createDirectory(directory.resolve("inbox"))
+        val old = Files.writeString(inbox.resolve("import_00000000-0000-0000-0000-000000000001.mp4"), "old")
+        val partial = Files.writeString(inbox.resolve(".upload_00000000-0000-0000-0000-000000000002.mp4.part"), "partial")
+        val unrelated = Files.writeString(inbox.resolve("original.mp4"), "keep")
+        val active = Files.writeString(inbox.resolve("import_00000000-0000-0000-0000-000000000003.mp4"), "active")
+        listOf(old, partial, unrelated).forEach { Files.setLastModifiedTime(it, FileTime.fromMillis(0)) }
+        assertEquals(2, files.cleanupStaleScanInput(inbox, java.time.Instant.now().minusSeconds(86400)))
+        assertFalse(Files.exists(old))
+        assertFalse(Files.exists(partial))
+        assertEquals("keep", Files.readString(unrelated))
+        assertEquals("active", Files.readString(active))
+    }
+
+    @Test
     fun `partial Telegram writes are charged once and an abandoned lease expires`() {
         val files = service(12)
         val part = ".0123456789abcdef0123456789abcdef.part"

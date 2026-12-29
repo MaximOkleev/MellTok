@@ -59,14 +59,22 @@ class VideoAiJobService(
     }
 
     @Transactional
-    fun enqueue(videoIds: List<Long>, reprocess: Boolean, user: User, batchId: String? = null): VideoAiJobDto {
+    fun enqueue(videoIds: List<Long>, reprocess: Boolean, user: User, batchId: String? = null): VideoAiJobDto =
+        toDto(enqueueJob(videoIds, reprocess, user.id, batchId), user)
+
+    @Transactional
+    fun enqueueImported(videoId: Long) {
+        enqueueJob(listOf(videoId), false, null, null)
+    }
+
+    private fun enqueueJob(videoIds: List<Long>, reprocess: Boolean, requestedBy: Long?, batchId: String?): VideoAiJob {
         val requestedIds = videoIds.distinct().take(batchSize).sorted()
         if (requestedIds.isEmpty()) throw ValidationException("No videos available for AI processing")
         val rows = videos.lockAllByIdIn(requestedIds).filter { it.status != VideoStatus.DELETED }
         val ids = rows.mapNotNull { it.id }.sorted()
         if (ids.isEmpty()) throw ValidationException("No videos available for AI processing")
         val activeKey = fingerprint(ids, reprocess)
-        jobs.findByActiveKey(activeKey)?.let { return toDto(it, user) }
+        jobs.findByActiveKey(activeKey)?.let { return it }
         if (jobs.findAllByStatusIn(listOf(VideoAiJobStatus.QUEUED, VideoAiJobStatus.PROCESSING))
                 .any { active -> parseIds(active.videoIds).any { it in ids } }) {
             throw ConflictException("Some videos already have an active AI job")
@@ -78,10 +86,10 @@ class VideoAiJobService(
         val now = Instant.now()
         val job = jobs.save(VideoAiJob(
             id = UUID.randomUUID().toString(), videoIds = ids.joinToString(","), reprocess = reprocess,
-            requestedBy = user.id, batchId = batchId, activeKey = activeKey, createdAt = now, updatedAt = now
+            requestedBy = requestedBy, batchId = batchId, activeKey = activeKey, createdAt = now, updatedAt = now
         ))
         items.saveAll(ids.map { VideoAiJobItem(job = job, videoId = it) })
-        return toDto(job, user)
+        return job
     }
 
     @Transactional(readOnly = true)

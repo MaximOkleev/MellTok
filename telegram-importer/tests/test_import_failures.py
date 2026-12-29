@@ -63,6 +63,15 @@ class SharedStorageTests(unittest.TestCase):
 
 
 class AnalysisTests(unittest.TestCase):
+    def test_internal_import_redirect_is_not_followed_or_treated_as_definitive_rejection(self):
+        with patch.dict(os.environ, {"IMPORT_STRICT_MEDIA": "true"}), \
+                patch.object(importer.requests, "post", return_value=SimpleNamespace(is_redirect=True)) as post:
+            with self.assertRaises(RuntimeError):
+                importer.send_to_backend(7, "tg_7.mp4", {"original_name":"example.mp4"}, None, None,
+                                         {"title":"fixture","category":None,"tags":None,"confidence":None},
+                                         "a"*64, 10)
+            self.assertFalse(post.call_args.kwargs["allow_redirects"])
+
     def test_cloud_import_does_not_invoke_analysis_or_claim_failure(self):
         with patch.dict(os.environ, {"IMPORT_AI_ENABLED": "false"}), patch.object(importer, "analyze_preview") as analyze:
             metadata = importer.import_metadata(Path("a.mp4"), 7, 3)
@@ -217,6 +226,59 @@ class ImportFailureTests(unittest.IsolatedAsyncioTestCase):
 
     async def run_message(self):
         return await importer.process_message(self.conn, self.message, self.counters)
+
+    async def test_strict_cloud_import_never_decodes_or_invokes_ai_before_registration(self):
+        async def download(file):
+            file.write(b"123")
+        self.message.download_media.side_effect = download
+        response = {"saved": True, "video": {"previewUrl": "/api/videos/7/preview"}}
+        with patch.dict(os.environ, {"IMPORT_STRICT_MEDIA": "true", "IMPORT_AI_ENABLED": "true"}), \
+                patch.object(importer, "send_to_backend", return_value=response) as send, \
+                patch.object(importer, "probe_duration") as probe, \
+                patch.object(importer, "import_metadata") as metadata:
+            await self.run_message()
+            probe.assert_not_called()
+            metadata.assert_not_called()
+            importer.make_preview.assert_not_called()
+            importer.make_thumbnail_sheet.assert_not_called()
+            self.assertEqual((None, None), send.call_args.args[3:5])
+            self.assertEqual(1, self.counters["previewed"])
+            self.assertTrue(common.is_imported(self.conn, 123))
+
+    async def test_strict_cloud_rejection_cleans_new_file_but_timeout_preserves_it(self):
+        async def download(file):
+            file.write(b"123")
+        self.message.download_media.side_effect = download
+        with patch.dict(os.environ, {"IMPORT_STRICT_MEDIA": "true"}), \
+                patch.object(importer, "send_to_backend", side_effect=importer.ImportRejected("INVALID_MEDIA")):
+            with self.assertRaises(importer.ImportRejected):
+                await self.run_message()
+            self.assertFalse((self.root / "tg_123.mp4").exists())
+        with patch.dict(os.environ, {"IMPORT_STRICT_MEDIA": "true"}), \
+                patch.object(importer, "send_to_backend", side_effect=TimeoutError()):
+            with self.assertRaises(TimeoutError):
+                await self.run_message()
+            self.assertEqual(b"123", (self.root / "tg_123.mp4").read_bytes())
+
+    async def test_backend_redirect_does_not_authorize_file_cleanup(self):
+        async def download(file):
+            file.write(b"123")
+        self.message.download_media.side_effect = download
+        with patch.dict(os.environ, {"IMPORT_STRICT_MEDIA": "true"}), \
+                patch.object(importer, "send_to_backend", side_effect=RuntimeError("Unexpected backend redirect")):
+            with self.assertRaisesRegex(RuntimeError, "Unexpected backend redirect"):
+                await self.run_message()
+            self.assertEqual(b"123", (self.root / "tg_123.mp4").read_bytes())
+
+    async def test_strict_cloud_rejects_truncated_download(self):
+        async def download(file):
+            file.write(b"12")
+        self.message.download_media.side_effect = download
+        with patch.dict(os.environ, {"IMPORT_STRICT_MEDIA": "true"}):
+            with self.assertRaisesRegex(ValueError, "length differs"):
+                await self.run_message()
+            self.assertFalse((self.root / "tg_123.mp4").exists())
+            importer.send_to_backend.assert_not_called()
 
     async def test_preview_quota_failure_releases_only_new_media(self):
         async def download(file):

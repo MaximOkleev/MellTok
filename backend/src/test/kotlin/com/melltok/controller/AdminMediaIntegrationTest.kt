@@ -164,6 +164,37 @@ class AdminMediaIntegrationTest @Autowired constructor(
         mvc.get("/api/videos/$id/file").andExpect { status { isOk() } }
     }
 
+    @Test
+    fun `new cloud media needs explicit publication rights in addition to review`() {
+        val token = adminToken("rights-admin")
+        val media = createFile("mp4", "synthetic rights".toByteArray())
+        val video = videos.saveAndFlush(Video(storedFileName = media.fileName.toString(),
+            status = VideoStatus.QUARANTINED, fileHash = files.sha256(media), uploadReview = "PENDING",
+            publicationRights = "UNKNOWN", sourceAuthor = "Reported creator",
+            visualSignature = "0".repeat(90), uploadWidth = 160, uploadHeight = 240))
+        val id = requireNotNull(video.id)
+        mvc.post("/api/admin/videos/$id/upload-approval") {
+            header(HttpHeaders.AUTHORIZATION, token)
+            contentType = org.springframework.http.MediaType.APPLICATION_JSON
+            content = """{"reviewed":true,"acceptWarnings":true}"""
+        }.andExpect { status { isConflict() } }
+        mvc.get("/api/videos/$id/file").andExpect { status { isNotFound() } }
+        mvc.post("/api/admin/videos/$id/upload-approval") {
+            header(HttpHeaders.AUTHORIZATION, token)
+            contentType = org.springframework.http.MediaType.APPLICATION_JSON
+            content = """{"reviewed":true,"acceptWarnings":true,"publicationAuthorized":true}"""
+        }.andExpect {
+            status { isOk() }
+            jsonPath("$.publicationRights") { value("AUTHORIZED") }
+            jsonPath("$.sourceAuthor") { value("Reported creator") }
+        }
+        mvc.get("/api/videos/$id").andExpect {
+            status { isOk() }
+            jsonPath("$.publicationRights") { doesNotExist() }
+            jsonPath("$.sourceAuthor") { doesNotExist() }
+        }
+    }
+
     private fun adminToken(username: String): String {
         val response = auth.register(username, "strong-pass-1")
         val user = users.findByUsername(username)!!

@@ -22,6 +22,7 @@ export interface ImportVideoRequest {
   "originalFileName"?: string
   "sourceChatId"?: string
   "sourceMessageUrl"?: string
+  "sourceAuthor"?: string
   "sizeBytes"?: number
   "durationSec"?: number
   "caption"?: string
@@ -83,6 +84,8 @@ export interface VideoDto {
   "similarVideoId"?: number
   "uploadWidth"?: number
   "uploadHeight"?: number
+  "sourceAuthor"?: string
+  "publicationRights"?: string
 }
 
 export interface ImportRunReportRequest {
@@ -159,6 +162,8 @@ export interface ChangePasswordRequest {
 export interface ApproveUploadRequest {
   "reviewed": boolean
   "acceptWarnings": boolean
+  "publicationAuthorized": boolean
+  "sourceAuthor"?: string
 }
 
 export interface VideoAiJobDto {

@@ -9,12 +9,17 @@ import java.net.URI
 class SecurityConfigurationValidator(
     @Value("\${importer.token}") private val importToken: String,
     @Value("\${jwt.secret}") private val jwtSecret: String,
-    @Value("\${app.frontend-origin}") private val frontendOrigin: String
+    @Value("\${app.frontend-origin}") private val frontendOrigin: String,
+    @Value("\${importer.strict-media:false}") private val strictMedia: Boolean = false,
+    @Value("\${search.vision.mode:auto}") private val searchMode: String = "auto",
+    @Value("\${search.vision.token:}") private val searchToken: String = ""
 ) {
     @PostConstruct
     fun validate() {
         require(importToken.trim().length >= 24) { "IMPORT_TOKEN must contain at least 24 characters" }
         require(importToken != jwtSecret) { "IMPORT_TOKEN and JWT_SECRET must be independent" }
+        if (strictMedia && searchMode.equals("extended", true)) require(searchToken.trim().length >= 24 &&
+            searchToken != importToken && searchToken != jwtSecret) { "Extended cloud search requires a separate CLOUD_SEARCH_TOKEN" }
         require(frontendOrigin.split(',').all { value ->
             val uri = runCatching { URI(value.trim()) }.getOrNull()
             uri != null && uri.scheme in setOf("http", "https") && !uri.host.isNullOrEmpty() &&

@@ -126,10 +126,13 @@ export function useCatalog({
     if (!window.confirm(warn
       ? 'Есть предупреждение или проверка ИИ не завершена. Подтверждаете, что лично просмотрели видео, проверили содержание и права на публикацию?'
       : 'Подтверждаете, что лично просмотрели видео, проверили содержание и права на публикацию?')) return
+    const author = reviewMedia.publicationRights === 'UNKNOWN' && !reviewMedia.sourceAuthor
+      ? window.prompt('Укажите автора видео, если он известен (можно оставить пустым).', '') : undefined
+    if (author === null) return
     setBusy(true)
     setError('')
     try {
-      const updated = await approveManualUpload(auth.sessionKey, reviewMedia.id, warn)
+      const updated = await approveManualUpload(auth.sessionKey, reviewMedia.id, warn, author?.trim().slice(0, 255))
       if (sessionKeyRef.current !== auth.sessionKey || !adminActive.current) return
       setVideos(current => current.map(row => row.id === updated.id ? updated : row))
       setReviewMedia(null)
