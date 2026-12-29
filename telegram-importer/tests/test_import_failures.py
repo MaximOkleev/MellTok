@@ -63,6 +63,20 @@ class SharedStorageTests(unittest.TestCase):
 
 
 class AnalysisTests(unittest.TestCase):
+    def test_cloud_import_does_not_invoke_analysis_or_claim_failure(self):
+        with patch.dict(os.environ, {"IMPORT_AI_ENABLED": "false"}), patch.object(importer, "analyze_preview") as analyze:
+            metadata = importer.import_metadata(Path("a.mp4"), 7, 3)
+            analyze.assert_not_called()
+            self.assertIsNone(metadata["confidence"])
+            self.assertIsNone(metadata.get("aiStatus"))
+            self.assertIsNone(metadata.get("aiError"))
+
+    def test_disabled_ollama_does_not_open_network_connection(self):
+        with patch.object(analysis, "OLLAMA_URL", ""), patch.object(analysis.requests, "get") as get:
+            self.assertFalse(analysis.model_health()["available"])
+            get.assert_not_called()
+
+
     def test_health_is_protected_and_checks_the_configured_local_model(self):
         client = server.app.test_client()
         self.assertEqual(401, client.get("/ai/health").status_code)

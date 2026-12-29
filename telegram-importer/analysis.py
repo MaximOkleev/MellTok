@@ -22,6 +22,8 @@ PROMPT = (
 
 def model_health():
     result = dict(model=OLLAMA_MODEL, available=False, error="MODEL_UNAVAILABLE")
+    if not OLLAMA_URL:
+        return result
     try:
         response = requests.get(f"{OLLAMA_URL}/api/tags", timeout=(0.6, 1.5))
         response.raise_for_status()

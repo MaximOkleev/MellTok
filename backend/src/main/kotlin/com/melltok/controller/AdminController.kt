@@ -96,6 +96,7 @@ class AdminController(
         names.firstNotNullOfOrNull { (this[it] as? Number)?.toInt() } ?: 0
 
     private fun <T> external(message: String, block: () -> T): T = try {
+        if (importerUrl.isBlank()) throw ExternalServiceException("Telegram importer is disabled")
         block()
     } catch (_: RestClientException) {
         throw ExternalServiceException(message)

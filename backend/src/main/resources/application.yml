@@ -56,6 +56,7 @@ importer:
 
 ai:
   jobs:
+    local-enabled: ${AI_LOCAL_WORKER_ENABLED:true}
     poll-delay-ms: ${AI_JOB_POLL_DELAY_MS:1000}
     initial-delay-ms: ${AI_JOB_INITIAL_DELAY_MS:2000}
     lease-seconds: ${AI_JOB_LEASE_SECONDS:7200}

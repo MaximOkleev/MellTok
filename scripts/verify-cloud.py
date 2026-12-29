@@ -1,0 +1,105 @@
+"""Smoke test of the minimal cloud stack; creates and removes only a unique disposable project."""
+import argparse
+import json
+import os
+from pathlib import Path
+import secrets
+import socket
+import subprocess
+import tempfile
+import time
+
+import requests
+
+ROOT = Path(__file__).resolve().parents[1]
+
+if not __debug__:
+    raise SystemExit("Run the disposable cloud smoke with assertions enabled")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--backend-image", default="melltok-cloud-backend")
+    parser.add_argument("--web-image", default="melltok-cloud-web")
+    parser.add_argument("--importer-image", default="melltok-cloud-importer")
+    args = parser.parse_args()
+    project = "melltok_cloud_test_" + secrets.token_hex(8)
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    origin = f"http://127.0.0.1:{port}"
+    username = "smoke-admin"
+    password = secrets.token_hex(32)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("COMPOSE_")}
+    env.update(POSTGRES_DB="melltok", POSTGRES_USER="melltok",
+               POSTGRES_PASSWORD=secrets.token_hex(32), JWT_SECRET=secrets.token_hex(32),
+               IMPORT_TOKEN=secrets.token_hex(32), ADMIN_USERNAME=username, ADMIN_PASSWORD=password,
+               COOKIE_SECURE="false", CLOUD_WEB_PORT=str(port), FRONTEND_ORIGIN=origin, APP_BASE_URL=origin,
+               CLOUD_IMPORTER_URL="", CLOUD_SEARCH_VISION_URL="", TELEGRAM_API_ID="", TELEGRAM_API_HASH="",
+               TELEGRAM_CHAT="", AUTO_IMPORT_ENABLED="false", MIN_FREE_STORAGE_BYTES="0", MAX_STORAGE_BYTES="0",
+               CLOUD_BACKEND_IMAGE=args.backend_image, CLOUD_WEB_IMAGE=args.web_image,
+               CLOUD_IMPORTER_IMAGE=args.importer_image)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        dotenv = Path(tmp) / "empty.env"
+        dotenv.touch()
+        def compose(*cmd, **kwargs):
+            return subprocess.run(["docker", "compose", "--env-file", str(dotenv), "-p", project,
+                                   "-f", str(ROOT / "docker-compose.cloud.yml"), *cmd],
+                                  env=env, cwd=ROOT, check=True, **kwargs)
+        config = json.loads(compose("config", "--format", "json", stdout=subprocess.PIPE).stdout)
+        assert set(config["services"]) == {"postgres", "upload-check", "backend", "web"}
+        assert not any(s.get("ports") for key, s in config["services"].items() if key != "web")
+        assert all(v.get("name", "").startswith(project + "_") for v in config["volumes"].values())
+        try:
+            compose("up", "-d", "--wait", "--wait-timeout", "180", "--no-build")
+            client = requests.Session()
+            client.trust_env = False
+            client.headers["X-MellTok-Request"] = "1"
+            def api(method, path, **kwargs):
+                response = client.request(method, origin + "/api/" + path, timeout=60, **kwargs)
+                response.raise_for_status()
+                return response
+            page = client.get(origin, timeout=15)
+            assert page.status_code == 200 and '<div id="root"' in page.text
+            api("POST", "auth/login", json=dict(username=username, password=password))
+            assert api("GET", "auth/me").json()["role"] == "ADMIN"
+            raw = compose("exec", "-T", "upload-check", "ffmpeg", "-v", "error", "-f", "lavfi",
+                          "-i", "testsrc2=size=160x240:rate=12:duration=2", "-an",
+                          "-c:v", "libx264", "-threads", "1",
+                          "-movflags", "frag_keyframe+empty_moov", "-f", "mp4", "pipe:1",
+                          stdout=subprocess.PIPE).stdout
+            assert raw
+            uploaded = api("POST", "admin/videos/upload", files={"file": ("cloud-test.mp4", raw, "video/mp4")},
+                           data={"caption": "cloud smoke synthetic"}).json()
+            assert uploaded["status"] == "QUARANTINED", uploaded["status"]
+            vid = uploaded["id"]
+            api("PATCH", f"admin/videos/{vid}/status", json={"status": "ACTIVE"})
+            for feed in ("videos/latest", "videos/feed"):
+                assert vid in [v["id"] for v in api("GET", feed).json()]
+            found = api("GET", "videos/search", params={"q": "cloud smoke synthetic"}).json()
+            assert vid in [v["id"] for v in found["items"]]
+            media = api("GET", f"videos/{vid}/file", headers={"Range": "bytes=0-63"})
+            assert media.status_code == 206 and media.content == raw[:64]
+            api("POST", f"videos/{vid}/favorite")
+            assert vid in [v["id"] for v in api("GET", "videos/favorites").json()]
+            assert vid in [v["id"] for v in api("GET", "videos/library/favorites").json()["items"]]
+            diagnostics = api("GET", "admin/system").json()
+            assert diagnostics["backend"]["status"] == diagnostics["database"]["status"] == "UP"
+            assert diagnostics["importer"]["status"] == diagnostics["ollama"]["status"] == "DISABLED"
+            job = api("POST", "admin/videos/ai-analyze", json={"ids": [vid]}).json()
+            assert job["status"] == "QUEUED"
+            time.sleep(5)
+            path = "admin/videos/ai-jobs/" + str(job["id"])
+            assert api("GET", path).json()["status"] == "QUEUED"
+            compose("restart", "backend")
+            compose("up", "-d", "--wait", "--wait-timeout", "180", "--no-build")
+            pending = api("GET", path).json()
+            assert pending["status"] == "QUEUED" and pending["attempts"] == 0
+            print("Cloud smoke: frontend, login, upload/quarantine, feed, text search, Range, favorites, disabled services and durable QUEUED job passed.")
+        finally:
+            compose("down", "-v")
+
+
+if __name__ == "__main__":
+    main()

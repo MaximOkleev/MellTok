@@ -140,6 +140,12 @@ def analyze_preview(video_path, identity, duration=None):
         return analyze(video_path, duration, identity)
 
 
+def import_metadata(video_path, identity, duration=None):
+    if os.getenv("IMPORT_AI_ENABLED", "true").lower() in {"1", "true", "yes"}:
+        return analyze_preview(video_path, identity, duration)
+    return dict(title=f"Видео #{identity}", category=None, tags=None, confidence=None)
+
+
 def analyze_existing_items(items: list[dict], reprocess: bool = False):
     result = []
     for item in items[:100]:
@@ -246,7 +252,7 @@ async def process_message(conn, message, counters: dict):
     except StoragePaused as exc:
         _rollback_partial(new_images | ({stored_name} if new_file else set()), exc)
         raise
-    metadata = analyze_preview(file_path, message.id, meta["duration"])
+    metadata = import_metadata(file_path, message.id, meta["duration"])
     backend = send_to_backend(message.id, stored_name, meta, preview_name, thumbnail_sheet_name, metadata, file_hash, size)
     # Older backends and repeat registrations only return saved=false. Keep their files.
     original = backend.get("duplicateOfFile")
