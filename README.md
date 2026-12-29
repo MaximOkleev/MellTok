@@ -22,7 +22,7 @@ MellTok собирает короткие видео из Telegram в одну �
 
 [Документация для разработчика](docs/development.md) · [Примечания к версии 1.0.0](docs/release-1.0.md)
 
-[Как внести изменения](CONTRIBUTING.md) · [Правила общения](CODE_OF_CONDUCT.md) · [Политика безопасности](SECURITY.md)
+[Как внести изменения](CONTRIBUTING.md) · [Правила общения](CODE_OF_CONDUCT.md) · [Политика безопасности](SECURITY.md) · [Доступность](ACCESSIBILITY.md)
 
 ## Разработка с GitHub или из архива
 
