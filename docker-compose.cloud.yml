@@ -48,6 +48,8 @@ services:
       JWT_SECRET: ${JWT_SECRET:?Set a random JWT_SECRET of at least 32 characters}
       IMPORT_TOKEN: ${IMPORT_TOKEN:?Set a random IMPORT_TOKEN of at least 24 characters}
       AI_LOCAL_WORKER_ENABLED: "false"
+      AI_REMOTE_LEASE_SECONDS: "${AI_REMOTE_LEASE_SECONDS:-90}"
+      AI_REMOTE_MAX_FAILURES: "${AI_REMOTE_MAX_FAILURES:-3}"
       IMPORTER_URL: "${CLOUD_IMPORTER_URL:-}"
       SEARCH_VISION_URL: "${CLOUD_SEARCH_VISION_URL:-}"
       OLLAMA_URL: ""

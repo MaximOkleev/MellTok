@@ -14,7 +14,9 @@ data class VideoAiTarget(
     val telegramMessageId: Long?,
     val storedFileName: String,
     val previewFileName: String?,
-    val thumbnailSheetFileName: String?
+    val thumbnailSheetFileName: String?,
+    val fileHash: String? = null,
+    val sizeBytes: Long? = null
 )
 
 data class VideoAiResult(
@@ -63,7 +65,9 @@ class VideoAiStateService(
                 telegramMessageId = it.telegramMessageId,
                 storedFileName = it.storedFileName,
                 previewFileName = it.previewFileName,
-                thumbnailSheetFileName = it.thumbnailSheetFileName
+                thumbnailSheetFileName = it.thumbnailSheetFileName,
+                fileHash = it.fileHash,
+                sizeBytes = it.sizeBytes
             )
         }
     }

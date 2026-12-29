@@ -10,7 +10,7 @@ import { type AdminStats } from './types'
 import { useCatalog } from './useCatalog'
 import { useModeration } from './useModeration'
 import { useStudioTools } from './useStudioTools'
-import { analysisResult, combineAnalysisJobs, waitForAiJob, type RunAnalysis } from './jobs'
+import { aiJobProgress, analysisResult, combineAnalysisJobs, isTerminalAiJob, waitForAiJob, type RunAnalysis } from './jobs'
 
 type Options = {
   auth: Auth | null
@@ -123,15 +123,22 @@ export function useStudio({
       if (!isCurrent()) return
       const jobs = Array.isArray(queued) ? queued : [queued]
       if (!jobs.length) {
-        setAnalysis({ sessionKey, version, text: 'В каталоге больше нет видео с ошибками ИИ.' })
+        setAnalysis({ sessionKey, version, text: 'Нет видео с ошибками ИИ, доступных для повторной обработки.' })
         return
       }
       const results = []
       for (const [index, job] of jobs.entries()) {
-        const text = jobs.length > 1 ? `Обрабатываем задание ${index + 1} из ${jobs.length}…` : `Обрабатываем задание ${job.id.slice(0, 8)}…`
-        setAnalysis({ sessionKey, version, text })
-        const result = await waitForAiJob(sessionKey, job, isCurrent)
+        const prefix = jobs.length > 1 ? `Задание ${index + 1} из ${jobs.length}. ` : ''
+        const result = await waitForAiJob(sessionKey, job, isCurrent, progress => {
+          if (isCurrent()) setAnalysis({ sessionKey, version, text: prefix + aiJobProgress(progress) })
+        })
         if (!result || !isCurrent()) return
+        if (!isTerminalAiJob(result)) {
+          const text = prefix + aiJobProgress(result) + '. Задание сохранено на сервере.'
+          setAnalysis({ sessionKey, version, text })
+          setMessage(text)
+          return
+        }
         results.push(result)
         setVideos(analysisResult(result).merge)
       }

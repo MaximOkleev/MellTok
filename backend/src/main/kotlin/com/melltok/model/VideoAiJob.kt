@@ -56,5 +56,9 @@ class VideoAiJob(
 
     var startedAt: Instant? = null,
     var completedAt: Instant? = null,
-    var leaseUntil: Instant? = null
+    var leaseUntil: Instant? = null,
+
+    @Column(length = 64) var workerId: String? = null,
+    @Column(length = 64) var lastCompletedWorker: String? = null,
+    var lastCompletedAttempt: Int? = null
 )

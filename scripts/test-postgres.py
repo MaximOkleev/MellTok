@@ -22,6 +22,7 @@ try:
         raise RuntimeError("Test database did not start")
     env = dict(os.environ, SPRING_DATASOURCE_URL=f"jdbc:postgresql://127.0.0.1:{int(port)}/postgres",
                SPRING_DATASOURCE_USERNAME="postgres", SPRING_DATASOURCE_PASSWORD=password,
+               MELLTOK_DISPOSABLE_POSTGRES="true",
                SPRING_FLYWAY_ENABLED="true", SPRING_JPA_HIBERNATE_DDL_AUTO="validate")
     wrapper = [str(root / "backend/gradlew.bat")] if os.name == "nt" else ["sh", "gradlew"]
     subprocess.run([*wrapper, "test", "--rerun", "--no-daemon"], cwd=root / "backend", env=env, check=True)

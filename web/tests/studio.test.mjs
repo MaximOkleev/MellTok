@@ -33,9 +33,19 @@ test('manual upload capacity errors include a way to retry', () => {
 })
 const { interestTopics, quickCategories, normalizeInterests } = await loadSource('studio/categories.ts')
 const formatUrl = await moduleUrl('studio/format.ts')
-const { waitForAiJob, analysisResult, combineAnalysisJobs } = await loadSource('studio/jobs.ts', source => source
+const { waitForAiJob, analysisResult, combineAnalysisJobs, aiJobProgress, isTerminalAiJob } = await loadSource('studio/jobs.ts', source => source
   .replace("'./format'", JSON.stringify(formatUrl))
   .replace("import { getVideoAiJob } from '../api/admin-api'", "const getVideoAiJob = () => { throw Error('unexpected poll') }"))
+
+test('a queued job stays pending without becoming an error on the client', async () => {
+  const job = {id: '12345678-abcdef', status: 'QUEUED', updated: 1, videos: []}
+  const notices = []
+  const result = await waitForAiJob('session', job, () => true, value => notices.push(aiJobProgress(value)), 0)
+  assert.equal(result, job)
+  assert.equal(isTerminalAiJob(result), false)
+  assert.match(notices[0], /Ожидает исполнителя.*тем определено: 1/)
+  assert.match(aiJobProgress({...job, status: 'PROCESSING'}), /Обработка в процессе/)
+})
 
 test('catalog retry combines outcomes even when a later job fails', () => {
   const combined = combineAnalysisJobs([

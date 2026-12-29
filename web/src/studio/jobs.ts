@@ -5,12 +5,21 @@ import { type AiJobResult } from './types'
 
 export type RunAnalysis = (enqueue: (sessionKey: string) => Promise<AiJobResult | AiJobResult[]>) => Promise<void>
 
-export async function waitForAiJob(sessionKey: string, initial: AiJobResult, isCurrent: () => boolean) {
+export const isTerminalAiJob = (job: AiJobResult) => job.status === 'READY' || job.status === 'FAILED'
+
+export function aiJobProgress(job: AiJobResult) {
+  const title = job.status === 'QUEUED' ? 'Ожидает исполнителя' : 'Обработка в процессе'
+  return `${title} · задание ${job.id.slice(0, 8)} · тем определено: ${job.updated}`
+}
+
+export async function waitForAiJob(sessionKey: string, initial: AiJobResult, isCurrent: () => boolean,
+  onProgress: (job: AiJobResult) => void = () => {}, maxPolls = 180) {
   let job = initial
   for (let attempt = 0; isCurrent(); attempt += 1) {
     // FAILED can still contain successful labels and regenerated previews.
-    if (job.status === 'READY' || job.status === 'FAILED') return job
-    if (attempt === 180) throw new Error(`Задание ${job.id.slice(0, 8)} продолжает выполняться в фоне`)
+    if (isTerminalAiJob(job)) return job
+    onProgress(job)
+    if (attempt >= maxPolls) return job
     await new Promise(resolve => window.setTimeout(resolve, 1000))
     if (!isCurrent()) return
     job = await getVideoAiJob<AiJobResult>(sessionKey, job.id)

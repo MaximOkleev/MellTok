@@ -8,6 +8,7 @@ import socket
 import subprocess
 import tempfile
 import time
+import uuid
 
 import requests
 
@@ -22,6 +23,7 @@ def main():
     parser.add_argument("--backend-image", default="melltok-cloud-backend")
     parser.add_argument("--web-image", default="melltok-cloud-web")
     parser.add_argument("--importer-image", default="melltok-cloud-importer")
+    parser.add_argument("--expired-lease", action="store_true", help="Exercise V24 persisted lease recovery on restart")
     args = parser.parse_args()
     project = "melltok_cloud_test_" + secrets.token_hex(8)
     with socket.socket() as sock:
@@ -96,6 +98,30 @@ def main():
             compose("up", "-d", "--wait", "--wait-timeout", "180", "--no-build")
             pending = api("GET", path).json()
             assert pending["status"] == "QUEUED" and pending["attempts"] == 0
+            if args.expired_lease:
+                job_id = str(uuid.UUID(str(job["id"])))
+                video_id = int(vid)
+                compose("exec", "-T", "postgres", "psql", "-v", "ON_ERROR_STOP=1",
+                        "-U", "melltok", "-d", "melltok", input=f"""
+                    UPDATE video_ai_jobs SET status='PROCESSING', attempts=1, worker_id='test-offline',
+                        lease_until=now()-interval '1 minute' WHERE id='{job_id}';
+                    UPDATE video_ai_job_items SET status='RUNNING' WHERE job_id='{job_id}';
+                    UPDATE videos SET ai_status='RUNNING' WHERE id={video_id};
+                    """.encode())
+                compose("restart", "backend")
+                compose("up", "-d", "--wait", "--wait-timeout", "180", "--no-build")
+                for _ in range(40):
+                    pending = api("GET", path).json()
+                    if pending["status"] == "QUEUED":
+                        break
+                    time.sleep(1)
+                assert pending["status"] == "QUEUED" and pending["attempts"] == 1
+                recovered = compose("exec", "-T", "postgres", "psql", "-XAt", "-U", "melltok", "-d", "melltok",
+                                    "-c", f"SELECT status || ':' || (SELECT ai_status FROM videos WHERE id={video_id}) "
+                                          f"FROM video_ai_job_items WHERE job_id='{job_id}'",
+                                    stdout=subprocess.PIPE).stdout.decode().strip()
+                assert recovered == "PENDING:PENDING", recovered
+                print("V24 persisted expired lease returned to QUEUED after backend restart.")
             print("Cloud smoke: frontend, login, upload/quarantine, feed, text search, Range, favorites, disabled services and durable QUEUED job passed.")
         finally:
             compose("down", "-v")

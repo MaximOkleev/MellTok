@@ -9,7 +9,7 @@ import org.springframework.stereotype.Service
 @ConditionalOnProperty(name = ["ai.jobs.local-enabled"], havingValue = "true", matchIfMissing = true)
 class VideoAiJobWorker(
     private val jobs: VideoAiJobService,
-    private val ai: VideoAiService
+    private val ai: VideoAiExecutor
 ) {
     @Scheduled(
         fixedDelayString = "\${ai.jobs.poll-delay-ms:1000}",

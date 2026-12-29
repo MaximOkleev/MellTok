@@ -60,6 +60,10 @@ ai:
     poll-delay-ms: ${AI_JOB_POLL_DELAY_MS:1000}
     initial-delay-ms: ${AI_JOB_INITIAL_DELAY_MS:2000}
     lease-seconds: ${AI_JOB_LEASE_SECONDS:7200}
+    remote-lease-seconds: ${AI_REMOTE_LEASE_SECONDS:90}
+    remote-max-failures: ${AI_REMOTE_MAX_FAILURES:3}
+    reap-delay-ms: ${AI_JOB_REAP_DELAY_MS:15000}
+    reap-initial-delay-ms: ${AI_JOB_REAP_INITIAL_DELAY_MS:15000}
 
 ollama:
   url: ${OLLAMA_URL:http://host.docker.internal:11434}

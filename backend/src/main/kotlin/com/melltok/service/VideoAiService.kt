@@ -20,7 +20,7 @@ class VideoAiService(
     private val registry: MeterRegistry,
     @param:Value("\${importer.url:http://telegram-importer:8090}") private val importerUrl: String,
     @param:Value("\${importer.token:}") private val importToken: String
-) {
+) : VideoAiExecutor {
     fun analyzeVideos(videoIds: List<Long>, user: User, reprocess: Boolean = false): Map<String, Any> {
         val completion = process(videoIds, reprocess)
         return mapOf(
@@ -43,7 +43,7 @@ class VideoAiService(
         }
     }
 
-    fun analyzeTargets(targets: List<VideoAiTarget>, reprocess: Boolean): List<VideoAiResult> {
+    override fun analyzeTargets(targets: List<VideoAiTarget>, reprocess: Boolean): List<VideoAiResult> {
         // The slow path may wait for a local VLM per clip. Bound each HTTP call independently.
         return targets.chunked(4).flatMap { batch ->
             val ids = batch.map { it.id }.toSet()
