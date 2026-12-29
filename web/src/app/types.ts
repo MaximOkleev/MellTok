@@ -29,3 +29,6 @@ export type FeedCursor =
     | { kind: 'search'; filters: SearchVideosParams; page: number }
 export type VideoCollectionSource = (options: { sessionKey?: string; signal: AbortSignal }) =>
     Promise<Video[] | { items: Video[]; cursor: FeedCursor | null }>
+
+export type CollectionSelection = { id: number; name: string; resume: boolean }
+export type PendingTime = { id: number; time: number; play: boolean }

@@ -4,6 +4,24 @@ MellTok собирает короткие видео из Telegram в одну �
 
 [План улучшений](docs/improvements.md) · [Безопасное развёртывание](docs/security.md) · [Авторские права](web/public/licenses/RIGHTS.txt) · [Лицензии компонентов](docs/licenses.md)
 
+## Интерфейс
+
+Ниже — скриншоты настоящей веб-сборки на отдельном тестовом сервере. Все демонстрационные ролики созданы программно, не содержат звука и не взяты из рабочего каталога.
+
+### Обычная лента
+
+![Лента MellTok: плеер, меню и очередь роликов](docs/screenshots/desktop.png)
+
+### Поиск
+
+![Поиск MellTok по демонстрационному каталогу](docs/screenshots/search.png)
+
+### Shorts на мобильном экране
+
+<img src="docs/screenshots/shorts.png" alt="Мобильный режим Shorts" width="320">
+
+[Документация для разработчика](docs/development.md) · [Примечания к версии 1.0.0](docs/release-1.0.md)
+
 ## Разработка с GitHub или из архива
 
 В [репозитории MellTok](https://github.com/MaximOkleev/MellTok) откройте **Code → Codespaces → Create codespace on main**.
