@@ -1,14 +1,14 @@
 """End-to-end disposable test. No published ports, external networks or production volumes."""
 import argparse
 import hashlib
-import json
 import os
 from pathlib import Path
 import secrets
-import shutil
 import subprocess
 import tempfile
 import time
+
+from worker_fixture import mount, prepare
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -17,42 +17,8 @@ def docker(*args, env=None):
     return subprocess.check_output(["docker", *args], env=env, text=True, encoding="utf-8", timeout=180).strip()
 
 
-def mount(src, dst, write=False):
-    return ["--mount", f"type=bind,src={src},dst={dst}" + ("" if write else ",readonly")]
-
-
 def verify(root, backend, importer):
-    for folder in ("ai-worker", "telegram-importer", "docs", "media", "access", "client"):
-        (root / folder).mkdir()
-    for source in [*sorted((ROOT / "ai-worker").glob("*.py")), ROOT / "telegram-importer/topic_inference.py",
-                   ROOT / "docs/worker_contract.py"]:
-        shutil.copyfile(source, root / source.relative_to(ROOT))
-    (root / "client/MellTok/worker").mkdir(parents=True)
-    key = "test." + secrets.token_hex(32)
-    (root / "access/workers").write_text("test " + hashlib.sha256(key.encode()).hexdigest(), encoding="ascii")
-    (root / "client/device.key").write_text(key, encoding="ascii")
-    (root / "client/config.json").write_text(json.dumps({
-        "workerId": "test", "tokenFile": "/private/device.key", "server": "http://127.0.0.1:8080",
-        "ffmpeg": "/usr/bin/ffmpeg"
-    }), encoding="utf-8")
-    (root / "client/model.py").write_text("""
-import http.server, json, time, pathlib
-class Model(http.server.BaseHTTPRequestHandler):
-    def log_message(self, *args): pass
-    def reply(self, body):
-        self.send_response(200)
-        self.end_headers()
-        self.wfile.write(json.dumps(body).encode())
-    def do_GET(self):
-        self.reply({"models":[{"name":"moondream:latest"}]})
-    def do_POST(self):
-        data=json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-        assert data["images"][0].startswith("/9j/")
-        with open("/private/calls","a") as out: out.write("x")
-        time.sleep(7 if pathlib.Path("/private/slow").exists() else 0)
-        self.reply({"response":json.dumps("B")})
-http.server.ThreadingHTTPServer(("127.0.0.1",11434),Model).serve_forever()
-""", encoding="utf-8")
+    prepare(root)
     (root / "client/slow").touch()
     run = ["run", "--rm", "--pull", "never"]
     for i in range(1, 4):
@@ -174,6 +140,8 @@ pause("false")
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        raise SystemExit("Run with assertions enabled")
     (ROOT / "build").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / "build") as directory:
         parser = argparse.ArgumentParser(description=__doc__)

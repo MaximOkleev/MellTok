@@ -51,6 +51,8 @@ jobs:
           docker run --rm --mount "type=bind,src=$RUNNER_TEMP/melltok-av,dst=/var/lib/clamav" --entrypoint sh melltok-upload-check:verify -ec 'chown clamav:clamav /var/lib/clamav; freshclam --stdout'
       - name: Build and verify backend, importer and video search with PostgreSQL
         run: python3 scripts/verify-images.py --build --hardened --av-database "$RUNNER_TEMP/melltok-av"
+      - name: Test budget summary calculations
+        run: python3 -B scripts/test_budget_summary.py
       - name: Verify worker recovery on isolated PostgreSQL with synthetic media
         run: python3 -B scripts/verify-worker.py
       - name: Verify antivirus and strict cloud import
