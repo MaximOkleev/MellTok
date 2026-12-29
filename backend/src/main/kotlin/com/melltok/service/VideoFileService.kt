@@ -43,32 +43,42 @@ class VideoFileService(
         var inspection: UploadInspection? = null
         if (isolatedDecode) {
             if (file.size > 500L * 1024 * 1024) throw UploadRejected("SIZE_LIMIT")
-            if (!inspectionSlot.tryAcquire()) throw UploadRejected("SCAN_BUSY")
-            val incoming = Path.of("/incoming", fileName)
-            val partial = incoming.resolveSibling(".$fileName.part")
-            val verdict = Path.of("/verdicts", fileName)
-            try {
-                capacity.status().requireSpace(file.size)
-                file.inputStream.use { Files.copy(it, partial) }
+            inspection = scanUpload(fileName, file.size) { file.inputStream }
+        }
+        capacity.store(file.size, { file.inputStream }, destination)
+        return StoredUpload(fileName, destination, inspection)
+    }
+
+    internal fun scanUpload(fileName: String, size: Long, source: () -> java.io.InputStream): UploadInspection {
+        if (!isolatedDecode) throw UploadRejected("SCAN_FAILED")
+        if (!inspectionSlot.tryAcquire()) throw UploadRejected("SCAN_BUSY")
+        val incoming = Path.of("/incoming", fileName)
+        val partial = incoming.resolveSibling(".$fileName.part")
+        val verdict = Path.of("/verdicts", fileName)
+        try {
+            capacity.status().requireSpace(size)
+            // The UUID is stable for a persisted ticket. A restart can leave an intact scan in progress.
+            if (!Files.isRegularFile(incoming, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                Files.deleteIfExists(partial)
+                Files.deleteIfExists(verdict)
+                source().use { Files.copy(it, partial) }
                 Files.setPosixFilePermissions(partial, java.nio.file.attribute.PosixFilePermissions.fromString("r--r--r--"))
                 Files.move(partial, incoming, StandardCopyOption.ATOMIC_MOVE)
-                val deadline = System.nanoTime() + 330_000_000_000L
-                while (!Files.isRegularFile(verdict, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
-                    if (System.nanoTime() >= deadline) throw UploadRejected("SCAN_FAILED")
-                    Thread.sleep(150)
-                }
-                if (Files.size(verdict) !in 1..256) throw UploadRejected("SCAN_FAILED")
-                inspection = UploadInspection.parse(Files.readString(verdict))
-                capacity.store(file.size, { Files.newInputStream(incoming) }, destination)
-            } finally {
-                try {
-                    Files.deleteIfExists(partial)
-                    Files.deleteIfExists(incoming)
-                    Files.deleteIfExists(verdict)
-                } finally { inspectionSlot.release() }
             }
-        } else capacity.store(file.size, { file.inputStream }, destination)
-        return StoredUpload(fileName, destination, inspection)
+            val deadline = System.nanoTime() + 330_000_000_000L
+            while (!Files.isRegularFile(verdict, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                if (System.nanoTime() >= deadline) throw UploadRejected("SCAN_FAILED")
+                Thread.sleep(150)
+            }
+            if (Files.size(verdict) !in 1..256) throw UploadRejected("SCAN_FAILED")
+            return UploadInspection.parse(Files.readString(verdict))
+        } finally {
+            try {
+                Files.deleteIfExists(partial)
+                Files.deleteIfExists(incoming)
+                Files.deleteIfExists(verdict)
+            } finally { inspectionSlot.release() }
+        }
     }
 
     fun inspectImported(path: Path, expectedHash: String): InspectedImport {
@@ -122,9 +132,11 @@ class VideoFileService(
         names.forEach { Files.deleteIfExists(safeResolve(it)) }
     }
 
-    fun sha256(path: Path): String {
+    fun sha256(path: Path): String = sha256(Files.newInputStream(path))
+
+    internal fun sha256(stream: java.io.InputStream): String {
         val digest = MessageDigest.getInstance("SHA-256")
-        Files.newInputStream(path).use { input ->
+        stream.use { input ->
             val buffer = ByteArray(64 * 1024)
             while (true) {
                 val count = input.read(buffer)

@@ -32,11 +32,24 @@ class WebConfig(
         registry.addInterceptor(rateLimitInterceptor).addPathPatterns("/api/**", "/internal/**")
         // Lazy multipart resolution lets us check the role before reading file parts.
         // The controller checks again after the upload, since roles can change meanwhile.
+        val transfers = java.util.concurrent.Semaphore(5)
         registry.addInterceptor(object : HandlerInterceptor {
             override fun preHandle(request: HttpServletRequest, response: HttpServletResponse, handler: Any): Boolean {
                 if (request.method == "POST") auth.requireAdmin(request.getHeader(HttpHeaders.AUTHORIZATION))
+                if (request.method == "POST" && request.requestURI.endsWith("/upload-queue")) {
+                    if (!transfers.tryAcquire()) throw com.melltok.exception.TooManyRequestsException("Upload limit")
+                    request.setAttribute("manual.transfer", true)
+                }
                 return true
             }
-        }).addPathPatterns("/api/admin/videos/upload")
+
+            override fun afterCompletion(request: HttpServletRequest, response: HttpServletResponse,
+                                         handler: Any, ex: Exception?) {
+                if (request.getAttribute("manual.transfer") == true) {
+                    request.removeAttribute("manual.transfer")
+                    transfers.release()
+                }
+            }
+        }).addPathPatterns("/api/admin/videos/upload", "/api/admin/videos/upload-queue")
     }
 }

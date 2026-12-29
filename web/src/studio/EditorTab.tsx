@@ -1,3 +1,4 @@
+import { ManualUploads } from './ManualUploads'
 import { smartTitle, mediaUrl } from '../site/video'
 import { type StudioModel } from './useStudio'
 import React from 'react'
@@ -6,66 +7,13 @@ import { videoAnalysisLabel } from './format'
 
 export function EditorTab({
   videos, busy, selectedVideos, bulkCategory, setBulkCategory, bulkTag, setBulkTag, bulkTagRemove,
-  setBulkTagRemove, bulkStatus, setBulkStatus, uploadFile, setUploadFile, uploadCaption,
-  setUploadCaption, uploadPause, selectedVideo, uploadVideo, reprocessSelected, toggleVideoSelection,
+  setBulkTagRemove, bulkStatus, setBulkStatus, sessionKey, selectedVideo, reprocessSelected, toggleVideoSelection,
   clearSelectedVideos, selectVisibleVideos, selectCurrentVideo, bulkDeleteVideos,
   bulkUpdateVideos, reviewMedia, setReviewMedia, openUploadReview, approveUploadReview
 }: StudioModel['editor']) {
   return (
     <div className="content-tab-panel">
-      <div className="upload-panel">
-        <div className="upload-panel-head">
-          <div>
-            <strong>Ручная загрузка</strong>
-            <span>Добавьте видео с компьютера</span>
-          </div>
-
-          <small>MP4, MOV, WEBM</small>
-        </div>
-
-        <div className="upload-panel-body">
-          <label className={`upload-picker ${uploadFile ? 'has-file' : ''}`}>
-            <input
-                className="upload-native-input"
-                type="file"
-                accept=".mp4,.mov,.webm,.mkv,.avi,.m4v"
-                onChange={(event) => setUploadFile(event.target.files?.[0] ?? null)}
-            />
-
-            <span className="upload-picker-icon" aria-hidden="true">+</span>
-
-            <span className="upload-picker-copy">
-        <strong>{uploadFile ? uploadFile.name : 'Выберите видео'}</strong>
-        <small>
-          {uploadFile
-              ? `${(uploadFile.size / 1024 / 1024).toFixed(1)} МБ`
-              : 'MP4, MOV, WebM, MKV, AVI или M4V'}
-        </small>
-      </span>
-
-            <span className="upload-picker-button">
-        {uploadFile ? 'Заменить' : 'Выбрать'}
-      </span>
-          </label>
-
-          <input
-              className="upload-caption-input"
-              value={uploadCaption}
-              onChange={(event) => setUploadCaption(event.target.value)}
-              placeholder="Название или описание видео"
-          />
-
-          <button
-              className="btn btn-primary upload-submit"
-              type="button"
-              onClick={() => void uploadVideo()}
-              disabled={busy || !uploadFile}
-          >
-            {busy ? 'Загрузка…' : uploadPause ? 'Повторить загрузку' : 'Загрузить'}
-          </button>
-        </div>
-        {uploadPause && <p className="storage-pause" role="alert">{uploadPause}</p>}
-      </div>
+      {sessionKey && <ManualUploads key={sessionKey} sessionKey={sessionKey} busy={busy} review={openUploadReview}/>}
       {reviewMedia && (
         <section className="upload-panel">
           <h3>Ручная проверка видео #{reviewMedia.id}</h3>

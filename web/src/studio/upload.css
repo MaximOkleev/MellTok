@@ -217,3 +217,28 @@
     width: 100%;
   }
 }
+
+.manual-upload-list {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0 0;
+  display: grid;
+  gap: 8px;
+}
+
+.manual-upload-list li {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255,255,255,.045);
+  border: 1px solid rgba(255,255,255,.10);
+  overflow-wrap: anywhere;
+}
+
+.manual-upload-list li .btn {
+  margin: 8px 0 0;
+  display: block;
+}
+
+.manual-upload-list li p {
+  margin: 6px 0 0;
+}

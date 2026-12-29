@@ -14,11 +14,12 @@
 			>Referrer-Policy no-referrer
 			Cross-Origin-Resource-Policy same-origin
 		}
-		@ordinary not path /api/admin/videos/upload
+		@ordinary not path /api/admin/videos/upload /api/admin/videos/upload-queue
 		request_body @ordinary {
 			max_size 1MiB
 		}
-		request_body /api/admin/videos/upload {
+		@uploads path /api/admin/videos/upload /api/admin/videos/upload-queue
+		request_body @uploads {
 			max_size 501MiB
 		}
 		reverse_proxy backend:8080
