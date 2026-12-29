@@ -10,10 +10,10 @@
   --glass-menu: #21212beb;
   --glass-panel: #11121bcc;
   --glass-control: #171721a6;
-  --glass-pink: #ff5581;
+  --glass-pink: #ff6667;
   --glass-pill-active: #ffffff26;
   --glass-line: #ffffff4a;
-  --glass-focus: #ff85a4;
+  --glass-focus: #ff9995;
   --switch-off: #44444f;
   --glass-white: #fffafd;
   --glass-frost: blur(18px) saturate(145%);
@@ -21,8 +21,8 @@
   --glass-rail: #17192199;
   --glass-sheet: #19192387;
   --glass-sheet-dark: #16161fdd;
-  --glass-selected: #ff45702b;
-  --glass-selected-ink: #ff95b1;
+  --glass-selected: #f548402b;
+  --glass-selected-ink: #ffaaa5;
   --glass-highlight-ink: #e6e5ec;
   --glass-secondary: #bab9c6;
   --glass-drop: 0 8px 36px #00000036;
@@ -32,9 +32,9 @@
   --glass-lens-glint: #ffffff42;
   --glass-icon-shadow: drop-shadow(0 1px 2px #090910b3) drop-shadow(0 2px 8px #0008);
   --glass-wash: linear-gradient(132deg,#ffffff10,transparent 58%,#ffffff06);
-  --glass-rose: #ff4d7621;
+  --glass-rose: #f13a3921;
   --glass-night: #0c0c11;
-  --glass-alert: #591a31dc;
+  --glass-alert: #581d24dc;
 }
 
 .sidebar-scroll {display:contents}

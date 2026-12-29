@@ -6,7 +6,7 @@
 <p align="center">Личная видеоплатформа для просмотра и организации коротких видео</p>
 
 <p align="center">
-  <a href="https://github.com/MellTok/MellTok/releases/tag/v1.0.0"><img alt="Версия 1.0.0" src="https://img.shields.io/badge/release-v1.0.0-ff2960"></a>
+  <a href="https://github.com/MellTok/MellTok/releases/tag/v1.0.0"><img alt="Версия 1.0.0" src="https://img.shields.io/badge/release-v1.0.0-d92e36"></a>
   <a href="https://github.com/MellTok/MellTok/actions/workflows/build.yml"><img alt="Build MellTok" src="https://github.com/MellTok/MellTok/actions/workflows/build.yml/badge.svg?branch=main"></a>
 </p>
 
@@ -26,14 +26,14 @@ MellTok объединяет короткие видео из Telegram и руч
 
 ## Интерфейс
 
-![Обычная лента MellTok](docs/screenshots/desktop-brand-v2.png)
+![Обычная лента MellTok](docs/screenshots/desktop-brand-v3.png)
 
 <details>
 <summary>Поиск и мобильный режим Shorts</summary>
 
 <p>
-  <img src="docs/screenshots/search-brand-v2.png" width="650" alt="Поиск по демонстрационному каталогу">
-  <img src="docs/screenshots/shorts-brand-v2.png" width="220" alt="Мобильный режим Shorts">
+  <img src="docs/screenshots/search-brand-v3.png" width="650" alt="Поиск по демонстрационному каталогу">
+  <img src="docs/screenshots/shorts-brand-v3.png" width="220" alt="Мобильный режим Shorts">
 </p>
 
 </details>
