@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "MellTok private worker",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "description": "Private transport only. READY requires confidence >= 0.45 and a named category. UNKNOWN requires Другое."
   },
   "security": [
@@ -36,7 +36,18 @@
             }
           },
           "204": {
-            "description": "No assignment"
+            "description": "No assignment",
+            "headers": {
+              "X-Worker-Skipped": {
+                "description": "1 if an invalid item was skipped. Continue polling.",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "1"
+                  ]
+                }
+              }
+            }
           },
           "400": {
             "description": "Invalid DTO or body over 8192 bytes"
@@ -266,6 +277,48 @@
           }
         }
       }
+    },
+    "/internal/worker/v1/check": {
+      "post": {
+        "operationId": "check",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmptyRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Access confirmed without claiming work",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Connection"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid DTO or body over 8192 bytes"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "404": {
+            "description": "Private endpoint unavailable"
+          },
+          "409": {
+            "description": "Lease, receipt or media conflict"
+          },
+          "429": {
+            "description": "Limit exceeded"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -438,6 +491,21 @@
             "enum": [
               "APPLIED",
               "ALREADY_APPLIED"
+            ]
+          }
+        }
+      },
+      "Connection": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ONLINE"
             ]
           }
         }

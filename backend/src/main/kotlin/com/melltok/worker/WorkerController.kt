@@ -25,11 +25,19 @@ class WorkerController(
         return protocol.authenticate(request)
     }
 
+    @PostMapping("/check")
+    fun check(): Receipt {
+        worker()
+        protocol.read(request, EmptyRequest::class.java)
+        return Receipt("ONLINE")
+    }
+
     @PostMapping("/claim")
     fun claim(): Assignment? {
         val id = worker()
         protocol.read(request, EmptyRequest::class.java)
-        val job = queue.claim(id)
+        val (job, skipped) = queue.claim(id)
+        if (skipped) response.setHeader("X-Worker-Skipped", "1")
         if (job == null) response.status = 204
         else log.info("worker={} claim job={} attempt={} video={}", id, job.ticket.jobId,
             job.ticket.attempt, job.ticket.videoId)

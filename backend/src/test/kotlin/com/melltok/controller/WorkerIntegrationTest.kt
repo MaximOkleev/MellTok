@@ -77,6 +77,20 @@ class WorkerIntegrationTest @Autowired constructor(
         """{"ticket":$ticket,"result":"READY","confidence":0.9,"category":"Игры","modelVersion":"test:1","tags":["тест"]}"""
 
     @Test
+    fun checkDoesNotClaimAndSkippedIsDistinctFromEmpty() {
+        call("check", expected = 401, header = null)
+        assertEquals("ONLINE", json.readTree(call("check"))["status"].asText())
+        assertEquals(0, jobs.findById(job).get().attempts)
+        videos.saveAndFlush(videos.findById(videoId).get().apply { fileHash = null })
+        fun take() = mvc.perform(post("/internal/worker/v1/claim").contentType("application/json")
+            .header("Authorization", auth).content("{}")).andReturn().response
+        val skipped = take()
+        assertEquals(204, skipped.status)
+        assertEquals("1", skipped.getHeader("X-Worker-Skipped"))
+        assertNull(take().getHeader("X-Worker-Skipped"))
+    }
+
+    @Test
     fun access() {
         call("claim", expected = 401, header = null)
         call("claim", expected = 401, header = "Bearer $key")

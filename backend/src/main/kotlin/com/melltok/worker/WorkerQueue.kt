@@ -11,6 +11,8 @@ import java.time.Instant
 internal fun stale(): Nothing = throw ConflictException("Worker lease or media changed")
 internal const val MAX_MEDIA = 500L * 1024 * 1024
 
+data class ClaimResult(val assignment: Assignment? = null, val skipped: Boolean = false)
+
 @Service
 class WorkerQueue(
     private val queue: VideoAiJobService,
@@ -19,22 +21,22 @@ class WorkerQueue(
     private val videos: VideoRepository
 ) {
     @Transactional
-    fun claim(worker: String): Assignment? {
+    fun claim(worker: String): ClaimResult {
         queue.registerRemoteWorker(worker)
-        val claim = queue.claimRemote(worker) ?: return null
+        val claim = queue.claimRemote(worker) ?: return ClaimResult()
         val target = queue.start(claim)?.singleOrNull()
         if (target == null) {
             queue.complete(claim, emptyList())
-            return null
+            return ClaimResult(skipped = true)
         }
         val hash = target.fileHash
         val size = target.sizeBytes
         if (hash == null || !hash.matches(Regex("[0-9a-f]{64}")) || size == null || size !in 1..MAX_MEDIA) {
             queue.fail(claim, "MEDIA_INVALID")
-            return null
+            return ClaimResult(skipped = true)
         }
         val ticket = Ticket(claim.id, claim.attempt, target.id, hash)
-        return assignment(locked(worker, ticket), ticket, size)
+        return ClaimResult(assignment(locked(worker, ticket), ticket, size))
     }
 
     private fun assignment(job: VideoAiJob, ticket: Ticket, size: Long) =

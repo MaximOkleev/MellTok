@@ -38,6 +38,10 @@ class Receipt(TypedDict):
     status: Literal['APPLIED', 'ALREADY_APPLIED']
 
 
+class Connection(TypedDict):
+    status: Literal['ONLINE']
+
+
 # POST path, request type, successful response type
 OPERATIONS = {
     'claim': ('/internal/worker/v1/claim', EmptyRequest, Assignment | None),
@@ -46,4 +50,5 @@ OPERATIONS = {
     'download': ('/internal/worker/v1/download', Ticket, bytes),
     'complete': ('/internal/worker/v1/complete', Completion, Receipt),
     'fail': ('/internal/worker/v1/fail', Failure, Receipt),
+    'check': ('/internal/worker/v1/check', EmptyRequest, Connection),
 }
