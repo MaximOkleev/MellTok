@@ -40,6 +40,23 @@ class WorkerTests(unittest.TestCase):
         self.delays = []
         self.client = Client("https://worker.invalid", "synthetic", self.delays.append)
 
+    @patch("transport.connect")
+    def test_pause_and_health_report(self, connect):
+        online = io.BytesIO(b'{"status":"ONLINE"}')
+        online.status = 200
+        paused = Mock(status=204)
+        paused.getheader.side_effect = {"X-Worker-Paused": "1"}.get
+        wire = connect.return_value
+        wire.getresponse.side_effect = [online, paused]
+        self.client.send("check", {}, model_available=False)
+        headers = wire.request.call_args.args[-1]
+        self.assertEqual(headers["X-Worker-Version"], "1.2.0")
+        self.assertEqual(headers["X-Model-Available"], "false")
+        model = Mock()
+        self.assertEqual(worker.drain(self.client, model, self.root, threading.Event()), 0)
+        model.analyze.assert_not_called()
+        self.assertEqual(wire.request.call_count, 2)
+
     def test_connections(self):
         for url in ["http://example.org", "https://a:b@example.org", "https://a/?key=x", "https://a/api"]:
             with self.assertRaises(WorkerError):

@@ -42,7 +42,7 @@ class VideoAiQueueMigrationTest {
                     fun query(q: String): List<String> = sql.executeQuery(q).use { rows ->
                         buildList { while (rows.next()) add(rows.getString(1)) }
                     }
-                    assertEquals(listOf("25"), query("select version from $schema.flyway_schema_history where success order by installed_rank desc limit 1"))
+                    assertEquals(listOf("26"), query("select version from $schema.flyway_schema_history where success order by installed_rank desc limit 1"))
                     assertEquals(listOf("READY:1", "QUEUED:0", "QUEUED:2"),
                         query("select status||':'||attempts from $schema.video_ai_jobs order by id"))
                     assertEquals(listOf("old-queued:104:PENDING", "old-running:101:PENDING", "old-running:102:PENDING"),

@@ -170,6 +170,19 @@ class ApiIntegrationTest @Autowired constructor(
         assertTrue(!objectMapper.readTree(registration.response.contentAsString).has("token"))
         val session = requireNotNull(registration.response.getCookie("melltok_session"))
 
+        for (path in listOf("/api/admin/ai/status", "/api/admin/ai/queue")) {
+            mvc.get(path) { cookie(session) }.andExpect { status { isForbidden() } }
+        }
+        for (path in listOf("unprocessed", "retry-failed")) {
+            mvc.post("/api/admin/videos/ai-analyze/$path") {
+                cookie(session)
+                header("X-MellTok-Request", "1")
+            }.andExpect { status { isForbidden() } }
+        }
+        mvc.put("/api/admin/ai/queue?paused=true") {
+            cookie(session)
+            header("X-MellTok-Request", "1")
+        }.andExpect { status { isForbidden() } }
         mvc.get("/api/admin/stats") {
             cookie(session)
             header("X-MellTok-Request", "1")

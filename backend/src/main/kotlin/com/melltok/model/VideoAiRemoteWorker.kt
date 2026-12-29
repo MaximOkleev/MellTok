@@ -12,5 +12,7 @@ class VideoAiRemoteWorker(
     @Id @Column(length = 64)
     var id: String = "",
     @Column(nullable = false)
-    var lastSeenAt: Instant = Instant.now()
+    var lastSeenAt: Instant = Instant.now(),
+    @Column(length = 24) var workerVersion: String? = null,
+    var modelAvailable: Boolean? = null
 )

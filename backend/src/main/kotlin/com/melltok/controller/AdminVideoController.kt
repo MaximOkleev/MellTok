@@ -158,6 +158,13 @@ class AdminVideoController(
         )
     )
 
+    @Operation(summary = "Поставить в очередь все необработанные видео", operationId = "enqueueUnprocessed")
+    @PostMapping("/ai-analyze/unprocessed")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    fun enqueueUnprocessed(
+        @RequestHeader("Authorization", required = false) authorization: String?
+    ): List<VideoAiJobDto> = aiJobs.enqueueUnprocessed(authService.requireAdmin(authorization))
+
     @Operation(summary = "Повторить анализ всех видео с ошибками ИИ", operationId = "retryAiFailures")
     @PostMapping("/ai-analyze/retry-failed")
     @ResponseStatus(HttpStatus.ACCEPTED)

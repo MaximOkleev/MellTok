@@ -35,6 +35,7 @@ class VideoAiJob(
     var reprocess: Boolean = false,
 
     var requestedBy: Long? = null,
+    @Column(length = 36) var batchId: String? = null,
 
     @Column(name = "active_key", length = 64)
     var activeKey: String? = null,

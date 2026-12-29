@@ -33,6 +33,7 @@ class VideoAiJobService(
     private val videos: VideoRepository,
     private val mapper: VideoMapperService,
     private val states: VideoAiStateService,
+    private val control: AiQueueControl,
     @param:Value("\${ai.jobs.lease-seconds:7200}") private val leaseSeconds: Long,
     @param:Value("\${ai.jobs.remote-lease-seconds:90}") private val remoteLeaseSeconds: Long,
     @param:Value("\${ai.jobs.remote-max-failures:3}") private val remoteMaxFailures: Int
@@ -44,15 +45,21 @@ class VideoAiJobService(
         "CLIP_UNAVAILABLE", "INVALID_RESPONSE", "MISSING_RESULT")
 
     @Transactional
-    fun retryAiFailures(user: User): List<VideoAiJobDto> {
-        val candidates = videos.lockAiFailureIds()
+    fun retryAiFailures(user: User) = enqueueBatch(videos.lockAiFailureIds(), user)
+
+    @Transactional
+    fun enqueueUnprocessed(user: User) = enqueueBatch(videos.lockUnprocessedIds(), user)
+
+    private fun enqueueBatch(candidates: List<Long>, user: User): List<VideoAiJobDto> {
+        if (candidates.isEmpty()) return emptyList()
+        val batch = UUID.randomUUID().toString()
         val activeIds = jobs.findAllByStatusIn(listOf(VideoAiJobStatus.QUEUED, VideoAiJobStatus.PROCESSING))
             .flatMap { parseIds(it.videoIds) }.toSet()
-        return candidates.filterNot { it in activeIds }.chunked(batchSize).map { enqueue(it, reprocess = false, user = user) }
+        return candidates.filterNot { it in activeIds }.chunked(batchSize).map { enqueue(it, reprocess = false, user = user, batchId = batch) }
     }
 
     @Transactional
-    fun enqueue(videoIds: List<Long>, reprocess: Boolean, user: User): VideoAiJobDto {
+    fun enqueue(videoIds: List<Long>, reprocess: Boolean, user: User, batchId: String? = null): VideoAiJobDto {
         val requestedIds = videoIds.distinct().take(batchSize).sorted()
         if (requestedIds.isEmpty()) throw ValidationException("No videos available for AI processing")
         val rows = videos.lockAllByIdIn(requestedIds).filter { it.status != VideoStatus.DELETED }
@@ -71,7 +78,7 @@ class VideoAiJobService(
         val now = Instant.now()
         val job = jobs.save(VideoAiJob(
             id = UUID.randomUUID().toString(), videoIds = ids.joinToString(","), reprocess = reprocess,
-            requestedBy = user.id, activeKey = activeKey, createdAt = now, updatedAt = now
+            requestedBy = user.id, batchId = batchId, activeKey = activeKey, createdAt = now, updatedAt = now
         ))
         items.saveAll(ids.map { VideoAiJobItem(job = job, videoId = it) })
         return toDto(job, user)
@@ -82,11 +89,15 @@ class VideoAiJobService(
         toDto(jobs.findById(id).orElseThrow { NotFoundException("AI job not found") }, user)
 
     @Transactional
-    fun registerRemoteWorker(id: String) {
+    fun registerRemoteWorker(id: String, version: String? = null, model: Boolean? = null) {
         if (id == local || !id.matches(Regex("[a-zA-Z0-9._-]{1,64}")))
             throw ValidationException("Invalid worker id")
         val worker = remoteWorkers.lockById(id) ?: VideoAiRemoteWorker(id)
         worker.lastSeenAt = Instant.now()
+        if (version != null) {
+            worker.workerVersion = version
+            worker.modelAvailable = model
+        }
         remoteWorkers.save(worker)
     }
 
@@ -112,6 +123,7 @@ class VideoAiJobService(
     }
 
     private fun claim(workerId: String): ClaimedVideoAiJob? {
+        if (control.pausedForClaim()) return null
         val now = Instant.now()
         val job = jobs.findClaimable(VideoAiJobStatus.QUEUED, VideoAiJobStatus.PROCESSING,
             now, PageRequest.of(0, 1)).firstOrNull() ?: return null
@@ -205,6 +217,7 @@ class VideoAiJobService(
                 if (claim.workerId != local && error in retryable &&
                     ++item.failures < remoteMaxFailures.coerceIn(1, 10)) {
                     resetItem(item)
+                    item.error = error
                     markPending(video)
                 } else {
                     accepted += item.videoId

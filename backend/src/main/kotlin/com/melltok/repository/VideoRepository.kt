@@ -41,9 +41,17 @@ internal const val RETRYABLE_AI_FAILURE = """status <> 'DELETED' and ai_status =
     and upper(ai_error) in ('MODEL_UNAVAILABLE','MODEL_OFFLINE','MODEL_MISSING',
                             'MODEL_ERROR','INVALID_RESPONSE','CLIP_UNAVAILABLE')"""
 
+internal const val UNPROCESSED_AI = """status <> 'DELETED' and processing_status = 'READY'
+    and ai_status = 'PENDING' and not exists (
+        select 1 from video_ai_job_items i join video_ai_jobs j on j.id = i.job_id
+        where i.video_id = videos.id and j.status in ('QUEUED','PROCESSING'))"""
+
 interface VideoRepository : JpaRepository<Video, Long>, JpaSpecificationExecutor<Video> {
     @Query(value = "select id from videos where $RETRYABLE_AI_FAILURE order by id for update", nativeQuery = true)
     fun lockAiFailureIds(): List<Long>
+
+    @Query(value = "select id from videos where $UNPROCESSED_AI order by id for update", nativeQuery = true)
+    fun lockUnprocessedIds(): List<Long>
 
     fun findByTelegramMessageId(telegramMessageId: Long): Video?
     fun existsByTelegramMessageId(telegramMessageId: Long): Boolean

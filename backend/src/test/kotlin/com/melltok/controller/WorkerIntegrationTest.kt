@@ -21,6 +21,8 @@ import java.util.UUID
 @SpringBootTest(properties = ["ai.worker.registry=build/test-worker-registry", "app.video-dir=build/test-worker-media"])
 @AutoConfigureMockMvc(print = MockMvcPrint.NONE)
 class WorkerIntegrationTest @Autowired constructor(
+    private val diagnostics: AdminAiStatusService,
+    private val control: AiQueueControl,
     private val mvc: MockMvc, private val json: ObjectMapper, private val queue: VideoAiJobService,
     private val jobs: VideoAiJobRepository, private val videos: VideoRepository, private val files: VideoFileService,
     private val workers: VideoAiRemoteWorkerRepository, private val users: UserRepository
@@ -88,6 +90,29 @@ class WorkerIntegrationTest @Autowired constructor(
         assertEquals(204, skipped.status)
         assertEquals("1", skipped.getHeader("X-Worker-Skipped"))
         assertNull(take().getHeader("X-Worker-Skipped"))
+    }
+
+    @Test
+    fun workerReportAndPause() {
+        fun report(version: String) = mvc.perform(post("/internal/worker/v1/check").contentType("application/json")
+            .header("Authorization", auth).header("X-Worker-Version", version).header("X-Model-Available", "false")
+            .content("{}")).andReturn().response.status
+        assertEquals(400, report("192.0.2.1"))
+        assertEquals(200, report("1.2.0"))
+        val state = diagnostics.queue()
+        assertEquals(true, state.online)
+        assertEquals(false, state.modelAvailable)
+        assertEquals("1.2.0", state.workerVersion)
+        try {
+            control.setPaused(true)
+            val paused = mvc.perform(post("/internal/worker/v1/claim").contentType("application/json")
+                .header("Authorization", auth).content("{}")).andReturn().response
+            assertEquals(204, paused.status)
+            assertEquals("1", paused.getHeader("X-Worker-Paused"))
+        } finally {
+            control.setPaused(false)
+        }
+        claim()
     }
 
     @Test
@@ -172,10 +197,12 @@ class WorkerIntegrationTest @Autowired constructor(
         val dto = """{"ticket":$ticket,"error":"MODEL_ERROR"}"""
         call("fail", dto.replace("MODEL_ERROR", "raw message"), 400)
         call("fail", dto)
+        assertEquals("MODEL_ERROR", diagnostics.queue().lastError)
         assertEquals("ALREADY_APPLIED", json.readTree(call("fail", dto))["status"].asText())
         val next = claim()
         assertNotEquals(ticket, next)
         call("fail", dto.replace(ticket, next).replace("MODEL_ERROR", "MEDIA_INVALID"))
         assertEquals(VideoAiStatus.FAILED, videos.findById(videoId).get().aiStatus)
+        assertEquals("MEDIA_INVALID", diagnostics.queue().lastError)
     }
 }

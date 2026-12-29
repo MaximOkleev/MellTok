@@ -32,6 +32,8 @@ import java.time.Instant
 class VideoAiJobIntegrationTest @Autowired constructor(
     private val service: VideoAiJobService,
     private val worker: VideoAiJobWorker,
+    private val control: AiQueueControl,
+    private val diagnostics: AdminAiStatusService,
     private val jobs: VideoAiJobRepository,
     private val videos: VideoRepository,
     private val users: UserRepository,
@@ -151,6 +153,45 @@ class VideoAiJobIntegrationTest @Autowired constructor(
         assertEquals(eligible.map { it.id }.sortedBy { it }, queued.flatMap { it.videoIds })
         assertEquals(true, eligible.all { it.aiStatus == VideoAiStatus.PENDING && it.aiError == null })
         assertEquals(true, service.retryAiFailures(admin).isEmpty())
+    }
+
+    @Test
+    @org.springframework.transaction.annotation.Transactional
+    fun `catalog queue spans pages skips completed and paused work survives until resume`() {
+        val before = diagnostics.queue()
+        val pending = List(105) { video() }
+        videos.saveAndFlush(video().apply { aiStatus = VideoAiStatus.UNKNOWN })
+        videos.saveAndFlush(video().apply { aiStatus = VideoAiStatus.READY })
+        videos.saveAndFlush(video().apply { aiStatus = VideoAiStatus.FAILED; aiError = "MEDIA_INVALID" })
+        videos.saveAndFlush(video().apply { status = VideoStatus.DELETED })
+        videos.saveAndFlush(video().apply { processingStatus = VideoProcessingStatus.FAILED })
+        assertEquals(before.unprocessed + 105, diagnostics.queue().unprocessed)
+        val queued = service.enqueueUnprocessed(admin)
+        val ids = queued.flatMap { it.videoIds }
+        assertEquals(105 + before.unprocessed, ids.size.toLong())
+        assertEquals(true, ids.containsAll(pending.map { it.id!! }))
+        assertEquals(true, service.enqueueUnprocessed(admin).isEmpty())
+        jobs.flush()
+        val saved = diagnostics.queue()
+        assertEquals(0L, saved.unprocessed)
+        assertEquals(before.fileFailures + 1, saved.fileFailures)
+        assertEquals(before.ready + 1, saved.ready)
+        assertEquals(before.unknown + 1, saved.unknown)
+        assertEquals(ids.size.toLong(), saved.batchTotal)
+        assertEquals(ids.size.toLong(), saved.waiting)
+        val remote = remoteWorker()
+        val claim = requireNotNull(service.claimRemote(remote))
+        service.start(claim)
+        control.setPaused(true)
+        assertEquals(true, diagnostics.queue().paused)
+        assertEquals(null, service.claimNext())
+        assertEquals(true, service.heartbeat(claim))
+        service.complete(claim, listOf(result(claim.videoIds.single())))
+        jobs.flush()
+        assertEquals(1L, diagnostics.queue().batchDone)
+        assertEquals(null, service.claimRemote(remote))
+        control.setPaused(false)
+        assertNotEquals(null, service.claimRemote(remote))
     }
 
     private fun video(): Video = videos.saveAndFlush(

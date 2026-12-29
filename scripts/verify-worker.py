@@ -8,7 +8,6 @@ import shutil
 import subprocess
 import tempfile
 import time
-import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 IMAGE = "melltok-cloud-importer:step32"
@@ -61,7 +60,7 @@ http.server.ThreadingHTTPServer(("127.0.0.1",11434),Model).serve_forever()
         docker(*run, "--network", "none", *mount(root / "media", "/media", True), "--entrypoint",
                "ffmpeg", IMAGE, "-v", "error", "-f", "lavfi", "-i", f"testsrc2=size=160x240:rate={i+5}",
                "-t", "3", "-c:v", "libx264", "-threads", "1", f"/media/{i}.mp4")
-    env = dict(os.environ, POSTGRES_PASSWORD=secrets.token_hex(32), JWT_SECRET=secrets.token_hex(32),
+    env = dict(os.environ, ADMIN_PASSWORD=secrets.token_hex(24), POSTGRES_PASSWORD=secrets.token_hex(32), JWT_SECRET=secrets.token_hex(32),
                IMPORT_TOKEN=secrets.token_hex(32))
     env["SPRING_DATASOURCE_PASSWORD"] = env["POSTGRES_PASSWORD"]
     containers = []
@@ -91,7 +90,8 @@ http.server.ThreadingHTTPServer(("127.0.0.1",11434),Model).serve_forever()
         start(*net, *mount(jar, "/test.jar"), *mount(root / "access", "/access"), *mount(root / "media", "/videos", True),
               "-e", "SPRING_DATASOURCE_URL=jdbc:postgresql://127.0.0.1:5432/postgres",
               "-e", "SPRING_DATASOURCE_USERNAME=postgres", "-e", "SPRING_DATASOURCE_PASSWORD",
-              "-e", "JWT_SECRET", "-e", "IMPORT_TOKEN", "-e", "AI_WORKER_REGISTRY=/access/workers",
+              "-e", "JWT_SECRET", "-e", "IMPORT_TOKEN", "-e", "ADMIN_USERNAME=queue-admin", "-e", "ADMIN_PASSWORD",
+              "-e", "APP_COOKIE_SECURE=false", "-e", "AI_WORKER_REGISTRY=/access/workers",
               "-e", "AI_LOCAL_WORKER_ENABLED=false", "-e", "AI_REMOTE_LEASE_SECONDS=5",
               "-e", "AI_JOB_REAP_DELAY_MS=1000", "-e", "AI_JOB_REAP_INITIAL_DELAY_MS=1000",
               "--entrypoint", "java", "melltok-cloud-backend:step33-final", "-jar", "/test.jar")
@@ -113,9 +113,38 @@ http.server.ThreadingHTTPServer(("127.0.0.1",11434),Model).serve_forever()
             path = root / f"media/{i}.mp4"
             checksum = hashlib.sha256(path.read_bytes()).hexdigest()
             sql(f"insert into videos(id,stored_file_name,size_bytes,file_hash) values "
-                f"({i},'{i}.mp4',{path.stat().st_size},'{checksum}');"
-                f"insert into video_ai_jobs(id,status,video_ids,created_at,updated_at) values "
-                f"('{uuid.uuid4()}','QUEUED','{i}',now(),now())")
+                f"({i},'{i}.mp4',{path.stat().st_size},'{checksum}')")
+
+        def panel(checks):
+            # Separate client. The worker never receives admin credentials.
+            docker(*run, *net, "-e", "ADMIN_PASSWORD", "--entrypoint", "python", IMAGE, "-c", """
+import os, requests
+client = requests.Session()
+client.trust_env = False
+client.headers["X-MellTok-Request"] = "1"
+def api(method, path, **kwargs):
+    r = client.request(method, "http://127.0.0.1:8080/api/" + path, timeout=10, **kwargs)
+    r.raise_for_status()
+    return r.json() if r.content else None
+api("POST", "auth/login", json=dict(username="queue-admin", password=os.environ["ADMIN_PASSWORD"]))
+def state(): return api("GET", "admin/ai/queue")
+def enqueue(): return api("POST", "admin/videos/ai-analyze/unprocessed")
+def pause(value): api("PUT", "admin/ai/queue", params={"paused":value})
+""" + checks, env=env)
+
+        panel("""
+assert state()["unprocessed"] == 3 and not state()["online"]
+assert len(enqueue()) == 1 and not enqueue()
+assert state()["waiting"] == 3 and state()["batchTotal"] == 3
+pause("true")
+assert state()["paused"]
+""")
+        worker("run")
+        panel("""
+assert state()["waiting"] == 3 and state()["workerVersion"] == "1.2.0"
+assert state()["modelAvailable"] is True
+pause("false")
+""")
         worker("check")
         assert sql("select sum(attempts) from video_ai_jobs") == "0"
         calls = root / "client/calls"
@@ -123,16 +152,17 @@ http.server.ThreadingHTTPServer(("127.0.0.1",11434),Model).serve_forever()
         docker("exec", "-d", box, "sh", "-c", command)
         wait(calls.exists)
         docker("exec", box, "sh", "-c", "kill -9 $(cat /private/pid)")
-        wait(lambda: sql("select count(*) from video_ai_jobs where status='QUEUED'") == "3")
+        wait(lambda: sql("select count(*) from video_ai_jobs where status='QUEUED'") == "1")
         docker("exec", "-d", box, "sh", "-c", command)
         wait(lambda: calls.stat().st_size == 2)
         worker("stop")
         wait(lambda: sql("select count(*) from videos where ai_status='READY'") == "1")
-        assert sql("select count(*) from video_ai_jobs where status='QUEUED'") == "2"
+        panel("assert state()['waiting'] == 2 and state()['batchDone'] == 1")
         (root / "client/slow").unlink()
         worker("run")
         worker("run")
         assert sql("select count(*) from videos where ai_status='READY' and category_source='AI'") == "3"
+        panel("assert state()['ready'] == state()['batchDone'] == 3 and not enqueue()")
         assert sql("select sum(attempts) from video_ai_jobs") == "4"
         assert calls.stat().st_size == 4 and not list(root.rglob("*.part"))
         print("PASS: check, forced exit, reaper, heartbeat, stop, drain, empty queue, cleanup")

@@ -340,7 +340,32 @@ body:has(dialog[open],.modal-backdrop,.shorts-stage-fullscreen) {overflow:hidden
 .state.ACTIVE {background:#37c88917;color:#76d3a7}
 .state.FAILED,.state.QUARANTINED {color:#ff7498;background:var(--tint)}
 .catalog-item .soft {font-size:13px;min-height:36px}
-.ai-diagnostics .catalog-head {flex-wrap:wrap}
+.ai-diagnostics .catalog-head {flex-wrap:wrap;margin-bottom:0}
+.queue-panel {display:grid;gap:14px;font-variant-numeric:tabular-nums}
+.queue-row,.queue-totals,.ai-laptop {display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.queue-row {justify-content:space-between}
+.queue-totals,.ai-laptop,.ai-details p,.queue-panel p,.queue-row span {font-size:14px;color:var(--muted);line-height:1.55}
+.queue-totals {gap:8px 24px;overflow-wrap:anywhere}
+.queue-totals strong,.ai-laptop strong {color:var(--ink);margin-left:4px}
+.ai-laptop {border-top:1px solid var(--line);padding-top:12px;gap:6px 12px}
+.ai-laptop .analysis-ok {color:#76d3a7}
+.queue-panel progress {display:block;width:100%;margin-top:8px;height:7px;appearance:none;border:0;border-radius:8px;background:var(--line);overflow:hidden}
+.queue-panel progress::-webkit-progress-bar {background:transparent}
+.queue-panel progress::-webkit-progress-value {background:#ed3061;border-radius:8px}
+.queue-panel progress::-moz-progress-bar {background:#ed3061}
+.ai-details summary {cursor:pointer;font-weight:700}
+.ai-details p {margin-top:8px}
+.ai-diagnostics .btn {white-space:normal;line-height:1.4}
+@media(min-width:900px) {
+  .ai-diagnostics .ai-actions-grid {grid-template-columns:1.4fr 1fr 1fr}
+  .ai-diagnostics .analysis-summary {grid-template-columns:repeat(4,minmax(0,1fr))}
+}
+@media(max-width:600px) {
+  .ai-diagnostics .analysis-summary {grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .ai-diagnostics .analysis-summary .content-block {padding:12px;gap:5px}
+  .ai-diagnostics .analysis-summary span {font-size:13px}
+  .ai-laptop span:nth-of-type(2) {flex-basis:100%}
+}
 .ai-diagnostics .soft {font-size:13px;min-height:36px}
 .analysis-summary {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(224px,100%),1fr));gap:12px}
 .analysis-summary .content-block {display:flex;flex-direction:column;align-items:start;gap:8px;overflow-wrap:anywhere;min-width:0}

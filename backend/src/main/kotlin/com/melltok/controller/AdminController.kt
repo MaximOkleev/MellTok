@@ -1,7 +1,9 @@
 package com.melltok.controller
 
 import com.melltok.dto.TelegramImportRequest
+import com.melltok.dto.AdminAiQueueDto
 import com.melltok.dto.AdminAiStatusDto
+import com.melltok.service.AiQueueControl
 import com.melltok.service.AdminAiStatusService
 import com.melltok.exception.ExternalServiceException
 import com.melltok.model.ImportRun
@@ -24,6 +26,7 @@ import java.util.concurrent.TimeUnit
 class AdminController(
     private val authService: AuthService,
     private val ai: AdminAiStatusService,
+    private val control: AiQueueControl,
     private val restTemplate: RestTemplate,
     private val importRuns: ImportRunRepository,
     private val registry: MeterRegistry,
@@ -35,6 +38,21 @@ class AdminController(
     fun aiStatus(@RequestHeader("Authorization", required = false) authorization: String?): AdminAiStatusDto {
         authService.requireAdmin(authorization)
         return ai.status()
+    }
+
+    @Operation(summary = "Прогресс очереди и связь с обработчиком", operationId = "getAiQueue")
+    @GetMapping("/ai/queue")
+    fun queue(@RequestHeader("Authorization", required = false) authorization: String?): AdminAiQueueDto {
+        authService.requireAdmin(authorization)
+        return ai.queue()
+    }
+
+    @Operation(summary = "Приостановить или возобновить выдачу заданий", operationId = "setAiQueuePaused")
+    @PutMapping("/ai/queue")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun pause(@RequestHeader("Authorization", required = false) authorization: String?, @RequestParam paused: Boolean) {
+        authService.requireAdmin(authorization)
+        control.setPaused(paused)
     }
 
     @Operation(summary = "Проверить состояние Telegram importer", operationId = "getTelegramImporterHealth")

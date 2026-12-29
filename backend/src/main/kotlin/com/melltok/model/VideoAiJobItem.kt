@@ -30,5 +30,6 @@ class VideoAiJobItem(
     var mediaHash: String? = null,
     var mediaSize: Long? = null,
     @Column(length = 64)
-    var error: String? = null
+    var error: String? = null,
+    @org.hibernate.annotations.UpdateTimestamp var changedAt: java.time.Instant? = null
 )

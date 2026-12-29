@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "MellTok private worker",
-    "version": "1.1.0",
+    "version": "1.2.0",
     "description": "Private transport only. READY requires confidence >= 0.45 and a named category. UNKNOWN requires Другое."
   },
   "security": [
@@ -40,6 +40,15 @@
             "headers": {
               "X-Worker-Skipped": {
                 "description": "1 if an invalid item was skipped. Continue polling.",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "1"
+                  ]
+                }
+              },
+              "X-Worker-Paused": {
+                "description": "1 if the queue is paused. Stop until manually restarted.",
                 "schema": {
                   "type": "string",
                   "enum": [
@@ -317,7 +326,28 @@
           "429": {
             "description": "Limit exceeded"
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "X-Worker-Version",
+            "required": false,
+            "description": "Worker version. Send together with X-Model-Available.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]{1,4}[.][0-9]{1,4}[.][0-9]{1,4}$"
+            },
+            "in": "header"
+          },
+          {
+            "name": "X-Model-Available",
+            "required": false,
+            "description": "Local model health at check time.",
+            "schema": {
+              "type": "boolean"
+            },
+            "in": "header"
+          }
+        ]
       }
     }
   },

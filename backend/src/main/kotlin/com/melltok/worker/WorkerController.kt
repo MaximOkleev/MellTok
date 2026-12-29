@@ -27,8 +27,11 @@ class WorkerController(
 
     @PostMapping("/check")
     fun check(): Receipt {
-        worker()
+        val id = worker()
         protocol.read(request, EmptyRequest::class.java)
+        request.getHeader("X-Worker-Version")?.let { version ->
+            queue.report(id, version, requireNotNull(request.getHeader("X-Model-Available")?.toBooleanStrictOrNull()))
+        }
         return Receipt("ONLINE")
     }
 
@@ -36,7 +39,8 @@ class WorkerController(
     fun claim(): Assignment? {
         val id = worker()
         protocol.read(request, EmptyRequest::class.java)
-        val (job, skipped) = queue.claim(id)
+        val (job, skipped, paused) = queue.claim(id)
+        if (paused) response.setHeader("X-Worker-Paused", "1")
         if (skipped) response.setHeader("X-Worker-Skipped", "1")
         if (job == null) response.status = 204
         else log.info("worker={} claim job={} attempt={} video={}", id, job.ticket.jobId,

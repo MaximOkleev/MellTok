@@ -15,7 +15,7 @@ sys.path[:0] = [str(ROOT / folder) for folder in ("ai-worker", "docs", "telegram
 
 from local_model import Ollama
 from runtime_limits import execution_slot, limit_windows
-from transport import Client, Offline, SKIPPED, WorkerError, validate
+from transport import Client, Offline, PAUSED, SKIPPED, WorkerError, validate
 
 
 class Lease:
@@ -79,6 +79,9 @@ def drain(client, model, directory, stopping):
         if job is None:
             print("Очередь пуста")
             break
+        if job is PAUSED:
+            print("Очередь на паузе. После возобновления запустите обработчик снова")
+            break
         if job is SKIPPED:
             failed = True
             print("Сервер пропустил недоступное видео")
@@ -88,6 +91,7 @@ def drain(client, model, directory, stopping):
             failed = True
             # A stopped Ollama instance must not exhaust retries for the rest of the queue.
             if not model.health()["available"]:
+                client.send("check", {}, model_available=False)
                 raise WorkerError("Локальная модель недоступна. Обработка остановлена")
     else:
         print("Обработка остановлена")
@@ -132,9 +136,9 @@ def main():
         stopping = threading.Event()
         signal.signal(signal.SIGINT, lambda *_: stopping.set())
         client, model = configure(args.config)
-        if client.send("check", {}).get("status") != "ONLINE":
-            raise WorkerError("Сервер не подтвердил доступ")
         health = model.health()
+        if client.send("check", {}, model_available=health["available"]).get("status") != "ONLINE":
+            raise WorkerError("Сервер не подтвердил доступ")
         if not health["available"]:
             raise WorkerError(health["error"])
         print("Сервер, FFmpeg и локальная модель доступны", flush=True)

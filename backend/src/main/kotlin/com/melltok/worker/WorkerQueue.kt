@@ -11,19 +11,25 @@ import java.time.Instant
 internal fun stale(): Nothing = throw ConflictException("Worker lease or media changed")
 internal const val MAX_MEDIA = 500L * 1024 * 1024
 
-data class ClaimResult(val assignment: Assignment? = null, val skipped: Boolean = false)
+data class ClaimResult(val assignment: Assignment? = null, val skipped: Boolean = false, val paused: Boolean = false)
 
 @Service
 class WorkerQueue(
     private val queue: VideoAiJobService,
+    private val control: AiQueueControl,
     private val jobs: VideoAiJobRepository,
     private val items: VideoAiJobItemRepository,
     private val videos: VideoRepository
 ) {
+    fun report(worker: String, version: String, available: Boolean) {
+        require(version.matches(Regex("[0-9]{1,4}[.][0-9]{1,4}[.][0-9]{1,4}")))
+        queue.registerRemoteWorker(worker, version, available)
+    }
+
     @Transactional
     fun claim(worker: String): ClaimResult {
         queue.registerRemoteWorker(worker)
-        val claim = queue.claimRemote(worker) ?: return ClaimResult()
+        val claim = queue.claimRemote(worker) ?: return ClaimResult(paused = control.pausedForClaim())
         val target = queue.start(claim)?.singleOrNull()
         if (target == null) {
             queue.complete(claim, emptyList())

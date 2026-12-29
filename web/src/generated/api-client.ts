@@ -509,6 +509,26 @@ export interface AdminAiStatusDto {
   "running": number
 }
 
+export interface AdminAiQueueDto {
+  "paused": boolean
+  "unprocessed": number
+  "waiting": number
+  "running": number
+  "ready": number
+  "unknown": number
+  "modelFailures": number
+  "fileFailures": number
+  "otherFailures": number
+  "retryable": number
+  "batchTotal": number
+  "batchDone": number
+  "lastError"?: string | null
+  "lastSeenAt"?: string | null
+  "online": boolean
+  "workerVersion"?: string | null
+  "modelAvailable"?: boolean | null
+}
+
 export type RequestOptions = {
   sessionKey?: string
   signal?: AbortSignal
@@ -603,6 +623,14 @@ export class ApiClient {
 
   async watchLater(args: { path: { "videoId": number } } = {} as { path: { "videoId": number } }, options: RequestOptions = {}): Promise<number> {
     return this.request<number>("PUT", buildUrl("/api/me/collections/watch-later/videos/{videoId}", args), { ...options })
+  }
+
+  async getAiQueue(args: Record<string, never> = {} as Record<string, never>, options: RequestOptions = {}): Promise<AdminAiQueueDto> {
+    return this.request<AdminAiQueueDto>("GET", buildUrl("/api/admin/ai/queue", {}), { ...options })
+  }
+
+  async setAiQueuePaused(args: { query?: { "paused": boolean } } = {} as { query?: { "paused": boolean } }, options: RequestOptions = {}): Promise<void> {
+    return this.request<void>("PUT", buildUrl("/api/admin/ai/queue", args), { ...options })
   }
 
   async importVideo(args: { body: ImportVideoRequest } = {} as { body: ImportVideoRequest }, options: RequestOptions = {}): Promise<ImportVideoResponse> {
@@ -711,6 +739,10 @@ export class ApiClient {
 
   async analyzeVideosWithAi(args: { body: AiAnalyzeVideosRequest } = {} as { body: AiAnalyzeVideosRequest }, options: RequestOptions = {}): Promise<VideoAiJobDto> {
     return this.request<VideoAiJobDto>("POST", buildUrl("/api/admin/videos/ai-analyze", {}), { ...options, body: args.body })
+  }
+
+  async enqueueUnprocessed(args: Record<string, never> = {} as Record<string, never>, options: RequestOptions = {}): Promise<Array<VideoAiJobDto>> {
+    return this.request<Array<VideoAiJobDto>>("POST", buildUrl("/api/admin/videos/ai-analyze/unprocessed", {}), { ...options })
   }
 
   async retryAiFailures(args: Record<string, never> = {} as Record<string, never>, options: RequestOptions = {}): Promise<Array<VideoAiJobDto>> {

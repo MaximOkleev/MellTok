@@ -3,7 +3,17 @@ import type { VideoDto } from '../api/video-api'
 import { analysisError } from './format'
 import { type AiJobResult } from './types'
 
-export type RunAnalysis = (enqueue: (sessionKey: string) => Promise<AiJobResult | AiJobResult[]>) => Promise<void>
+export type RunAnalysis = (enqueue: (sessionKey: string) => Promise<AiJobResult | AiJobResult[]>,
+  action?: 'unprocessed' | 'retry' | 'selection') => Promise<void>
+
+export function queueTitle(state: Pick<import('../api/admin-api').AiQueue, 'paused' | 'running' | 'waiting' | 'batchTotal'>) {
+  if (state.paused) return state.running ? 'Пауза после текущей работы' : 'Очередь на паузе'
+  if (state.running) return 'Идёт анализ'
+  if (state.waiting) return 'Ожидает исполнителя'
+  return state.batchTotal ? 'Обработка завершена' : 'Очередь пуста'
+}
+
+export const requiresConfirmation = (count: number) => count >= 20
 
 export const isTerminalAiJob = (job: AiJobResult) => job.status === 'READY' || job.status === 'FAILED'
 

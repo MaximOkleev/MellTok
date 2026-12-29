@@ -24,6 +24,7 @@ class Lost(WorkerError):
 
 
 SKIPPED = object()
+PAUSED = object()
 MAX_BYTES = 500 * 1024**2
 NETWORK = (OSError, http.client.HTTPException)
 
@@ -81,15 +82,19 @@ class Client:
         self.token = token
         self.sleep = sleep
 
-    def send(self, operation, payload, destination=None, size=0):
+    def send(self, operation, payload, destination=None, size=0, *, model_available=None):
+        headers = {"Content-Type": "application/json", "Authorization": "Worker " + self.token}
+        if operation == "check" and model_available is not None:
+            headers.update({"X-Worker-Version": "1.2.0", "X-Model-Available": str(model_available).lower()})
         for attempt in range(5):
             delay = 2 ** attempt
             connection = connect(self.target, 65 if destination else 10)
             try:
-                connection.request("POST", OPERATIONS[operation][0], json.dumps(payload).encode(),
-                                   {"Content-Type": "application/json", "Authorization": "Worker " + self.token})
+                connection.request("POST", OPERATIONS[operation][0], json.dumps(payload).encode(), headers)
                 response = connection.getresponse()
                 if response.status == 204 and operation == "claim":
+                    if response.getheader("X-Worker-Paused") == "1":
+                        return PAUSED
                     return SKIPPED if response.getheader("X-Worker-Skipped") == "1" else None
                 if response.status == 409:
                     raise Lost("Аренда или версия файла изменилась")

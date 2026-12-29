@@ -49,6 +49,20 @@ export function getAdminStats<T>(sessionKey: string): Promise<T> {
   return apiClient.request<T>('GET', '/api/admin/stats', { sessionKey })
 }
 
+export type AiQueue = import('../generated/api-client').AdminAiQueueDto
+
+export function getAiQueue(sessionKey: string, signal: AbortSignal) {
+  return apiClient.getAiQueue({}, { sessionKey, signal })
+}
+
+export function setAiQueuePaused(sessionKey: string, paused: boolean) {
+  return apiClient.setAiQueuePaused({ query: { paused } }, { sessionKey })
+}
+
+export function enqueueUnprocessed<T>(sessionKey: string) {
+  return apiClient.request<T[]>('POST', '/api/admin/videos/ai-analyze/unprocessed', { sessionKey })
+}
+
 export type AiDiagnostics = {
   model: string
   available: boolean

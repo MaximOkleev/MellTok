@@ -1,6 +1,6 @@
 import { useEffect, useState, type RefObject } from 'react'
 import {
-  analyzeVideosWithAi, getSystemDiagnostics, getTelegramImporterHealth, retryAiFailures, runTelegramImport
+  analyzeVideosWithAi, enqueueUnprocessed, getSystemDiagnostics, getTelegramImporterHealth, retryAiFailures, runTelegramImport
 } from '../api/admin-api'
 import { getUserErrorMessage } from '../api/errors'
 import { type VideoDto as Video } from '../api/video-api'
@@ -123,7 +123,7 @@ export function useStudioTools({
       return
     }
 
-    await runAnalysis(sessionKey => analyzeVideosWithAi<AiJobResult>(sessionKey, uniqueIds))
+    await runAnalysis(sessionKey => analyzeVideosWithAi<AiJobResult>(sessionKey, uniqueIds), 'selection')
   }
 
   async function analyzeSelectedVideos(): Promise<void> {
@@ -137,7 +137,11 @@ export function useStudioTools({
   }
 
   async function retryFailedVideos(): Promise<void> {
-    await runAnalysis(sessionKey => retryAiFailures<AiJobResult>(sessionKey))
+    await runAnalysis(sessionKey => retryAiFailures<AiJobResult>(sessionKey), 'retry')
+  }
+
+  async function queueUnprocessed(): Promise<void> {
+    await runAnalysis(sessionKey => enqueueUnprocessed<AiJobResult>(sessionKey), 'unprocessed')
   }
 
   async function loadSystemDiagnostics(): Promise<void> {
@@ -160,7 +164,7 @@ export function useStudioTools({
     system: { systemDiagnostics, loadSystemDiagnostics },
     telegram: { telegramStatus, telegramStatusText, checkTelegramImporter, importTelegram },
     ai: {
-      selectedVideos, selectedVideo, analyzeSelectedVideos, retryFailedVideos
+      selectedVideos, selectedVideo, analyzeSelectedVideos, retryFailedVideos, queueUnprocessed
     }
   }
 }
