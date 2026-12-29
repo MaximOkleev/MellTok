@@ -11,6 +11,7 @@ import org.springframework.data.domain.PageRequest
 import org.springframework.data.domain.Sort
 import org.springframework.data.jpa.domain.Specification
 import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
 import org.springframework.transaction.support.TransactionSynchronization
 import org.springframework.transaction.support.TransactionSynchronizationManager
@@ -220,40 +221,8 @@ class VideoManagementService(
                     }
                 })
             }
-            val hash = files.sha256(path)
-            if (inspection != null && hash != inspection.hash) throw UploadRejected("SCAN_FAILED")
-            val similarId = inspection?.let { scan ->
-                videos.visualCandidates(scan.seconds).firstOrNull { scan.similar(it.visualSignature) }?.id
-            }
-            videos.findByFileHash(hash)?.let {
-                Files.deleteIfExists(path)
-                throw ConflictException("This video file already exists")
-            }
-            val video = videos.save(
-                Video(
-                    storedFileName = fileName,
-                    originalFileName = file.originalFilename?.take(255),
-                    status = if (quarantineUploads || inspection != null) VideoStatus.QUARANTINED else VideoStatus.ACTIVE,
-                    uploadReview = inspection?.let { "PENDING" },
-                    publicationRights = inspection?.let { "UNKNOWN" },
-                    visualSignature = inspection?.signature,
-                    similarVideoId = similarId,
-                    uploadWidth = inspection?.width,
-                    uploadHeight = inspection?.height,
-                    durationSec = inspection?.seconds,
-                    sizeBytes = Files.size(path),
-                    fileHash = hash,
-                    caption = cleanCaption,
-                    category = cleanCategory,
-                    tags = cleanTags,
-                    categorySource = if (cleanCategory == null) MetadataSource.IMPORT else MetadataSource.MANUAL,
-                    tagsSource = if (cleanTags == null) MetadataSource.IMPORT else MetadataSource.MANUAL,
-                    processingStatus = VideoProcessingStatus.READY
-                )
-            )
-            record(user.id, video, AccountAction.VIDEO_UPLOAD)
-            if (inspection != null) aiJobs?.enqueue(listOf(requireNotNull(video.id)), false, user)
-            return mapper.toDto(video, user)
+            return registerUpload(StoredUpload(fileName, path, inspection), file.originalFilename,
+                cleanCaption, cleanCategory, cleanTags, user)
         } catch (error: Exception) {
             try {
                 Files.deleteIfExists(path)
@@ -262,6 +231,47 @@ class VideoManagementService(
             }
             throw error
         }
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    fun registerUpload(
+        upload: StoredUpload, originalName: String?, cleanCaption: String?,
+        cleanCategory: String?, cleanTags: String?, user: User
+    ): VideoDto {
+        val (fileName, path, inspection) = upload
+        val hash = files.sha256(path)
+        if (inspection != null && hash != inspection.hash) throw UploadRejected("SCAN_FAILED")
+        val similarId = inspection?.let { scan ->
+            videos.visualCandidates(scan.seconds).firstOrNull { scan.similar(it.visualSignature) }?.id
+        }
+        videos.findByFileHash(hash)?.let {
+            throw ConflictException("This video file already exists")
+        }
+        val video = videos.save(
+            Video(
+                storedFileName = fileName,
+                originalFileName = originalName?.take(255),
+                status = if (quarantineUploads || inspection != null) VideoStatus.QUARANTINED else VideoStatus.ACTIVE,
+                uploadReview = inspection?.let { "PENDING" },
+                publicationRights = inspection?.let { "UNKNOWN" },
+                visualSignature = inspection?.signature,
+                similarVideoId = similarId,
+                uploadWidth = inspection?.width,
+                uploadHeight = inspection?.height,
+                durationSec = inspection?.seconds,
+                sizeBytes = Files.size(path),
+                fileHash = hash,
+                caption = cleanCaption,
+                category = cleanCategory,
+                tags = cleanTags,
+                categorySource = if (cleanCategory == null) MetadataSource.IMPORT else MetadataSource.MANUAL,
+                tagsSource = if (cleanTags == null) MetadataSource.IMPORT else MetadataSource.MANUAL,
+                processingStatus = VideoProcessingStatus.READY
+            )
+        )
+        record(user.id, video, AccountAction.VIDEO_UPLOAD)
+        if (inspection != null) aiJobs?.enqueue(listOf(requireNotNull(video.id)), false, user)
+        return mapper.toDto(video, user)
     }
 
     @Transactional

@@ -4,9 +4,9 @@ import { type AdminTab } from '../site/navigation'
 import {
   bulkDeleteVideos as bulkDeleteVideosRequest, bulkUpdateVideoMetadata,
   deleteVideo as deleteVideoRequest, getAdminVideos, reprocessVideo,
-  uploadVideo as uploadVideoRequest, updateVideoMetadata, updateVideoStatus, approveManualUpload, getAdminMediaVideo
+  updateVideoMetadata, updateVideoStatus, approveManualUpload, getAdminMediaVideo
 } from '../api/admin-api'
-import { getUserErrorMessage, isApiError } from '../api/errors'
+import { getUserErrorMessage } from '../api/errors'
 import { type VideoDto as Video, getVideosByCategory, getVideosByTag } from '../api/video-api'
 import { type AuthResponse as Auth } from '../api/auth-api'
 import { type Setter, type UndoToast } from '../app/types'
@@ -45,15 +45,9 @@ export function useCatalog({
   const [bulkTagRemove, setBulkTagRemove] = useState('')
   const [bulkStatus, setBulkStatus] = useState('')
   const [adminIssue, setAdminIssue] = useState('')
-  const [uploadFile, setUploadFile] = useState<File | null>(null)
-  const [uploadCaption, setUploadCaption] = useState('')
-  const [uploadPause, setUploadPause] = useState('')
   const [reviewMedia, setReviewMedia] = useState<Video | null>(null)
 
   useEffect(() => {
-    setUploadFile(null)
-    setUploadCaption('')
-    setUploadPause('')
     setReviewMedia(null)
   }, [auth?.sessionKey])
 
@@ -79,32 +73,6 @@ export function useCatalog({
       setError(getUserErrorMessage(err, 'Не удалось загрузить административную выборку'))
     } finally {
       setBusy(false)
-    }
-  }
-
-  async function uploadVideo(): Promise<void> {
-    if (!auth?.sessionKey || auth.role !== 'ADMIN' || !uploadFile) return
-    setUploadPause('')
-    setBusy(true)
-    setError('')
-    try {
-      const uploaded = await uploadVideoRequest(auth.sessionKey, uploadFile, { caption: uploadCaption }) as Video
-      if (sessionKeyRef.current !== auth.sessionKey || !adminActive.current) return
-      setVideos((current) => [uploaded, ...current])
-      setSelectedId(uploaded.id)
-      setUploadFile(null)
-      setUploadCaption('')
-      setMessage(uploaded.status==='QUARANTINED'
-        ? 'Видео прошло проверку и находится в карантине. Для публикации откройте редактор.'
-        : 'Видео загружено.')
-      await loadStats(auth.sessionKey)
-    } catch (err) {
-      if (sessionKeyRef.current !== auth.sessionKey || !adminActive.current) return
-      const text = getUserErrorMessage(err, 'Не удалось загрузить видео')
-      if (isApiError(err) && err.status === 507) setUploadPause(text)
-      else setError(text)
-    } finally {
-      if (sessionKeyRef.current === auth.sessionKey) setBusy(false)
     }
   }
 
@@ -329,8 +297,8 @@ export function useCatalog({
     },
     editor: {
       videos, selectedVideos, bulkCategory, setBulkCategory, bulkTag, setBulkTag,
-      bulkTagRemove, setBulkTagRemove, bulkStatus, setBulkStatus, uploadFile, setUploadFile,
-      uploadCaption, setUploadCaption, uploadPause, selectedVideo, uploadVideo, reprocessSelected,
+      bulkTagRemove, setBulkTagRemove, bulkStatus, setBulkStatus, sessionKey: auth?.sessionKey,
+      selectedVideo, reprocessSelected,
       toggleVideoSelection, clearSelectedVideos, selectVisibleVideos, selectCurrentVideo,
       bulkDeleteVideos, bulkUpdateVideos, reviewMedia, setReviewMedia, openUploadReview, approveUploadReview
     }

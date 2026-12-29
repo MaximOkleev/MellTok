@@ -180,6 +180,16 @@ export interface VideoAiJobDto {
   "videos": Array<VideoDto>
 }
 
+export interface UploadTicket {
+  "id": string
+  "requestId": string
+  "name": string
+  "size": number
+  "status": string
+  "error"?: string
+  "videoId"?: number
+}
+
 export interface BulkVideoIdsRequest {
   "ids": Array<number>
 }
@@ -281,6 +291,11 @@ export interface CurrentUserDto {
 export interface AdminStatItemDto {
   "name": string
   "total": number
+}
+
+export interface UploadList {
+  "enabled": boolean
+  "items": Array<UploadTicket>
 }
 
 export interface AccountAudit {
@@ -751,6 +766,14 @@ export class ApiClient {
 
   async uploadVideo(args: { query?: { "caption"?: string; "category"?: string; "tags"?: string } } = {} as { query?: { "caption"?: string; "category"?: string; "tags"?: string } }, options: RequestOptions = {}): Promise<VideoDto> {
     return this.request<VideoDto>("POST", buildUrl("/api/admin/videos/upload", args), { ...options })
+  }
+
+  async getManualUploads(args: Record<string, never> = {} as Record<string, never>, options: RequestOptions = {}): Promise<UploadList> {
+    return this.request<UploadList>("GET", buildUrl("/api/admin/videos/upload-queue", {}), { ...options })
+  }
+
+  async queueManualUpload(args: { query?: { "requestId": string; "caption"?: string } } = {} as { query?: { "requestId": string; "caption"?: string } }, options: RequestOptions = {}): Promise<UploadTicket> {
+    return this.request<UploadTicket>("POST", buildUrl("/api/admin/videos/upload-queue", args), { ...options })
   }
 
   async bulkDeleteVideos(args: { body: BulkVideoIdsRequest } = {} as { body: BulkVideoIdsRequest }, options: RequestOptions = {}): Promise<Record<string, Record<string, unknown>>> {

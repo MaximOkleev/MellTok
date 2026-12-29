@@ -16,6 +16,7 @@ MellTok собирает в одной ленте нарезки со стрим
 - [Контракт worker (OpenAPI)](worker.openapi.json) · [Проверка контракта](worker_contract.py).
 
 ## Качество и измерения
+- [Этап 39. Минимальный стенд](stage-39.md) · [Как повторить](budget-lab.md).
 - [Производительность](performance.md) — [CSV](performance.csv), [планы запросов](performance-plans.txt), [память Shorts](shorts-memory.csv).
 - [Качество ИИ](ai-quality.md) · [Качество поиска](search-quality.md).
 - [Скриншоты интерфейса](screenshots/).

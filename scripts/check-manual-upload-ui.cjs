@@ -1,0 +1,38 @@
+const { chromium } = require('playwright')
+const assert = require('node:assert/strict')
+const origin = process.env.MELLTOK_QA_ORIGIN
+const password = process.env.MELLTOK_QA_PASSWORD
+assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/)
+assert.ok(password)
+;(async () => {
+  const browser = await chromium.launch({channel: 'chrome', args: ['--mute-audio']})
+  try {
+    const context = await browser.newContext({viewport:{width:1440,height:900}})
+    const page = await context.newPage()
+    const errors = []
+    page.on('pageerror', e => errors.push(e.message))
+    await page.goto(origin)
+    await page.locator('.login-trigger').click()
+    await page.getByPlaceholder('Ваш логин').fill('budget-admin')
+    await page.getByPlaceholder('Пароль', {exact:true}).fill(password)
+    await page.locator('.login-form').getByRole('button',{name:'Войти',exact:true}).click()
+    await page.locator('.login-form').waitFor({state:'hidden',timeout:20000})
+    await page.goto(origin + '/admin/editor')
+    const panel = page.getByRole('region',{name:'Ручная загрузка видео'})
+    await panel.waitFor({timeout:20000})
+    await panel.locator('input[type=file]').setInputFiles(process.argv.slice(2))
+    await panel.getByRole('button',{name:'Добавить в очередь',exact:true}).click()
+    await panel.getByText('Принято файлов: 2.',{exact:false}).waitFor({timeout:30000})
+    await page.waitForFunction(() => Array.from(document.querySelectorAll('.manual-upload-list li'))
+        .filter(row => row.textContent.includes('В карантине')).length === 2, null, {timeout:140000})
+    await page.reload()
+    await panel.waitFor()
+    await page.waitForFunction(() => Array.from(document.querySelectorAll('.manual-upload-list li'))
+        .filter(row => row.textContent.includes('В карантине')).length === 2, null, {timeout:25000})
+    await panel.getByRole('button',{name:'Проверить видео',exact:true}).first().click()
+    await page.getByRole('heading',{name:/Ручная проверка видео/}).waitFor({timeout:10000})
+    assert.deepEqual(errors,[])
+    console.log(JSON.stringify({login:true,multipleFiles:true,quarantine:true,reload:true,review:true,pageErrors:errors}))
+    await context.close()
+  } finally { await browser.close() }
+})().catch(err => {console.error(err.message); process.exitCode = 1})
