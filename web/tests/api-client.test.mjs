@@ -3,6 +3,15 @@ import assert from 'node:assert/strict'
 import { loadSource, moduleUrl } from './load-source.mjs'
 
 const errorsUrl = await moduleUrl('api/errors.ts')
+test('inconsistent error bodies cannot change HTTP retry status or supply a non-text message', async () => {
+  const { apiErrorFromResponse } = await import(errorsUrl)
+  const error = await apiErrorFromResponse(new Response(JSON.stringify({
+    status: 404, code: {}, message: ['unavailable']
+  }), { status: 503 }))
+  assert.equal(error.status, 503)
+  assert.equal(error.code, 'HTTP_503')
+  assert.equal(error.message, 'HTTP 503')
+})
 const { ApiClient } = await loadSource('generated/api-client.ts', source =>
   source.replace("'../api/errors'", JSON.stringify(errorsUrl)))
 

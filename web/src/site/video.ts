@@ -3,7 +3,9 @@ import { type VideoDto as Video } from '../api/video-api'
 
 export function clip(text: string | null | undefined, size = 84): string {
   if (!text) return 'Без подписи'
-  return text.length > size ? `${text.slice(0, size - 1)}…` : text
+  if (text.length <= size) return text
+  const chars = Array.from(text)
+  return chars.length > size ? chars.slice(0, Math.max(0, size - 1)).join('') + '…' : text
 }
 
 export function smartTitle(video: Video): string {

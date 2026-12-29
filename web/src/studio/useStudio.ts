@@ -10,7 +10,7 @@ import { type AdminStats } from './types'
 import { useCatalog } from './useCatalog'
 import { useModeration } from './useModeration'
 import { useStudioTools } from './useStudioTools'
-import { analysisResult, waitForAiJob, type RunAnalysis } from './jobs'
+import { analysisResult, combineAnalysisJobs, waitForAiJob, type RunAnalysis } from './jobs'
 
 type Options = {
   auth: Auth | null
@@ -121,11 +121,21 @@ export function useStudio({
     try {
       const queued = await enqueue(sessionKey)
       if (!isCurrent()) return
-      setAnalysis({ sessionKey, version, text: `Обрабатываем задание ${queued.id.slice(0, 8)}…` })
-      const result = await waitForAiJob(sessionKey, queued, isCurrent)
-      if (!result || !isCurrent()) return
-      const { merge, summary, hasErrors } = analysisResult(result)
-      setVideos(merge)
+      const jobs = Array.isArray(queued) ? queued : [queued]
+      if (!jobs.length) {
+        setAnalysis({ sessionKey, version, text: 'В каталоге больше нет видео с ошибками ИИ.' })
+        return
+      }
+      const results = []
+      for (const [index, job] of jobs.entries()) {
+        const text = jobs.length > 1 ? `Обрабатываем задание ${index + 1} из ${jobs.length}…` : `Обрабатываем задание ${job.id.slice(0, 8)}…`
+        setAnalysis({ sessionKey, version, text })
+        const result = await waitForAiJob(sessionKey, job, isCurrent)
+        if (!result || !isCurrent()) return
+        results.push(result)
+        setVideos(analysisResult(result).merge)
+      }
+      const { summary, hasErrors } = analysisResult(combineAnalysisJobs(results))
       setAnalysis({ sessionKey, version, text: summary })
       if (hasErrors) setError(summary)
       else setMessage(summary)
@@ -149,7 +159,7 @@ export function useStudio({
     sessionKeyRef, logout, loadStats
   })
   const tools = useStudioTools({
-    auth, sessionKeyRef, videos, setBusy, setMessage, setError, selectedVideos: catalog.selectedVideos,
+    auth, sessionKeyRef, setBusy, setMessage, setError, selectedVideos: catalog.selectedVideos,
     selectedVideo, loadStats, loadLatestVideos, runAnalysis
   })
 

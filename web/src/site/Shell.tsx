@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ListVideo, Download, Bookmark, Car, ChevronDown, ChevronUp, CircleUserRound, Clapperboard, Clock3, CookingPot,
-  Flame, Gamepad2, History, Home, Keyboard, LayoutGrid, LogOut, MapPin, Menu, MonitorPlay, Music2, Palette, PawPrint,
+  FileText, Flame, Gamepad2, History, Home, Keyboard, LayoutGrid, LogOut, MapPin, Menu, MonitorPlay, Music2, Palette, PawPrint,
   Search, Settings, Shield, SlidersHorizontal, Smile, Sofa, Sparkles, Trophy, Users, X } from 'lucide-react'
 import { emptyFilters, searchPath, titles, type FeedMode, type Filters } from './navigation'
 import { AppleButton } from '../ui/Appearance'
@@ -89,7 +89,7 @@ export function Shell({ auth,mode,filters,setFilters,shorts,canSwitch,navigate,t
       <div className="site-search popup-host">
         <form ref={search} className="search-box" role="search" onSubmit={e=>{e.preventDefault();go(searchPath(filters));input.current?.blur()}}>
           <button aria-label="Найти"><Search/></button>
-          <input ref={input} value={filters.q} aria-label="Поиск видео" placeholder="Поиск по сценам, подписям и тегам"
+          <input ref={input} value={filters.q} aria-label="Поиск видео" placeholder="Поиск видео"
             role="combobox" aria-autocomplete="list" aria-expanded={suggestions.length>0}
             aria-controls={suggestions.length?'topic-options':undefined}
             aria-activedescendant={suggestions[highlight]?'topic-'+highlight:undefined}
@@ -174,6 +174,7 @@ export function Shell({ auth,mode,filters,setFilters,shorts,canSwitch,navigate,t
           <button title="Оформление" aria-label="Оформление" onClick={()=>{setDrawer(false);appearance()}}><Palette/><span>Оформление</span></button>
           {auth?.role==='ADMIN' && <button onClick={()=>go('/admin')} title="Управление"><Shield/><span>Управление</span></button>}
           <button title="Горячие клавиши" onClick={()=>{setDrawer(false);shortcuts()}}><Keyboard/><span>Горячие клавиши</span></button>
+          <a title="Лицензии" aria-label="Лицензии" href="/licenses/notices.txt" target="_blank" rel="noopener noreferrer"><FileText/><span>Лицензии</span></a>
         </div>
        </div>
       </aside>

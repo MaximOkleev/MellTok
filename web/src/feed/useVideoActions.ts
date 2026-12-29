@@ -65,12 +65,14 @@ export function useVideoActions({
 
     try {
       const updated = await toggleVideoLike(id, auth.sessionKey)
+      if (sessionKeyRef.current !== auth.sessionKey) return
       setVideos((current) =>
-          current.map((video) => (video.id === id ? { ...video, ...updated } : video))
+          current.map((video) => video.id === id ? { ...video, likes: updated.likes, likedByMe: updated.likedByMe } : video)
       )
     } catch (err) {
+      if (sessionKeyRef.current !== auth.sessionKey) return
       setVideos((current) =>
-          current.map((video) => video.id === id ? previousVideo : video)
+          current.map((video) => video.id === id ? { ...video, likes: previousVideo.likes, likedByMe: previousVideo.likedByMe } : video)
       )
       setError(getUserErrorMessage(err, 'Не удалось изменить лайк'))
     } finally {
@@ -88,6 +90,8 @@ export function useVideoActions({
 
     const id = selectedVideo.id
     const nextFavorite = !selectedVideo.favoriteByMe
+    const version = collectionVersion.current
+    const isCurrent = () => version === collectionVersion.current && sessionKeyRef.current === auth.sessionKey
     const previousVideo = selectedVideo
     const actionKey = `favorite:${id}`
     if (optimisticActionIdsRef.current.has(actionKey)) return
@@ -102,16 +106,19 @@ export function useVideoActions({
 
     try {
       const updated = await toggleVideoFavorite(id, auth.sessionKey)
+      if (sessionKeyRef.current !== auth.sessionKey) return
       setVideos((current) =>
-          current.map((video) => (video.id === id ? { ...video, ...updated } : video))
+          current.map((video) => video.id === id ? { ...video, favoriteByMe: updated.favoriteByMe } : video)
       )
+      if (!isCurrent()) return
       if (!nextFavorite) {
         showUndo('Видео удалено из избранного', async () => {
-          if (!sessionKeyRef.current) throw new Error('Сессия истекла.')
-          const restored = await toggleVideoFavorite(id, sessionKeyRef.current)
+          if (!isCurrent()) return
+          const restored = await toggleVideoFavorite(id, auth.sessionKey)
+          if (!isCurrent()) return
           setVideos((current) =>
               current.some((video) => video.id === id)
-                  ? current.map((video) => video.id === id ? { ...video, ...restored } : video)
+                  ? current.map((video) => video.id === id ? { ...video, favoriteByMe: restored.favoriteByMe } : video)
                   : [restored, ...current]
           )
           setSelectedId(id)
@@ -122,8 +129,9 @@ export function useVideoActions({
       }
       await loadStats(auth.sessionKey)
     } catch (err) {
+      if (sessionKeyRef.current !== auth.sessionKey) return
       setVideos((current) =>
-          current.map((video) => video.id === id ? previousVideo : video)
+          current.map((video) => video.id === id ? { ...video, favoriteByMe: previousVideo.favoriteByMe } : video)
       )
       setError(getUserErrorMessage(err, 'Не удалось изменить избранное'))
     } finally {

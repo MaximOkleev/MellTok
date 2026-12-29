@@ -12,9 +12,13 @@ import secrets
 import shutil
 import sqlite3
 import subprocess
+import sys
 import tarfile
 import tempfile
 import time
+
+# pythonw has no console for its children to inherit. Keep manual CLI runs unchanged.
+CHILD_FLAGS = subprocess.CREATE_NO_WINDOW if os.name == 'nt' and Path(sys.executable).name.lower() == 'pythonw.exe' else 0
 
 ROOT = Path(__file__).resolve().parents[1]
 BACKUPS = ROOT / "backups"
@@ -44,11 +48,11 @@ def private(folder):
     if os.name == "nt":
         sid = subprocess.check_output(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
                                        "[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value"],
-                                      text=True).strip()
+                                      text=True, creationflags=CHILD_FLAGS).strip()
         require(re.fullmatch(r"S-1-[0-9-]+", sid), "Cannot determine current user")
         subprocess.run(["icacls.exe", str(folder), "/inheritance:r", "/grant:r",
                         f"*{sid}:(OI)(CI)F", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F"],
-                       stdout=subprocess.DEVNULL, check=True)
+                       stdout=subprocess.DEVNULL, check=True, creationflags=CHILD_FLAGS)
     else:
         folder.chmod(0o700)
 
@@ -65,7 +69,7 @@ def check_hash(path, digest):
 
 
 def docker(*args, **kwargs):
-    return subprocess.run(["docker", *args], cwd=ROOT, check=True, **kwargs)
+    return subprocess.run(["docker", *args], cwd=ROOT, check=True, creationflags=CHILD_FLAGS, **kwargs)
 
 
 def live(command, **kwargs):
@@ -348,7 +352,8 @@ def temporary_postgres(*, password=None):
     try:
         for _ in range(90):
             probe = subprocess.run(["docker", "exec", name, "pg_isready", "-h", "127.0.0.1",
-                                    "-U", "postgres", "-d", "melltok"], stdout=subprocess.DEVNULL)
+                                    "-U", "postgres", "-d", "melltok"], stdout=subprocess.DEVNULL,
+                                   creationflags=CHILD_FLAGS)
             if probe.returncode == 0:
                 break
             time.sleep(1)

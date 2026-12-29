@@ -20,6 +20,7 @@ class OpenApiContractTest @Autowired constructor(private val mvc: MockMvc) {
             jsonPath("$.info.title") { value("MellTok API") }
             jsonPath("$.paths['/api/admin/videos/ai-jobs/{jobId}'].get.operationId") { value("getVideoAiJob") }
             jsonPath("$.paths['/api/admin/videos/ai-analyze'].post.responses['202']") { exists() }
+            jsonPath("$.paths['/api/admin/videos/ai-analyze/retry-failed'].post.responses['202']") { exists() }
         }.andReturn()
         Files.createDirectories(Path.of("build"))
         Files.writeString(Path.of("build/openapi.json"), result.response.getContentAsString(StandardCharsets.UTF_8))

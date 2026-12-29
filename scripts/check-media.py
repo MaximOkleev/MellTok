@@ -6,7 +6,7 @@ import subprocess
 from collections import Counter
 from contextlib import closing
 from pathlib import Path
-from recovery import check_paused, historical_job
+from recovery import CHILD_FLAGS, check_paused, historical_job
 
 ROOT = Path(__file__).resolve().parents[1]
 MEDIA = ROOT / "storage/videos"
@@ -36,7 +36,7 @@ def postgres():
     data = subprocess.check_output([
         "docker", "compose", "exec", "-T", "postgres", "sh", "-c",
         'exec psql -XqAt -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"',
-    ], input=sql.encode(), cwd=ROOT)
+    ], input=sql.encode(), cwd=ROOT, creationflags=CHILD_FLAGS)
     return [json.loads(line) for line in data.splitlines()]
 
 

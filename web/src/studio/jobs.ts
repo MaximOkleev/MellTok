@@ -3,7 +3,7 @@ import type { VideoDto } from '../api/video-api'
 import { analysisError } from './format'
 import { type AiJobResult } from './types'
 
-export type RunAnalysis = (enqueue: (sessionKey: string) => Promise<AiJobResult>) => Promise<void>
+export type RunAnalysis = (enqueue: (sessionKey: string) => Promise<AiJobResult | AiJobResult[]>) => Promise<void>
 
 export async function waitForAiJob(sessionKey: string, initial: AiJobResult, isCurrent: () => boolean) {
   let job = initial
@@ -14,6 +14,15 @@ export async function waitForAiJob(sessionKey: string, initial: AiJobResult, isC
     await new Promise(resolve => window.setTimeout(resolve, 1000))
     if (!isCurrent()) return
     job = await getVideoAiJob<AiJobResult>(sessionKey, job.id)
+  }
+}
+
+export function combineAnalysisJobs(results: AiJobResult[]): AiJobResult {
+  const firstFailure = results.find(job => job.status === 'FAILED')
+  return {
+    ...(firstFailure ?? results[0]),
+    updated: results.reduce((sum, job) => sum + job.updated, 0),
+    videos: results.flatMap(job => job.videos ?? [])
   }
 }
 

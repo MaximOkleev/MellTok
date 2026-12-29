@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { useEffect, useMemo, useReducer, useRef, useState, type RefObject } from 'react'
+import { updateFeedLoad } from './loadState'
 import { emptyFilters, searchPath, titles, type Filters, type FeedMode } from '../site/navigation'
 import { getUserErrorMessage } from '../api/errors'
 import { getRecommendationPage } from '../api/recommendation-api'
@@ -75,7 +76,7 @@ export function useFeed({
   const searchTimerRef = useRef<number | undefined>(undefined)
 
   const [missing,setMissing] = useState(false)
-  const [loadingFeed,setLoadingFeed] = useState(true)
+  const [{loading: loadingFeed, error: feedError}, dispatchLoad] = useReducer(updateFeedLoad, {loading: true, error: ''})
 
   const [loadingMore, setLoadingMore] = useState(false)
   const [cursor, setCursor] = useState<FeedCursor | null>(null)
@@ -129,6 +130,7 @@ export function useFeed({
   }, [shortsMode, selectedVideo?.id])
 
   function resetPagination(): void {
+    dispatchLoad({type: 'reset'})
     onReset()
     collectionVersion.current++
     window.clearTimeout(searchTimerRef.current)
@@ -152,7 +154,7 @@ export function useFeed({
     feedAbortRef.current?.abort()
     const controller = new AbortController()
     feedAbortRef.current = controller
-    setLoadingFeed(true)
+    dispatchLoad({type: 'start'})
     setMissing(false)
     const sessionKey = sessionOverride === null ? undefined : sessionOverride ?? sessionKeyRef.current
     setBusy(true)
@@ -176,11 +178,14 @@ export function useFeed({
       if (!nextVideos.length) setMessage(emptyMessage)
     } catch (err) {
       if (!controller.signal.aborted && sessionKey === sessionKeyRef.current) {
-        setError(getUserErrorMessage(err, 'Не удалось загрузить видео'))
+        const message = getUserErrorMessage(err, 'Не удалось загрузить видео')
+        dispatchLoad({type: 'failure', message})
+        // A retained player hides the empty-feed panel, so only then use a toast.
+        if (selectedVideoRef.current) setError(message)
       }
     } finally {
       if (feedAbortRef.current === controller) {
-        setLoadingFeed(false)
+        dispatchLoad({type: 'finish'})
         feedAbortRef.current = null
         setBusy(false)
       }
@@ -350,7 +355,7 @@ export function useFeed({
   return {
     videos, setVideos, selectedId, setSelectedId, feedMode, setFeedMode, localDurations,
     setLocalDurations, filters, applyFilters, editSearch, searchTimerRef, missing, setMissing,
-    loadingFeed, setLoadingFeed, loadingMore, cursor, setCursor, loadMoreError, playNextRef,
+    loadingFeed, feedError, loadingMore, cursor, setCursor, loadMoreError, playNextRef,
     queueRef, listRef, impressionRef, selectedVideoRef, feedModeRef, feedAbortRef,
     collectionVersion, selectedVideo, selectedIndex, resetPagination, loadVideoCollection, loadMore,
     loadHome, loadFeed, selectVideo, moveSelection, moveShort, loadFavorites, loadPopular,

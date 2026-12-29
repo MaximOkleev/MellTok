@@ -14,6 +14,7 @@ import { type VideoDto as Video, getVideoFeed, getVideoById } from './api/video-
 import { logoutUser, type AuthResponse as Auth } from './api/auth-api'
 import { type DialogMode, type LoginIntent, type SavedPage } from './app/types'
 import { readAuth, saveAuth } from './api/session'
+import { readAutoNext, saveAutoNext } from './api/browser-storage'
 import { ShareDialog } from './dialogs/Dialog'
 import { canShare, smartTitle, mediaUrl } from './site/video'
 import { useStudio } from './studio/useStudio'
@@ -29,6 +30,7 @@ import { useUndo } from './app/useUndo'
 import { useImpression } from './feed/useImpression'
 import { usePlayerKeys } from './playback/usePlayerKeys'
 import { useFeed } from './feed/useFeed'
+import { isApiError } from './api/errors'
 import { useAccountForm } from './app/useAccountForm'
 
 const Studio = lazy(() => import('./studio/Studio'))
@@ -48,7 +50,7 @@ export function App() {
   const savedPages = useRef(new Map<number,SavedPage>())
   const restoreRoute = useRef<() => void>(()=>{})
   const adminActive = useRef(false)
-  const [autoNext, setAutoNext] = useState(() => localStorage.getItem('melltok_auto_next') !== 'false')
+  const [autoNext, setAutoNext] = useState(readAutoNext)
   const [studioOpen, setStudioOpen] = useState(false)
   const [shortsMode, setShortsMode] = useState(false)
   const [shortsFullscreen, setShortsFullscreen] = useState(false)
@@ -72,7 +74,7 @@ export function App() {
   const {
     videos, setVideos, selectedId, setSelectedId, feedMode, setFeedMode, localDurations,
     setLocalDurations, filters, applyFilters, editSearch, searchTimerRef, missing, setMissing,
-    loadingFeed, setLoadingFeed, loadingMore, cursor, setCursor, loadMoreError, playNextRef,
+    loadingFeed, feedError, loadingMore, cursor, setCursor, loadMoreError, playNextRef,
     queueRef, listRef, selectedVideoRef, feedModeRef, feedAbortRef,
     collectionVersion, selectedVideo, selectedIndex, resetPagination, loadVideoCollection,
     loadMore, loadHome, loadFeed, selectVideo, moveSelection, moveShort, loadFavorites,
@@ -155,7 +157,7 @@ export function App() {
   }, [])
 
   useEffect(() => {
-    localStorage.setItem('melltok_auto_next', String(autoNext))
+    saveAutoNext(autoNext)
   }, [autoNext])
 
   const playerDisabled = !!dialog || studioOpen || showOnboarding
@@ -346,7 +348,7 @@ export function App() {
         if(!options.signal.aborted){
           setVideos([])
           setSelectedId(null)
-          setMissing(true)
+          setMissing(isApiError(err) && (err.status === 404 || err.status === 410))
         }
         throw err
       }
@@ -412,7 +414,6 @@ export function App() {
       flushCurrentVideo()
       resetPagination()
       feedAbortRef.current?.abort()
-      setLoadingFeed(false)
       setBusy(false)
       setFeedMode(saved.mode)
       applyFilters(saved.filters)
@@ -441,7 +442,6 @@ export function App() {
         feedAbortRef.current?.abort()
         resetPagination()
         setShortsMode(false)
-        setLoadingFeed(false)
         setAdminIssue('')
         void loadAdminVideos('')
       }
@@ -539,15 +539,15 @@ export function App() {
   const retry=()=>navigate(location.pathname+location.search,true)
   const emptyView=<div className="empty-feed">
     <div className="empty-art"><img src="/mell.svg" alt=""/></div>
-    <h2>{loadingFeed?'Загружаем видео…':missing?'Видео недоступно':error?'Не удалось загрузить видео':
+    <h2 aria-live="polite">{loadingFeed?'Загружаем видео…':missing?'Видео недоступно':feedError?'Не удалось загрузить видео':
       feedMode==='search'?'Ничего не найдено':feedMode==='favorites'?'В избранном пока пусто':
       feedMode==='collection'?'В коллекции пока нет доступных видео':feedMode==='history'?'История пуста':feedMode==='continue'?'Нет незавершённых видео':feedMode==='recommended'?'Вы посмотрели все рекомендации':'Здесь появятся видео'}</h2>
-    {!loadingFeed&&<><p>{missing?'Возможно, ролик удалён или скрыт.':error || (feedMode==='search'?'Попробуйте другой запрос или сбросьте фильтры.':
+    {!loadingFeed&&<><p>{missing?'Возможно, ролик удалён или скрыт.':feedError || (feedMode==='search'?'Попробуйте другой запрос или сбросьте фильтры.':
         feedMode==='favorites'?'Сохраняйте понравившиеся ролики с помощью закладки.':
         feedMode==='feed'?'Загляните сюда чуть позже.':'Выберите другую подборку для просмотра.')}</p>
-      <AppleButton className="hot" onClick={()=>missing?navigate('/'):error?retry():feedMode==='feed'&&auth?.role==='ADMIN'?navigate('/admin/telegram'):
+      <AppleButton className="hot" onClick={()=>missing?navigate('/'):feedError?retry():feedMode==='feed'&&auth?.role==='ADMIN'?navigate('/admin/telegram'):
         feedMode==='recommended'?navigate('/popular'):navigate('/')}>
-        {missing?'К ленте':error?'Повторить':feedMode==='search'?'Сбросить фильтры':feedMode==='recommended'?'К популярному':feedMode==='feed'?'Обновить':'На главную'}</AppleButton>
+        {missing?'К ленте':feedError?'Повторить':feedMode==='search'?'Сбросить фильтры':feedMode==='recommended'?'К популярному':feedMode==='feed'?'Обновить':'На главную'}</AppleButton>
     </>}
   </div>
 

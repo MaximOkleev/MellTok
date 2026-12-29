@@ -12,6 +12,11 @@ export type ProgressQueueItem = {
 
 type QueueStorage = Pick<Storage, 'getItem' | 'setItem'>
 
+// fetch resolves even when a keepalive request receives a server error.
+export function shouldRemoveProgress(status: number): boolean {
+  return (status >= 200 && status < 300) || [400, 403, 404, 409].includes(status)
+}
+
 export function progressQueueKey(sessionKey?: string): string | null {
   const id = sessionKey?.match(/^(\d+):\d+$/)?.[1]
   return id && Number.isSafeInteger(Number(id)) && Number(id) > 0 ? `melltok_progress_queue:v2:${id}` : null

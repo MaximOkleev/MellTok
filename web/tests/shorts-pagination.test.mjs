@@ -48,6 +48,16 @@ test('does not request the same cursor in a loop', async () => {
     ({ page, nextPage: page, items: [], hasMore: true }), new AbortController().signal))
 })
 
+test('stops when two empty pages refer back to one another', async () => {
+  const visited = []
+  await assert.rejects(nextShortsBatch('a', new Set(), async page => {
+    visited.push(page)
+    if (visited.length > 2) throw Error('duplicate request')
+    return { page, items: [], nextPage: page === 'a' ? 'b' : 'a', hasMore: true }
+  }, new AbortController().signal), /не продвинул/)
+  assert.deepEqual(visited, ['a', 'b'])
+})
+
 test('library cursors skip repeats without numeric conversion', async () => {
   const batch = await nextShortsBatch('at|42', new Set([42]), async page =>
     page === 'at|42'

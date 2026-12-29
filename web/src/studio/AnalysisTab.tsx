@@ -4,13 +4,17 @@ import { getAiDiagnostics, type AiDiagnostics } from '../api/admin-api'
 import { analysisError, unknownShare } from './format'
 import { type StudioModel } from './useStudio'
 
-function Diagnostics({ sessionKey, busy }: { sessionKey: string; busy: boolean }) {
+export function AnalysisTab({
+  busy, selectedVideos, aiStatus, selectedVideo, analyzeSelectedVideos,
+  retryFailedVideos, sessionKey
+}: StudioModel['ai']) {
   const [data, setData] = useState<AiDiagnostics | null>(null)
   const [refresh, setRefresh] = useState(0)
   const [loading, setLoading] = useState(false)
   const [failed, setFailed] = useState(false)
 
   useEffect(() => {
+    if (!sessionKey) return
     const controller = new AbortController()
     setLoading(true)
     setFailed(false)
@@ -21,7 +25,10 @@ function Diagnostics({ sessionKey, busy }: { sessionKey: string; busy: boolean }
     return () => controller.abort()
   }, [sessionKey, refresh, busy])
 
-  return <section className="ai-diagnostics" aria-label="Диагностика ИИ">
+  const count = selectedVideos.length || (selectedVideo ? 1 : 0)
+  const retryable = failed || !sessionKey ? undefined : data?.retryable
+  return <div className="content-tab-panel">
+  {sessionKey && <section className="ai-diagnostics" aria-label="Диагностика ИИ">
     <div className="catalog-head">
       <h2>Разметка видео</h2>
       <button className="soft" type="button" onClick={() => setRefresh(n => n + 1)} disabled={loading}>
@@ -57,16 +64,7 @@ function Diagnostics({ sessionKey, busy }: { sessionKey: string; busy: boolean }
             <span className={data.failed ? 'analysis-failed' : undefined}>Ошибок анализа — {data.failed}</span>
           </div>
         </div>}
-  </section>
-}
-
-export function AnalysisTab({
-  videos, busy, selectedVideos, aiStatus, selectedVideo, analyzeSelectedVideos,
-  analyzeVisibleVideos, sessionKey
-}: StudioModel['ai']) {
-  const count = selectedVideos.length || (selectedVideo ? 1 : 0)
-  return <div className="content-tab-panel">
-    {sessionKey && <Diagnostics key={sessionKey} sessionKey={sessionKey} busy={busy}/>}
+  </section>}
     <section className="content-block analysis-controls">
       <h3>Повторный анализ</h3>
       <p>ИИ уточнит категории и теги. Ручные правки сохранятся, а видео останутся доступны для просмотра.</p>
@@ -74,12 +72,12 @@ export function AnalysisTab({
         <button className="btn btn-primary" type="button" onClick={() => void analyzeSelectedVideos()} disabled={busy || !count}>
           {selectedVideos.length ? `Анализ выбранных (${count})` : 'Анализ текущего видео'}
         </button>
-        <button className="btn btn-secondary" type="button" onClick={() => void analyzeVisibleVideos()} disabled={busy || !videos.length}>
-          Анализ страницы ({videos.length})
+        <button className="btn btn-secondary" type="button" onClick={() => void retryFailedVideos()} disabled={busy || loading || !retryable}>
+          Повторить после сбоя ИИ{retryable != null ? ` (${retryable})` : ''}
         </button>
       </div>
       {aiStatus && <p role="status">{aiStatus}</p>}
-      <p>Чтобы выбрать несколько видео, отметьте их в разделе «Редактор».</p>
+      <p>Повтор охватывает весь каталог. Ошибки файлов и хранилища не учитываются. Отдельные видео можно выбрать в разделе «Редактор».</p>
     </section>
   </div>
 }

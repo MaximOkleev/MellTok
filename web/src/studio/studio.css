@@ -62,7 +62,7 @@
   border-radius: 12px;
   background: transparent;
   color: rgba(255, 255, 255, 0.55);
-  font-weight: 900;
+  font-weight: 800;
   cursor: pointer;
   transition: 0.18s ease;
 }
@@ -294,7 +294,7 @@
   border-radius: 13px;
   background: transparent;
   color: rgba(255,255,255,.62);
-  font-weight: 900;
+  font-weight: 800;
   cursor: pointer;
   transition: .18s ease;
 }
@@ -595,7 +595,7 @@
   border-radius: 999px;
   color: #bbf7d0;
   background: rgba(34,197,94,.12);
-  font-weight: 900;
+  font-weight: 800;
   font-size: 11px;
 }
 
@@ -741,7 +741,7 @@ button.top-video-row .top-video-empty {
   align-items: center !important;
   justify-content: center !important;
   color: rgba(255,255,255,.45) !important;
-  font-weight: 900 !important;
+  font-weight: 800 !important;
 }
 
 button.top-video-row > div {
@@ -759,7 +759,7 @@ button.top-video-row span {
   white-space: nowrap !important;
   color: #fff !important;
   font-size: 13px !important;
-  font-weight: 900 !important;
+  font-weight: 800 !important;
   line-height: 1.2 !important;
 }
 
@@ -860,14 +860,14 @@ button.top-stat-row span {
   white-space: nowrap !important;
   color: #fff !important;
   font-size: 13px !important;
-  font-weight: 900 !important;
+  font-weight: 800 !important;
 }
 
 button.top-stat-row b {
   flex: 0 0 auto !important;
   color: #bfdbfe !important;
   font-size: 13px !important;
-  font-weight: 900 !important;
+  font-weight: 800 !important;
 }
 
 .analytics-row {
@@ -896,7 +896,7 @@ button.top-stat-row b {
   flex: 0 0 auto;
   color: #bfdbfe;
   font-size: 13px;
-  font-weight: 950;
+  font-weight: 800;
 }
 
 @media (max-width: 860px) {

@@ -5,6 +5,13 @@ import { loadSource } from './load-source.mjs'
 const { readRoute, videoPath, emptyFilters, searchPath, searchMoment, clock } = await loadSource('site/navigation.ts')
 const route = path => readRoute(new URL(path, 'https://test.invalid'))
 
+test('short captions preserve complete emoji at the cutoff', async () => {
+  const { clip } = await loadSource('site/video.ts', source =>
+    source.replace("import { apiUrl } from '../api/client'", 'const apiUrl = path => path'))
+  assert.equal(clip('А🎬БВ', 3), 'А🎬…')
+  assert.equal(clip('А🎬Б', 3), 'А🎬Б')
+})
+
 test('strict visual search survives navigation with other filters', () => {
   const filters = {...emptyFilters,q:'море',strict:true,sort:'latest'}
   assert.deepEqual(route(searchPath(filters)).filters,filters)

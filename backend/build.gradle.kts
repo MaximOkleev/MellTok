@@ -1,3 +1,6 @@
+import java.util.zip.ZipFile
+import org.springframework.boot.gradle.tasks.bundling.BootJar
+
 plugins {
     kotlin("jvm") version "2.3.21"
     kotlin("plugin.spring") version "2.3.21"
@@ -48,4 +51,33 @@ dependencies {
 
 tasks.withType<Test> {
     useJUnitPlatform()
+}
+
+// Inspect the assembled archive: Spring Boot can add tools beyond runtimeClasspath.
+tasks.named<BootJar>("bootJar") {
+    doLast {
+        ZipFile(archiveFile.get().asFile).use { jar ->
+            val prefix = "META-INF/third-party/"
+            val index = checkNotNull(jar.getEntry(prefix + "libraries.txt")) {
+                "Missing third-party license index in executable JAR"
+            }
+            val notices = listOf(
+                "README", "Apache-2.0", "CC0-1.0", "EPL-1.0", "EPL-2.0", "LGPL-2.1",
+                "antlr4", "istack", "istack-NOTICE", "logback", "protobuf", "swagger-ui-NOTICE", "totp"
+            )
+            notices.forEach { name ->
+                check((jar.getEntry("$prefix$name.txt")?.size ?: 0) > 0) { "Missing notice: $name" }
+            }
+            val listed = jar.getInputStream(index).bufferedReader().useLines { lines ->
+                lines.map { it.substringBefore(" | ") }.toSet()
+            }
+            val bundled = jar.entries().asSequence().map { it.name }
+                .filter { it.startsWith("BOOT-INF/lib/") && it.endsWith(".jar") }
+                .map { it.substringAfterLast('/') }.toSet()
+            check(bundled == listed) {
+                "Update META-INF/third-party/libraries.txt and notices. " +
+                    "Missing: ${bundled - listed}. Obsolete: ${listed - bundled}."
+            }
+        }
+    }
 }

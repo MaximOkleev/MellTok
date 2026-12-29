@@ -1,6 +1,7 @@
 package com.melltok.service
 
 import com.melltok.dto.AdminAiStatusDto
+import com.melltok.repository.RETRYABLE_AI_FAILURE
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.http.HttpEntity
 import org.springframework.http.HttpHeaders
@@ -32,6 +33,7 @@ class AdminAiStatusService(
             select count(*) as total,
                    count(case when coalesce(trim(category), '') in ('', 'Другое') then 1 end) as unknown_count,
                    count(case when ai_status = 'FAILED' then 1 end) as failed,
+                   count(case when $RETRYABLE_AI_FAILURE then 1 end) as retryable,
                    count(case when ai_status = 'RUNNING' then 1 end) as running
             from videos where status <> 'DELETED'
         """.trimIndent())
@@ -43,7 +45,7 @@ class AdminAiStatusService(
             clipReady = clip["ready"] == true, indexed = metric("indexed"), total = metric("total"),
             errors = metric("errors"), lastSyncAt = (clip["lastSyncAt"] as? Number)?.toDouble(),
             unknown = count("unknown_count"), totalVideos = count("total"),
-            failed = count("failed"), running = count("running")
+            failed = count("failed"), retryable = count("retryable"), running = count("running")
         )
     }
 

@@ -2,7 +2,24 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { loadSource } from './load-source.mjs'
 
-const { progressQueueKey, readProgressQueue, enqueueProgress, acknowledgeProgress } = await loadSource('api/progress-queue.ts')
+const { progressQueueKey, readProgressQueue, enqueueProgress, acknowledgeProgress, shouldRemoveProgress } = await loadSource('api/progress-queue.ts')
+
+test('keepalive keeps progress on temporary failure or session expiry', () => {
+  for (const status of [0, 401, 408, 429, 500, 503]) assert.equal(shouldRemoveProgress(status), false)
+  for (const status of [200, 204, 400, 403, 404, 409]) assert.equal(shouldRemoveProgress(status), true)
+})
+
+test('blocked storage getter leaves playback usable without promising persistence', async t => {
+  const { playerStorage, readAutoNext, saveAutoNext } = await loadSource('api/browser-storage.ts')
+  const { readPlayerSettings, defaultPlayerSettings } = await loadSource('api/player-settings.ts')
+  const previous = globalThis.window
+  t.after(() => { globalThis.window = previous })
+  globalThis.window = { get localStorage() { throw new DOMException('unavailable', 'SecurityError') } }
+  assert.equal(readAutoNext(), true)
+  assert.doesNotThrow(() => saveAutoNext(false))
+  assert.deepEqual(readPlayerSettings(playerStorage), defaultPlayerSettings)
+  assert.equal(enqueueProgress(playerStorage, sessionKey(1), item()), false)
+})
 const sessionKey = (id, generation = 1) => `${id}:${generation}`
 const item = (videoId = 1, updatedAt = 1) => ({ videoId, updatedAt, positionSec: 10, durationSec: 60, watchedSec: 5, revision: `${videoId}:${updatedAt}` })
 function storage() {

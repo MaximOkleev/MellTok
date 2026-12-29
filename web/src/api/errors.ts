@@ -81,9 +81,9 @@ export function getUserErrorMessage(error: unknown, fallback = 'Что-то по
 export async function apiErrorFromResponse(response: Response): Promise<ApiError> {
   const text = await response.text()
   const payload = parseErrorPayload(text)
-  const status = payload.status ?? response.status
-  const code = payload.code || payload.error || response.statusText || `HTTP_${response.status}`
-  const message = payload.message || response.statusText || `HTTP ${response.status}`
+  const status = response.status
+  const code = [payload.code, payload.error, response.statusText].find(value => typeof value === 'string' && value) || `HTTP_${status}`
+  const message = typeof payload.message === 'string' && payload.message ? payload.message : response.statusText || `HTTP ${status}`
   const details = payload.details ?? undefined
   return new ApiError(status, code, message, details)
 }

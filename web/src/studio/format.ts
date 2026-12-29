@@ -44,7 +44,7 @@ export function unknownShare(unknown: number, total: number) {
 }
 
 export function formatStatDuration(value: number | null | undefined): string {
-  if (value == null || Number.isNaN(value)) return '—'
+  if (value == null || !Number.isFinite(value)) return '—'
   const safeValue = Math.max(0, Math.round(value))
   const minutes = Math.floor(safeValue / 60)
   const seconds = safeValue % 60
@@ -52,7 +52,7 @@ export function formatStatDuration(value: number | null | undefined): string {
 }
 
 export function formatAverage(value: number | null | undefined, digits = 1): string {
-  if (value == null || Number.isNaN(value)) return '—'
+  if (value == null || !Number.isFinite(value)) return '—'
   return value.toFixed(digits)
 }
 

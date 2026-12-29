@@ -26,34 +26,41 @@ class OperationLoggingFilter(
         val started = System.nanoTime()
         val correlationId = request.getHeader("X-Correlation-ID")?.takeIf(validId::matches)
             ?: UUID.randomUUID().toString()
-        MDC.put("correlationId", correlationId)
         response.setHeader("X-Correlation-ID", correlationId)
+        val previousId = MDC.get("correlationId")
+        MDC.put("correlationId", correlationId)
         try {
-            filterChain.doFilter(request, response)
-        } finally {
-            val durationMs = (System.nanoTime() - started) / 1_000_000
-            val videoId = Regex("/videos/(\\d+)").find(request.requestURI)?.groupValues?.get(1)
-            val userId = request.getAttribute("userId") ?: "anonymous"
-            MDC.put("userId", userId.toString())
-            if (response.status >= 400) {
-                registry.counter(
-                    "http_errors_total",
-                    "method", request.method,
-                    "status", response.status.toString()
-                ).increment()
+            try {
+                filterChain.doFilter(request, response)
+            } finally {
+                recordRequest(request, response, started, correlationId)
             }
-            log.info(
-                "operation=http_request method={} endpoint={} status={} durationMs={} client={} userId={} videoId={} correlationId={}",
-                request.method,
-                request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE) ?: "unmatched",
-                response.status,
-                durationMs,
-                request.remoteAddr,
-                userId,
-                videoId ?: "none",
-                correlationId
-            )
-            MDC.clear()
+        } finally {
+            if (previousId == null) MDC.remove("correlationId") else MDC.put("correlationId", previousId)
         }
+    }
+
+    private fun recordRequest(
+        request: HttpServletRequest,
+        response: HttpServletResponse,
+        started: Long,
+        correlationId: String
+    ) {
+        val durationMs = (System.nanoTime() - started) / 1_000_000
+        if (response.status >= 400) {
+            registry.counter(
+                "http_errors_total",
+                "method", request.method,
+                "status", response.status.toString()
+            ).increment()
+        }
+        log.info(
+            "operation=http_request method={} endpoint={} status={} durationMs={} correlationId={}",
+            request.method,
+            request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE) ?: "unmatched",
+            response.status,
+            durationMs,
+            correlationId
+        )
     }
 }

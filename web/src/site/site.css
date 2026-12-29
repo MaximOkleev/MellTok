@@ -92,7 +92,7 @@ kbd {border:1px solid #ffffff24;border-radius:6px;font-weight:600;font-family:in
 .tone-2 .lucide {color:#6ed4be}
 .tone-3 .lucide {color:#f388a2}
 .tone-4 .lucide {color:#77b1fc}
-.sidebar .more-topics,.sidebar-end button {font-size:13px;color:var(--muted)}
+.sidebar .more-topics,.sidebar-end :is(button,a) {font-size:13px;color:var(--muted)}
 .sidebar-end {padding-top:20px}
 .watch-area {min-width:0;display:grid;grid-template-columns:minmax(0,1fr) var(--queue);align-items:start;gap:var(--gap);padding:24px var(--gap) 36px}
 .now,.queue {min-width:0}

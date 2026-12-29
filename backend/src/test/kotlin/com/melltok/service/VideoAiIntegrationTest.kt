@@ -154,6 +154,7 @@ class VideoAiIntegrationTest @Autowired constructor(
         assertEquals(before.unknown + 1, status.unknown)
         assertEquals(before.totalVideos + 1, status.totalVideos)
         assertEquals(before.failed + 1, status.failed)
+        assertEquals(before.retryable + 1, status.retryable)
         remote.verify()
     }
 

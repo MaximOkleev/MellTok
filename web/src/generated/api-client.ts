@@ -505,6 +505,7 @@ export interface AdminAiStatusDto {
   "unknown": number
   "totalVideos": number
   "failed": number
+  "retryable": number
   "running": number
 }
 
@@ -710,6 +711,10 @@ export class ApiClient {
 
   async analyzeVideosWithAi(args: { body: AiAnalyzeVideosRequest } = {} as { body: AiAnalyzeVideosRequest }, options: RequestOptions = {}): Promise<VideoAiJobDto> {
     return this.request<VideoAiJobDto>("POST", buildUrl("/api/admin/videos/ai-analyze", {}), { ...options, body: args.body })
+  }
+
+  async retryAiFailures(args: Record<string, never> = {} as Record<string, never>, options: RequestOptions = {}): Promise<Array<VideoAiJobDto>> {
+    return this.request<Array<VideoAiJobDto>>("POST", buildUrl("/api/admin/videos/ai-analyze/retry-failed", {}), { ...options })
   }
 
   async resolveVideoReport(args: { path: { "id": number; "action": string }; body: ResolveReportRequest } = {} as { path: { "id": number; "action": string }; body: ResolveReportRequest }, options: RequestOptions = {}): Promise<Record<string, string>> {

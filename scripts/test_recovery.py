@@ -58,6 +58,22 @@ class RecoveryTests(unittest.TestCase):
             prune.assert_called_once_with(14)
             self.assertEqual(2, restore.call_count)
 
+    def test_verified_run_without_rotation_keeps_previous_backups(self):
+        folder = self.root / "manual-20261228-100000-aaaaaaaa"
+        folder.mkdir()
+        with (patch.object(m, "REPORTS", self.root / "reports"),
+              patch.object(m, "journal", return_value="1"), patch.object(m.audit, "main", return_value=0),
+              patch.object(r, "backup", return_value=folder) as backup, patch.object(r, "prune") as prune,
+              patch.object(r, "restore", side_effect=[ValueError(), None]) as restore):
+            self.assertEqual(1, m.tick("03:15", 0, True))
+            self.assertEqual(0, m.tick("03:15", 0, True))
+            backup.assert_called_once_with(None, 0, defer_prune=True)
+            self.assertEqual(2, restore.call_count)
+            restore.assert_called_with(folder)
+            prune.assert_not_called()
+            self.assertTrue(m.read("backup")["success"])
+            self.assertTrue(m.read("integrity")["success"])
+
     def test_ollama_starts_only_when_unavailable(self):
         with (patch.object(m, "ollama_ready", side_effect=[True, False, True]),
               patch.dict(os.environ, LOCALAPPDATA=str(self.root)), patch.object(m.time, "sleep"),

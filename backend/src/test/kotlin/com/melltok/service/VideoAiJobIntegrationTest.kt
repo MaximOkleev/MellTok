@@ -7,6 +7,7 @@ import com.melltok.model.VideoAiJobStatus
 import com.melltok.model.VideoAiStatus
 import com.melltok.model.VideoAiJob
 import com.melltok.model.VideoProcessingStatus
+import com.melltok.model.VideoStatus
 import com.melltok.repository.UserRepository
 import com.melltok.repository.VideoAiJobRepository
 import com.melltok.repository.VideoRepository
@@ -128,6 +129,25 @@ class VideoAiJobIntegrationTest @Autowired constructor(
         assertEquals(VideoAiJobStatus.READY, recovered.status)
         assertEquals(2, recovered.attempts)
         assertEquals(1, recovered.updatedVideos)
+    }
+
+    @Test
+    @org.springframework.transaction.annotation.Transactional
+    fun `retry selects only model failures across pages and never queues duplicates`() {
+        fun row(code: String?, state: VideoAiStatus = VideoAiStatus.FAILED) =
+            Video(storedFileName = "retry-${UUID.randomUUID()}.mp4", aiStatus = state, aiError = code)
+        val eligible = List(101) { row("MODEL_UNAVAILABLE") } +
+            listOf(row("model_missing"), row("INVALID_RESPONSE"), row("CLIP_UNAVAILABLE"), row("MODEL_ERROR"))
+        val skipped = listOf(row(null), row("STORAGE_QUOTA"), row("FRAMES_UNAVAILABLE"),
+            row("analysis_failed"), row("missing_result"), row("MODEL_ERROR", VideoAiStatus.UNKNOWN),
+            row("MODEL_ERROR", VideoAiStatus.READY), row("MODEL_ERROR", VideoAiStatus.RUNNING),
+            row("MODEL_ERROR").apply { status = VideoStatus.DELETED })
+        videos.saveAllAndFlush(eligible + skipped)
+        val queued = service.retryAiFailures(admin)
+        assertEquals(listOf(100, 5), queued.map { it.videoIds.size })
+        assertEquals(eligible.map { it.id }.sortedBy { it }, queued.flatMap { it.videoIds })
+        assertEquals(true, eligible.all { it.aiStatus == VideoAiStatus.PENDING && it.aiError == null })
+        assertEquals(true, service.retryAiFailures(admin).isEmpty())
     }
 
     private fun video(): Video = videos.saveAndFlush(

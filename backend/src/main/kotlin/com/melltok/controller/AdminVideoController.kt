@@ -158,6 +158,13 @@ class AdminVideoController(
         )
     )
 
+    @Operation(summary = "Повторить анализ всех видео с ошибками ИИ", operationId = "retryAiFailures")
+    @PostMapping("/ai-analyze/retry-failed")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    fun retryAiFailures(
+        @RequestHeader("Authorization", required = false) authorization: String?
+    ): List<VideoAiJobDto> = aiJobs.retryAiFailures(authService.requireAdmin(authorization))
+
     @Operation(summary = "Получить состояние AI-задания", operationId = "getVideoAiJob")
     @GetMapping("/ai-jobs/{jobId}")
     fun aiJob(

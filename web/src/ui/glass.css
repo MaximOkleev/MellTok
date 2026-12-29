@@ -141,9 +141,9 @@
     padding-top:12px;
     color:var(--glass-secondary);
   }
-  .sidebar .topic,.sidebar-end button,.sidebar .more-topics {height:36px}
+  .sidebar .topic,.sidebar-end :is(button,a),.sidebar .more-topics {height:36px}
   .sidebar-end {flex:none;margin-top:8px;padding:8px 0 0;border-top:1px solid var(--line)}
-  .sidebar-end button,.sidebar .more-topics {color:var(--glass-secondary)}
+  .sidebar-end :is(button,a),.sidebar .more-topics {color:var(--glass-secondary)}
   .sidebar :is(a,button) svg {transition:transform .2s}
   .sidebar :is(a,button):hover svg {transform:scale(1.09)}
   .stepper {
@@ -438,7 +438,7 @@
     .feed-nav,.sidebar-end {gap:2px}
     .sidebar :is(button,a) {height:clamp(34px,calc(7vh - 15px),42px)}
     .sidebar h3 {margin-block:4px 0;padding-top:8px}
-    .sidebar :is(.topic,.more-topics),.sidebar-end button {height:clamp(32px,4.4vh,36px)}
+    .sidebar :is(.topic,.more-topics),.sidebar-end :is(button,a) {height:clamp(32px,4.4vh,36px)}
   }
 }
 @media(min-width:901px) and (max-width:1140px) and (max-height:840px) {

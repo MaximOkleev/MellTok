@@ -1,6 +1,23 @@
 const legacyPrefix = 'tgfeed_'
 const currentPrefix = 'melltok_'
 
+// Accessing the storage property itself may throw. Resolve it inside the
+// caller's try block, including for queue writes that must report failure.
+export const playerStorage = {
+  getItem: (key: string) => window.localStorage.getItem(key),
+  setItem: (key: string, value: string) => window.localStorage.setItem(key, value)
+}
+
+export function readAutoNext(): boolean {
+  try { return playerStorage.getItem('melltok_auto_next') !== 'false' }
+  catch { return true }
+}
+
+export function saveAutoNext(enabled: boolean): void {
+  try { playerStorage.setItem('melltok_auto_next', String(enabled)) }
+  catch { /* The preference still applies until the page closes. */ }
+}
+
 export function migrateBrowserStorage(storage: Storage): void {
   storage.removeItem('tgfeed_auth')
   storage.removeItem('melltok_auth')

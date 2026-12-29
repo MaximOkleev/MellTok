@@ -30,9 +30,15 @@ class VideoAiJobService(
     private val states: VideoAiStateService,
     @param:Value("\${ai.jobs.lease-seconds:7200}") private val leaseSeconds: Long
 ) {
+    private val batchSize = 100
+
+    @Transactional
+    fun retryAiFailures(user: User): List<VideoAiJobDto> =
+        videos.lockAiFailureIds().chunked(batchSize).map { enqueue(it, reprocess = false, user = user) }
+
     @Transactional
     fun enqueue(videoIds: List<Long>, reprocess: Boolean, user: User): VideoAiJobDto {
-        val requestedIds = videoIds.distinct().take(100).sorted()
+        val requestedIds = videoIds.distinct().take(batchSize).sorted()
         if (requestedIds.isEmpty()) throw ValidationException("No videos available for AI processing")
         val rows = videos.lockAllByIdIn(requestedIds)
             .filter { it.status != VideoStatus.DELETED }

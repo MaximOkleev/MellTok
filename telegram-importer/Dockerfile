@@ -22,7 +22,8 @@ RUN python -m pip install --no-cache-dir \
     --index-url https://pypi.org/simple \
     --timeout 120 \
     --retries 10 \
-    -r requirements.txt
+    -r requirements.txt \
+    && python -m pip inspect --local > /app/python-packages.json
 
 COPY . .
 

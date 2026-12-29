@@ -36,7 +36,15 @@ interface VideoStorageProjection {
     val thumbnailSheetFileName: String?
 }
 
+// Shared by the diagnostics counter and the locked catalog selection.
+internal const val RETRYABLE_AI_FAILURE = """status <> 'DELETED' and ai_status = 'FAILED'
+    and upper(ai_error) in ('MODEL_UNAVAILABLE','MODEL_OFFLINE','MODEL_MISSING',
+                            'MODEL_ERROR','INVALID_RESPONSE','CLIP_UNAVAILABLE')"""
+
 interface VideoRepository : JpaRepository<Video, Long>, JpaSpecificationExecutor<Video> {
+    @Query(value = "select id from videos where $RETRYABLE_AI_FAILURE order by id for update", nativeQuery = true)
+    fun lockAiFailureIds(): List<Long>
+
     fun findByTelegramMessageId(telegramMessageId: Long): Video?
     fun existsByTelegramMessageId(telegramMessageId: Long): Boolean
     fun findByFileHash(fileHash: String): Video?

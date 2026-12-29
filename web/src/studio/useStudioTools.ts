@@ -1,6 +1,6 @@
 import { useEffect, useState, type RefObject } from 'react'
 import {
-  analyzeVideosWithAi, getSystemDiagnostics, getTelegramImporterHealth, runTelegramImport
+  analyzeVideosWithAi, getSystemDiagnostics, getTelegramImporterHealth, retryAiFailures, runTelegramImport
 } from '../api/admin-api'
 import { getUserErrorMessage } from '../api/errors'
 import { type VideoDto as Video } from '../api/video-api'
@@ -12,7 +12,6 @@ import type { RunAnalysis } from './jobs'
 type Options = {
   auth: Auth | null
   sessionKeyRef: RefObject<string | undefined>
-  videos: Video[]
   runAnalysis: RunAnalysis
   setBusy: Setter<boolean>
   setMessage: Setter<string>
@@ -24,7 +23,7 @@ type Options = {
 }
 
 export function useStudioTools({
-  auth, sessionKeyRef, videos, setBusy, setMessage, setError, selectedVideos, selectedVideo,
+  auth, sessionKeyRef, setBusy, setMessage, setError, selectedVideos, selectedVideo,
   loadStats, loadLatestVideos, runAnalysis
 }: Options) {
   const [systemDiagnostics, setSystemDiagnostics] = useState<SystemDiagnostics | null>(null)
@@ -137,8 +136,8 @@ export function useStudioTools({
     await runAiAnalyze(ids)
   }
 
-  async function analyzeVisibleVideos(): Promise<void> {
-    await runAiAnalyze(videos.map((video) => video.id))
+  async function retryFailedVideos(): Promise<void> {
+    await runAnalysis(sessionKey => retryAiFailures<AiJobResult>(sessionKey))
   }
 
   async function loadSystemDiagnostics(): Promise<void> {
@@ -161,8 +160,7 @@ export function useStudioTools({
     system: { systemDiagnostics, loadSystemDiagnostics },
     telegram: { telegramStatus, telegramStatusText, checkTelegramImporter, importTelegram },
     ai: {
-      videos, selectedVideos, selectedVideo, analyzeSelectedVideos,
-      analyzeVisibleVideos
+      selectedVideos, selectedVideo, analyzeSelectedVideos, retryFailedVideos
     }
   }
 }

@@ -16,5 +16,6 @@ data class AdminAiStatusDto(
     val unknown: Long,
     val totalVideos: Long,
     val failed: Long,
+    val retryable: Long,
     val running: Long
 )

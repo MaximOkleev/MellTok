@@ -35,7 +35,7 @@ export default function Studio({ studio, leaveSection, navigate }: Props) {
         {contentTab === 'filters' && <FiltersTab {...studio.filters}/>}
         {contentTab === 'editor' && <EditorTab {...studio.editor}/>}
         {contentTab === 'telegram' && <TelegramTab {...studio.telegram}/>}
-        {contentTab === 'ai' && <AnalysisTab {...studio.ai}/>}
+        {contentTab === 'ai' && <AnalysisTab key={studio.ai.sessionKey} {...studio.ai}/>}
         {contentTab === 'system' && <SystemTab {...studio.system}/>}
         {contentTab === 'stats' && <StatisticsTab {...studio.stats}/>}
       </div>

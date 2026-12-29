@@ -1,7 +1,8 @@
+import { playerStorage } from '../api/browser-storage'
 import { rememberRecent } from './preload'
 import React, { useEffect, useRef, useState, type RefObject } from 'react'
 import { type FeedMode } from '../site/navigation'
-import { acknowledgeProgress, enqueueProgress, readProgressQueue, type ProgressQueueItem } from '../api/progress-queue'
+import { acknowledgeProgress, enqueueProgress, readProgressQueue, shouldRemoveProgress, type ProgressQueueItem } from '../api/progress-queue'
 import { isApiError, getUserErrorMessage } from '../api/errors'
 import { readPlayerSettings, savePlayerSettings } from '../api/player-settings'
 import { advancePlayback, playbackSample, type PlaybackSample } from '../api/playback-tracker'
@@ -15,7 +16,7 @@ import { collectionResumeWriter } from '../feed/collection'
 import { type NetworkStatus, api } from '../api/request'
 
 function queuedProgress(sessionKey = readAuth()?.sessionKey): ProgressQueueItem[] {
-  return readProgressQueue(localStorage, sessionKey)
+  return readProgressQueue(playerStorage, sessionKey)
 }
 
 type Options = {
@@ -47,7 +48,7 @@ export function usePlayback({
     message: navigator.onLine ? '' : 'Соединение потеряно'
   }))
 
-  const [initialPlayerSettings] = useState(() => readPlayerSettings(localStorage))
+  const [initialPlayerSettings] = useState(() => readPlayerSettings(playerStorage))
   const playerSettingsRef = useRef(initialPlayerSettings)
   const [playbackRate, setPlaybackRate] = useState(initialPlayerSettings.rate)
 
@@ -115,12 +116,14 @@ export function usePlayback({
 
       const body = { positionSec, durationSec, watchedSec, ...contextFor(sessionKey, video.id) }
       const item = { ...body, videoId: video.id, updatedAt: Date.now(), revision: newEventId() }
-      enqueueProgress(localStorage, sessionKey, item)
+      enqueueProgress(playerStorage, sessionKey, item)
       void api(`/api/videos/${video.id}/progress`, {
         method: 'POST',
         body: JSON.stringify(body),
         keepalive: true
-      }, sessionKey).then(() => acknowledgeProgress(localStorage, sessionKey, item)).catch(() => undefined)
+      }, sessionKey).then(response => {
+        if (shouldRemoveProgress(response.status)) acknowledgeProgress(playerStorage, sessionKey, item)
+      }).catch(() => undefined)
     }
 
     const handleVisibilityChange = (): void => {
@@ -162,9 +165,9 @@ export function usePlayback({
           await saveVideoProgressRequest(item.videoId, sessionKey, item.positionSec, item.durationSec, item.watchedSec ?? null, item)
         } catch (err) {
           // Deleted/unavailable videos must not block every later queue item.
-          if (!isApiError(err) || ![400, 403, 404, 409].includes(err.status)) throw err
+          if (!isApiError(err) || !shouldRemoveProgress(err.status)) throw err
         }
-        acknowledgeProgress(localStorage, sessionKey, item)
+        acknowledgeProgress(playerStorage, sessionKey, item)
         if (sessionKeyRef.current !== sessionKey) return
       }
       setNetworkStatus({ online: true, retrying: false, message: 'Прогресс синхронизирован' })
@@ -209,7 +212,7 @@ export function usePlayback({
     rememberRecent(progressPayloadRef.current, videoId, payloadKey)
 
     const queueItem = { ...contextFor(sessionKey, videoId), videoId, positionSec, durationSec, watchedSec, updatedAt: now, revision: `${now}-${Math.random()}` }
-    const queued = enqueueProgress(localStorage, sessionKey, queueItem)
+    const queued = enqueueProgress(playerStorage, sessionKey, queueItem)
     if (!navigator.onLine) {
       setNetworkStatus({ online: false, retrying: false, message: queued ? 'Соединение потеряно. Прогресс сохранён локально.' : 'Не удалось сохранить прогресс: сеть и локальное хранилище недоступны.' })
       return
@@ -217,7 +220,7 @@ export function usePlayback({
 
     try {
       const updated = await saveVideoProgressRequest(videoId, sessionKey, positionSec, durationSec, watchedSec, queueItem)
-      acknowledgeProgress(localStorage, sessionKey, queueItem)
+      acknowledgeProgress(playerStorage, sessionKey, queueItem)
       if (sessionKeyRef.current !== sessionKey) return
       rememberRecent(watchedSecondsRef.current, videoId, Math.max(watchedSec, updated.watchedSec ?? 0))
 
@@ -231,8 +234,8 @@ export function usePlayback({
         )
       })
     } catch (err) {
-      if (isApiError(err) && [400, 403, 404, 409].includes(err.status)) {
-        acknowledgeProgress(localStorage, sessionKey, queueItem)
+      if (isApiError(err) && shouldRemoveProgress(err.status)) {
+        acknowledgeProgress(playerStorage, sessionKey, queueItem)
       }
       if (sessionKeyRef.current !== sessionKey) return
       progressPayloadRef.current.delete(videoId)
@@ -339,14 +342,14 @@ export function usePlayback({
     const player = videoRef.current
     setPlaybackRate(rate)
     playerSettingsRef.current = { ...playerSettingsRef.current, rate }
-    savePlayerSettings(localStorage, playerSettingsRef.current)
+    savePlayerSettings(playerStorage, playerSettingsRef.current)
     if (player) player.playbackRate = rate
   }
 
   function rememberVolume(player: HTMLVideoElement): void {
     if (player !== videoRef.current) return
     playerSettingsRef.current = { ...playerSettingsRef.current, volume: player.volume, muted: player.muted }
-    savePlayerSettings(localStorage, playerSettingsRef.current)
+    savePlayerSettings(playerStorage, playerSettingsRef.current)
   }
 
   function openFullscreen(): void {

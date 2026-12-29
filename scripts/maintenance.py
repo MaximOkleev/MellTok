@@ -103,7 +103,8 @@ def ensure_ollama():
 def verified_backup(day, retention):
     pending = read("restore")
     name = pending.get("snapshot", "")
-    if (pending.get("cycle") == day and re.fullmatch(r"auto-\d{8}-\d{6}-[0-9a-f]{8}", name)
+    prefix = "auto" if retention else "manual"
+    if (pending.get("cycle") == day and re.fullmatch(prefix + r"-\d{8}-\d{6}-[0-9a-f]{8}", name)
             and (recovery.BACKUPS / name).resolve().parent == recovery.BACKUPS.resolve()
             and (recovery.BACKUPS / name).is_dir()):
         folder = recovery.BACKUPS / name
@@ -115,7 +116,8 @@ def verified_backup(day, retention):
         report("restore", "Не удалось восстановить копию", cycle=day, snapshot=folder.name)
         raise
     report("restore", cycle=day, snapshot=folder.name)
-    recovery.prune(retention)
+    if retention:
+        recovery.prune(retention)
 
 
 def tick(at, retention, verify_restore=False, start_ollama=False):
@@ -172,8 +174,10 @@ def tick(at, retention, verify_restore=False, start_ollama=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--at", default="03:15")
-    parser.add_argument("--retention", type=int, default=14, choices=range(1, 3651), metavar="DAYS")
+    rotation = parser.add_mutually_exclusive_group()
+    rotation.add_argument("--retention", type=int, default=14, choices=range(1, 3651), metavar="DAYS")
+    rotation.add_argument("--keep-all", action="store_true", help="Run without rotating any backups")
     parser.add_argument("--verify-restore", action="store_true")
     parser.add_argument("--start-ollama", action="store_true")
     args = parser.parse_args()
-    sys.exit(tick(args.at, args.retention, args.verify_restore, args.start_ollama))
+    sys.exit(tick(args.at, 0 if args.keep_all else args.retention, args.verify_restore, args.start_ollama))

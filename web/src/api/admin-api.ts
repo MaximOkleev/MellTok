@@ -61,6 +61,7 @@ export type AiDiagnostics = {
   unknown: number
   totalVideos: number
   failed: number
+  retryable: number
   running: number
 }
 
@@ -143,6 +144,10 @@ export function analyzeVideosWithAi<T>(sessionKey: string, ids: number[]): Promi
     sessionKey,
     body: { ids }
   })
+}
+
+export function retryAiFailures<T>(sessionKey: string): Promise<T[]> {
+  return apiClient.request<T[]>('POST', '/api/admin/videos/ai-analyze/retry-failed', { sessionKey })
 }
 
 export function reprocessVideo<T>(sessionKey: string, videoId: number): Promise<T> {

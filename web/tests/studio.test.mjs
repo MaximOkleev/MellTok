@@ -2,9 +2,16 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { loadSource, moduleUrl } from './load-source.mjs'
 
-const { formatBytes, formatStatDuration, topVideoMeta, videoAnalysisLabel, unknownShare,
+const { formatBytes, formatStatDuration, formatAverage, topVideoMeta, videoAnalysisLabel, unknownShare,
   storageMessage, canResumeImport } = await loadSource('studio/format.ts')
 const { ApiError, userMessageForApiError } = await loadSource('api/errors.ts')
+
+test('non-finite statistics use the missing-data placeholder', () => {
+  for (const value of [Infinity, -Infinity, NaN]) {
+    assert.equal(formatStatDuration(value), '—')
+    assert.equal(formatAverage(value), '—')
+  }
+})
 
 test('disk reserve and quota pauses are separate from an import failure', () => {
   assert.match(storageMessage({ pauseReason: 'quota' }), /лимит/)
@@ -26,9 +33,20 @@ test('manual upload capacity errors include a way to retry', () => {
 })
 const { interestTopics, quickCategories, normalizeInterests } = await loadSource('studio/categories.ts')
 const formatUrl = await moduleUrl('studio/format.ts')
-const { waitForAiJob, analysisResult } = await loadSource('studio/jobs.ts', source => source
+const { waitForAiJob, analysisResult, combineAnalysisJobs } = await loadSource('studio/jobs.ts', source => source
   .replace("'./format'", JSON.stringify(formatUrl))
   .replace("import { getVideoAiJob } from '../api/admin-api'", "const getVideoAiJob = () => { throw Error('unexpected poll') }"))
+
+test('catalog retry combines outcomes even when a later job fails', () => {
+  const combined = combineAnalysisJobs([
+    { status: 'READY', updated: 100, videos: [{id: 1, aiStatus: 'READY'}] },
+    { status: 'FAILED', updated: 3, videos: [{id: 104, aiStatus: 'FAILED', aiError: 'MODEL_ERROR'}] }
+  ])
+  assert.equal(combined.updated, 103)
+  assert.equal(combined.status, 'FAILED')
+  assert.deepEqual(combined.videos.map(v => v.id), [1,104])
+  assert.equal(analysisResult(combined).hasErrors, true)
+})
 
 test('a failed AI batch still updates successful, unknown and failed cards', async () => {
   const job = { status: 'FAILED', updated: 1, videos: [
