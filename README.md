@@ -3,16 +3,16 @@
 </p>
 
 <h1 align="center">MellTok</h1>
-<p align="center">Личная видеоплатформа для просмотра и организации коротких видео</p>
+<p align="center">Нарезки со стримов Меллстроя</p>
 
 <p align="center">
   <a href="https://github.com/MellTok"><img alt="Организация MellTok" src="https://img.shields.io/badge/Organization-MellTok-18181b?logo=github&amp;logoColor=white"></a>
   <a href="https://t.me/MellTokMellTok"><img alt="Новости MellTok в Telegram" src="https://img.shields.io/badge/Telegram-MellTok-229ED9?logo=telegram&amp;logoColor=white"></a>
-  <a href="https://github.com/MellTok/MellTok/releases/tag/v1.0.0"><img alt="Последний релиз" src="https://img.shields.io/github/v/release/MellTok/MellTok?label=release&amp;color=d92e36"></a>
+  <a href="https://github.com/MellTok/MellTok/releases/latest"><img alt="Последний релиз" src="https://img.shields.io/github/v/release/MellTok/MellTok?label=release&amp;color=d92e36"></a>
   <a href="https://github.com/MellTok/MellTok/actions/workflows/build.yml"><img alt="Build MellTok" src="https://github.com/MellTok/MellTok/actions/workflows/build.yml/badge.svg?branch=main"></a>
 </p>
 
-MellTok объединяет короткие видео из Telegram и ручных загрузок в одну библиотеку: обычный плеер, вертикальная лента Shorts, поиск по видео и персональные рекомендации. Проект предназначен для локального или закрытого развёртывания.
+В MellTok можно листать нарезки в Shorts, искать моменты со стримов Меллстроя по описанию или кадру и собирать любимые эпизоды в коллекции. Администратор добавляет ролики из Telegram или загружает их вручную. Версия 1.0.0 рассчитана на локальный запуск или доступ для закрытой группы. Видеозаписи в репозиторий не входят.
 
 **Текущий выпуск:** [v1.0.0](https://github.com/MellTok/MellTok/releases/tag/v1.0.0) · [Примечания к версии](docs/release-1.0.md)
 

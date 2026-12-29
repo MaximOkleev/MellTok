@@ -42,7 +42,7 @@ export function InstallDialog({close}:{close:()=>void}){
       :!window.isSecureContext&&<p>Для установки откройте MellTok по HTTPS.</p>}
     <strong>Android</strong><p>В Chrome откройте меню ⋮ и выберите «Добавить на главный экран», затем «Установить».</p>
     <strong>iPhone</strong><p>В Safari нажмите «Поделиться», выберите «На экран Домой» и нажмите «Добавить».</p>
-    <p>Для просмотра роликов потребуется соединение с сервером.</p>
+    <p>Чтобы смотреть нарезки со стримов Меллстроя без интернета, в меню ролика выберите «Сохранить без сети».</p>
     {status&&<p role="status">{status}</p>}
   </Dialog>
 }
