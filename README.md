@@ -26,14 +26,14 @@ MellTok объединяет короткие видео из Telegram и руч
 
 ## Интерфейс
 
-![Обычная лента MellTok](docs/screenshots/desktop.png)
+![Обычная лента MellTok](docs/screenshots/desktop-brand-v2.png)
 
 <details>
 <summary>Поиск и мобильный режим Shorts</summary>
 
 <p>
-  <img src="docs/screenshots/search.png" width="650" alt="Поиск по демонстрационному каталогу">
-  <img src="docs/screenshots/shorts.png" width="220" alt="Мобильный режим Shorts">
+  <img src="docs/screenshots/search-brand-v2.png" width="650" alt="Поиск по демонстрационному каталогу">
+  <img src="docs/screenshots/shorts-brand-v2.png" width="220" alt="Мобильный режим Shorts">
 </p>
 
 </details>

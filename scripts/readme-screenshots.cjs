@@ -161,9 +161,9 @@ async function main() {
       }
       await context.close()
     }
-    await capture({width:1440,height:900},'/','desktop.png','video.preview-video')
-    await capture({width:390,height:844},'/shorts/1','shorts.png','.shorts-item.active video')
-    await capture({width:1440,height:900},'/search?q='+encodeURIComponent('природа'),'search.png','video.preview-video')
+    await capture({width:1440,height:900},'/','desktop-brand-v2.png','video.preview-video')
+    await capture({width:390,height:844},'/shorts/1','shorts-brand-v2.png','.shorts-item.active video')
+    await capture({width:1440,height:900},'/search?q='+encodeURIComponent('природа'),'search-brand-v2.png','video.preview-video')
     console.log('Captured desktop, Shorts and search with procedurally generated silent demo clips')
   } finally { await browser.close(); server.close();server.closeAllConnections() }
 }
