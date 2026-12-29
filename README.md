@@ -8,7 +8,7 @@
 <p align="center">
   <a href="https://github.com/MellTok"><img alt="Организация MellTok" src="https://img.shields.io/badge/Organization-MellTok-18181b?logo=github&amp;logoColor=white"></a>
   <a href="https://t.me/MellTokMellTok"><img alt="Новости MellTok в Telegram" src="https://img.shields.io/badge/Telegram-MellTok-229ED9?logo=telegram&amp;logoColor=white"></a>
-  <a href="https://github.com/MellTok/MellTok/releases/tag/v1.0.0"><img alt="Версия 1.0.0" src="https://img.shields.io/badge/release-v1.0.0-d92e36"></a>
+  <a href="https://github.com/MellTok/MellTok/releases/tag/v1.0.0"><img alt="Последний релиз" src="https://img.shields.io/github/v/release/MellTok/MellTok?label=release&amp;color=d92e36"></a>
   <a href="https://github.com/MellTok/MellTok/actions/workflows/build.yml"><img alt="Build MellTok" src="https://github.com/MellTok/MellTok/actions/workflows/build.yml/badge.svg?branch=main"></a>
 </p>
 
@@ -56,17 +56,23 @@ MellTok объединяет короткие видео из Telegram и руч
 ```mermaid
 flowchart LR
     Client["Браузер / PWA"] --> Web["nginx / React"]
-    Web --> API["Kotlin API"]
-    API --> DB[("PostgreSQL")]
-    API --> Media[("Медиа")]
-    Importer["Telegram-импортёр"] --> API
-    Importer --> Media
-    API --> Search["Поиск по видео"]
-    Search --> Media
-    Importer -. локальный анализ .-> AI["Ollama"]
+    subgraph Server["Облачный профиль"]
+        Web --> API["Kotlin API"]
+        API --> DB[("PostgreSQL / очередь ИИ")]
+        API --> Media[("Медиа")]
+        API --> Scanner["Изолированный ClamAV / FFmpeg"]
+        Importer["Telegram-импортёр · опционально"] --> API
+        Importer --> Media
+        API -. расширенный поиск .-> Search["CLIP · опционально"]
+        Search --> Media
+    end
+    subgraph Laptop["Компьютер владельца · по запросу"]
+        Worker["AI worker"] --> AI["Локальная Ollama"]
+    end
+    Worker -->|"Приватный API / HTTPS"| API
 ```
 
-Схема текущего локального развёртывания. PostgreSQL и служебные сервисы не публикуются наружу.
+[Облачный профиль](docs/cloud-profile.md) реализован отдельно от существующего локального запуска. Просмотр, библиотека и текстовый поиск не требуют доступного компьютера-исполнителя. PostgreSQL, служебные сервисы и закрытый API не публикуются наружу. Развёртывание VPS и реальные проверки подключения ещё впереди.
 
 ## Быстрый запуск для разработки
 
@@ -92,17 +98,20 @@ docker compose up -d --build --wait
 
 ## Дальнейшее развитие
 
-Следующая цель — круглосуточное облачное развёртывание с локальной тяжёлой ИИ-обработкой на компьютере владельца. Эта архитектура **планируется**, а не объявляется готовой частью v1.0.0.
+Текущий стабильный выпуск остаётся **v1.0.0**. После него в main реализованы и проверены на изолированном стенде этапы 31–38: отдельный облачный профиль, очередь и внешний AI worker, независимый поиск и безопасный импорт. Следующий шаг — этап 39: нагрузочные тесты бюджетного VPS. Реальный доступ Telegram/MTProto из выбранной локации, развёртывание и перенос данных остаются будущими этапами; открытый публичный запуск не заявлен.
 
 [Цель проекта](docs/cloud-ai-goal.md) · [План этапов 31–45](docs/cloud-ai-plan.md)
 
 ## Документация
+
+[Полный указатель документации](docs/README.md) · [Архив отчётов](docs/archive/README.md)
 
 | Раздел | Содержание |
 |---|---|
 | [Разработка](docs/development.md) | Codespaces, локальное окружение и тесты |
 | [Эксплуатация](docs/runtime-guide.md) | Запуск, авторизация, плеер, библиотека, импорт и мониторинг |
 | [Безопасность](docs/security.md) · [Резервные копии](docs/recovery.md) | Защищённое развёртывание, сверка и восстановление |
+| [Облачный профиль](docs/cloud-profile.md) · [Импорт медиа](docs/cloud-import.md) | Автономный режим, проверки загрузки и очередь ИИ |
 | [Производительность](docs/performance.md) | Синтетическая нагрузка, измерения и воспроизводимые тесты |
 | [Качество поиска](docs/search-quality.md) · [ИИ-разметка](docs/ai-quality.md) | Проверки точности и ограничения моделей |
 | [Доступность](ACCESSIBILITY.md) · [Участие](CONTRIBUTING.md) · [Правила общения](CODE_OF_CONDUCT.md) | Работа с проектом и сообщения о проблемах |
