@@ -21,7 +21,8 @@ class AdminAiStatusService(
     @param:Value("\${importer.url}") private val importerUrl: String,
     @param:Value("\${importer.token}") private val token: String,
     @param:Value("\${search.vision.url:}") private val visionUrl: String,
-    @param:Value("\${ai.jobs.remote-lease-seconds:90}") private val leaseSeconds: Long = 90
+    @param:Value("\${ai.jobs.remote-lease-seconds:90}") private val leaseSeconds: Long = 90,
+    @param:Value("\${search.vision.mode:auto}") private val searchMode: String = "auto"
 ) {
     // The analysis client can wait for 15 minutes. Keep diagnostics responsive during outages.
     internal val client = RestTemplate(SimpleClientHttpRequestFactory().apply {
@@ -31,7 +32,7 @@ class AdminAiStatusService(
 
     fun status(): AdminAiStatusDto {
         val ai = health(importerUrl, "/ai/health")
-        val clip = health(visionUrl, "/health")
+        val clip = if (searchMode.equals("metadata", true)) emptyMap<String, Any>() else health(visionUrl, "/health")
         val available = ai["available"] == true
         val counts = jdbc.queryForMap("""
             select count(*) as total,

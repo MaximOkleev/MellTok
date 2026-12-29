@@ -22,23 +22,28 @@ class VideoQueryService(
         page: Int,
         size: Int,
         user: User?,
-        strict: Boolean = false
+        strict: Boolean = false,
+        metadataOnly: Boolean = false
     ): VideoPageDto {
         val cleanQuery = query.trim().lowercase().replace(Regex("\\s+"), " ")
         val safePage = page.coerceAtLeast(0)
         val safeSize = size.coerceIn(1, 50)
         val relevance = cleanQuery.isNotEmpty() && sort.equals("relevance", true)
         val filtered = publicSpecification(category, tag).and(searchVisibilityAndRating(user, sort))
-        val matches = if (cleanQuery.isEmpty()) emptyMap() else contentSearch.matches(cleanQuery, strict)
+        val content = cleanQuery.takeIf { it.isNotEmpty() }?.let { contentSearch.matches(it, strict, metadataOnly) }
+        val matches = content?.moments.orEmpty()
         val specification = if (cleanQuery.isEmpty()) filtered else
-            filtered.and(contentMatches(cleanQuery, matches.keys, relevance))
+            filtered.and(contentMatches(cleanQuery, matches.keys, relevance, content?.hashes.orEmpty()))
         val order = if (relevance || sort.equals("rating", true)) Sort.unsorted() else searchSort(sort)
         val pageable = PageRequest.of(safePage, safeSize, order)
         val result = videos.findAll(specification, pageable)
         val visible = result.content
         val mapped = mapper.toDtos(visible, user)
         val dtos = if (matches.isEmpty()) mapped else mapped.mapIndexed { index, dto ->
-            val moment = matches[visible[index].storedFileName] ?: return@mapIndexed dto
+            val row = visible[index]
+            val expectedHash = content?.hashes?.get(row.storedFileName)
+            if (expectedHash != null && row.fileHash != expectedHash) return@mapIndexed dto
+            val moment = matches[row.storedFileName] ?: return@mapIndexed dto
             // Telegram imports truncate fractional durations. The player knows the exact end.
             if (dto.durationSec != null && (dto.durationSec <= 0 || moment.timeSec >= dto.durationSec + 1.0)) {
                 return@mapIndexed dto
@@ -54,7 +59,7 @@ class VideoQueryService(
                 resultCount = dtos.size
             )
         )
-        return VideoPageDto(dtos, safePage, safeSize, result.totalElements, result.hasNext())
+        return VideoPageDto(dtos, safePage, safeSize, result.totalElements, result.hasNext(), searchCoverage = content?.coverage)
     }
 
     fun getById(videoId: Long, user: User?): VideoDto = mapper.toDto(videos.requireActiveVideo(videoId), user)

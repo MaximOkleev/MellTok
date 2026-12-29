@@ -19,8 +19,13 @@ def worker():
     global index
     while True:
         try:
-            prepare()
-            index = Index(Encoder())
+            mode = os.getenv("SEARCH_INDEX_MODE", "full").lower()
+            if mode not in ("full", "prepared"):
+                raise ValueError("Invalid search index mode")
+            full = mode == "full"
+            prepare(with_vision=full)
+            index = Index(Encoder(with_vision=full), enable_evidence=os.getenv("SEARCH_ENABLE_EVIDENCE", "true").lower() == "true",
+                          allow_reindex=full)
             index.run()
         except Exception as exc:
             index = None
@@ -33,10 +38,13 @@ def health():
     current = index
     if current is None:
         return jsonify(ready=False), 503
-    return jsonify(ready=True, indexed=len(current.rows), total=current.total, errors=current.errors,
-                   lastSyncAt=current.last_sync, syncMs=current.sync_ms,
+    state = current.coverage()
+    ready = state in ("READY", "PARTIAL")
+    return jsonify(ready=ready, indexed=len(current.rows), total=current.total, errors=current.errors,
+                   lastSyncAt=current.last_sync, syncMs=current.sync_ms, indexState=state,
+                   indexMode="full" if current.allow_reindex else "prepared",
                    textIndexMode="starting" if current.last_sync is None else
-                   ("scan" if current.postings is None else "postings"))
+                   ("scan" if current.postings is None else "postings")), 200 if ready else 503
 
 
 @app.before_request
@@ -69,10 +77,16 @@ def search():
     if not isinstance(text, str) or not 2 <= len(text.strip()) <= 255:
         abort(400)
     current = index
-    if current is None:
+    if current is None or current.coverage() not in ("READY", "PARTIAL"):
         abort(503)
-    return jsonify(current.search(text.strip(), include_moments=body.get("includeMoments") is True,
-                                  strict=body.get("strict") is True))
+    hits, stale = current.checked_search(text.strip(), include_moments=body.get("includeMoments") is True,
+                                         strict=body.get("strict") is True)
+    state = current.coverage()
+    if state not in ("READY", "PARTIAL"):
+        abort(503)
+    response = jsonify(hits)
+    response.headers["X-MellTok-Search-Coverage"] = "PARTIAL" if stale or state == "PARTIAL" else "EXTENDED"
+    return response
 
 
 threading.Thread(target=worker, daemon=True).start()

@@ -25,6 +25,8 @@ def main():
     parser.add_argument("--importer-image", default="melltok-cloud-importer")
     parser.add_argument("--upload-check-image", default="melltok-cloud-upload-check")
     parser.add_argument("--av-database", type=Path, required=True, help="Prepared disposable ClamAV signatures")
+    parser.add_argument("--search-only", action="store_true", help="Use a single synthetic upload for search validation; omit upload regressions")
+    parser.add_argument("--browser-check", action="store_true", help="Check the search coverage banner in local Chrome")
     parser.add_argument("--expired-lease", action="store_true", help="Exercise V24 persisted lease recovery on restart")
     args = parser.parse_args()
     if not args.av_database.is_dir():
@@ -41,7 +43,7 @@ def main():
                POSTGRES_PASSWORD=secrets.token_hex(32), JWT_SECRET=secrets.token_hex(32),
                IMPORT_TOKEN=secrets.token_hex(32), ADMIN_USERNAME=username, ADMIN_PASSWORD=password,
                COOKIE_SECURE="false", CLOUD_WEB_PORT=str(port), FRONTEND_ORIGIN=origin, APP_BASE_URL=origin,
-               CLOUD_IMPORTER_URL="", CLOUD_SEARCH_VISION_URL="", TELEGRAM_API_ID="", TELEGRAM_API_HASH="",
+               CLOUD_IMPORTER_URL="", CLOUD_SEARCH_VISION_URL="", CLOUD_SEARCH_MODE="metadata", TELEGRAM_API_ID="", TELEGRAM_API_HASH="",
                TELEGRAM_CHAT="", AUTO_IMPORT_ENABLED="false", MIN_FREE_STORAGE_BYTES="0", MAX_STORAGE_BYTES="0",
                CLOUD_BACKEND_IMAGE=args.backend_image, CLOUD_WEB_IMAGE=args.web_image,
                CLOUD_IMPORTER_IMAGE=args.importer_image, CLOUD_UPLOAD_CHECK_IMAGE=args.upload_check_image,
@@ -56,6 +58,7 @@ def main():
                                   env=env, cwd=ROOT, check=True, **kwargs)
         config = json.loads(compose("config", "--format", "json", stdout=subprocess.PIPE).stdout)
         assert set(config["services"]) == {"postgres", "upload-check", "backend", "web"}
+        assert config["services"]["backend"]["environment"]["SEARCH_VISION_MODE"] == "metadata"
         assert not any(s.get("ports") for key, s in config["services"].items() if key != "web")
         assert all(v.get("name", "").startswith(project + "_") for v in config["volumes"].values())
         try:
@@ -87,23 +90,30 @@ def main():
             assert client.get(origin + f"/api/videos/{vid}/file", timeout=30).status_code == 404
             blocked = client.patch(origin + "/api/admin/videos/bulk-meta", json={"ids": [vid], "status": "ACTIVE"}, timeout=30)
             assert blocked.status_code == 409
-            rejected = client.post(origin + "/api/admin/videos/upload", files={"file": ("bad.mp4", raw[:32], "video/mp4")}, timeout=360)
-            assert rejected.status_code == 400
-            duplicate = client.post(origin + "/api/admin/videos/upload", files={"file": ("duplicate.mp4", raw, "video/mp4")}, timeout=360)
-            assert duplicate.status_code == 409
-            alternate = compose("exec", "-T", "upload-check", "ffmpeg", "-v", "error", "-f", "lavfi",
-                                "-i", "testsrc2=size=160x240:rate=12:duration=2", "-an",
-                                "-c:v", "libx264", "-threads", "1", "-crf", "35",
-                                "-movflags", "frag_keyframe+empty_moov", "-f", "mp4", "pipe:1",
-                                stdout=subprocess.PIPE).stdout
-            similar = api("POST", "admin/videos/upload", files={"file": ("alternate.mp4", alternate, "video/mp4")}).json()
-            assert similar["status"] == "QUARANTINED" and similar["similarVideoId"] == vid, similar
+            if not args.search_only:
+                rejected = client.post(origin + "/api/admin/videos/upload", files={"file": ("bad.mp4", raw[:32], "video/mp4")}, timeout=360)
+                assert rejected.status_code == 400
+                duplicate = client.post(origin + "/api/admin/videos/upload", files={"file": ("duplicate.mp4", raw, "video/mp4")}, timeout=360)
+                assert duplicate.status_code == 409
+                alternate = compose("exec", "-T", "upload-check", "ffmpeg", "-v", "error", "-f", "lavfi",
+                                    "-i", "testsrc2=size=160x240:rate=12:duration=2", "-an",
+                                    "-c:v", "libx264", "-threads", "1", "-crf", "35",
+                                    "-movflags", "frag_keyframe+empty_moov", "-f", "mp4", "pipe:1",
+                                    stdout=subprocess.PIPE).stdout
+                similar = api("POST", "admin/videos/upload", files={"file": ("alternate.mp4", alternate, "video/mp4")}).json()
+                assert similar["status"] == "QUARANTINED" and similar["similarVideoId"] == vid, similar
             approved = api("POST", f"admin/videos/{vid}/upload-approval", json={"reviewed": True, "acceptWarnings": True}).json()
             assert approved["status"] == "ACTIVE" and approved["uploadReview"] == "UNCERTAIN"
             for feed in ("videos/latest", "videos/feed"):
                 assert vid in [v["id"] for v in api("GET", feed).json()]
-            found = api("GET", "videos/search", params={"q": "cloud smoke synthetic"}).json()
-            assert vid in [v["id"] for v in found["items"]]
+            api("PATCH", f"admin/videos/{vid}", json={"category":"Спорт", "tags":"тестметка"})
+            for query in ("cloud smoke synthetic", "спорт", "тестметка"):
+                found = api("GET", "videos/search", params={"q": query, "strict":"true"}).json()
+                assert found["searchCoverage"] == "METADATA"
+                assert [v["id"] for v in found["items"]] == [vid], found
+            assert vid in [v["id"] for v in api("POST", "videos/recommended/page").json()["items"]]
+            if args.browser_check:
+                subprocess.run(["node", str(ROOT / "scripts/check-search-ui.cjs"), origin], cwd=ROOT, timeout=60, check=True)
             media = api("GET", f"videos/{vid}/file", headers={"Range": "bytes=0-63"})
             assert media.status_code == 206 and media.content == raw[:64]
             api("POST", f"videos/{vid}/favorite")
@@ -121,6 +131,8 @@ def main():
             compose("up", "-d", "--wait", "--wait-timeout", "180", "--no-build")
             pending = api("GET", path).json()
             assert pending["status"] == "QUEUED" and pending["attempts"] == 0
+            after_restart = api("GET", "videos/search", params={"q":"тестметка"}).json()
+            assert after_restart["searchCoverage"] == "METADATA" and [v["id"] for v in after_restart["items"]] == [vid]
             if args.expired_lease:
                 job_id = str(uuid.UUID(str(job["id"])))
                 video_id = int(vid)

@@ -1,16 +1,20 @@
 import { apiClient, type ApiRequestOptions } from './client'
 import type { VideoDto } from './video-api'
 
+export type SearchCoverage = 'METADATA' | 'EXTENDED' | 'PARTIAL' | 'UNAVAILABLE'
+
 export type VideoPageDto = {
   items: VideoDto[]
   page: number
   size: number
   total: number
   hasMore: boolean
+  searchCoverage?: SearchCoverage | null
 }
 
 export type SearchVideosParams = {
   strict?: boolean
+  metadataOnly?: boolean
   q?: string
   category?: string
   tag?: string
@@ -29,6 +33,7 @@ export function searchVideos(params: SearchVideosParams, options: ApiRequestOpti
     size: String(params.size ?? 20)
   })
   if (params.strict) query.set('strict','true')
+  if (params.metadataOnly) query.set('metadataOnly','true')
   return apiClient.request<VideoPageDto>('GET', `/api/videos/search?${query}`, options)
 }
 

@@ -2,6 +2,7 @@ package com.melltok.service
 
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.melltok.model.*
+import com.melltok.dto.SearchCoverage
 import com.melltok.repository.*
 import com.sun.net.httpserver.HttpServer
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry
@@ -14,6 +15,8 @@ import java.net.InetSocketAddress
 import java.time.Instant
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicBoolean
 
 @SpringBootTest
 @Transactional
@@ -117,6 +120,41 @@ class SearchIntegrationTest @Autowired constructor(
     }
 
     @Test
+    fun `metadata mode finds caption category and tags without contacting the configured service`() {
+        val records = listOf(
+            Video(caption = "синий тест"),
+            Video(category = "синий тест"),
+            Video(tags = "синий тест"),
+            Video(caption = "синий тест", status = VideoStatus.QUARANTINED))
+        val ids = videos.saveAllAndFlush(records).take(3).map { it.id }.toSet()
+        val calls = AtomicInteger()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/search") { exchange ->
+            calls.incrementAndGet()
+            exchange.sendResponseHeaders(503, -1)
+            exchange.close()
+        }
+        server.start()
+        try {
+            val url = "http://127.0.0.1:${server.address.port}"
+            val metadata = VideoQueryService(videos, events, ContentSearch(url, "test", SimpleMeterRegistry(), "metadata"), mapper)
+            val extended = VideoQueryService(videos, events, ContentSearch(url, "test", SimpleMeterRegistry(), "extended"), mapper)
+            for (page in listOf(
+                metadata.search("синий тест", null, null, "relevance", 0, 20, null, strict = true),
+                extended.search("синий тест", null, null, "relevance", 0, 20, null, metadataOnly = true))) {
+                assertEquals(SearchCoverage.METADATA, page.searchCoverage)
+                assertEquals(ids, page.items.map { it.id }.toSet())
+                assertEquals(3L, page.total)
+            }
+            assertEquals(0, calls.get())
+            val fallback = extended.search("синий тест", null, null, "relevance", 0, 20, null)
+            assertEquals(SearchCoverage.UNAVAILABLE, fallback.searchCoverage)
+            assertEquals(ids, fallback.items.map { it.id }.toSet())
+            assertEquals(1, calls.get())
+        } finally { server.stop(0) }
+    }
+
+    @Test
     fun `scene matches merge with exact text before visibility counts and pagination`() {
         val viewer = user("scene-viewer")
         fun clip(name: String, caption: String = "", category: String = "outdoors") =
@@ -129,7 +167,15 @@ class SearchIntegrationTest @Autowired constructor(
         clip("unrelated.mp4", category = "inside")
         clip("private.mp4").also { it.status = VideoStatus.QUARANTINED; videos.saveAndFlush(it) }
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val offline = AtomicBoolean(false)
+        val partial = AtomicBoolean(false)
         server.createContext("/search") { exchange ->
+            if (offline.get()) {
+                exchange.sendResponseHeaders(503, -1)
+                exchange.close()
+                return@createContext
+            }
+            if (partial.get()) exchange.responseHeaders.add("X-MellTok-Search-Coverage", "PARTIAL")
             val body = json.readTree(exchange.requestBody)
             val valid = exchange.requestMethod == "POST" && body["query"]?.textValue() == "закат над морем" &&
                 body["includeMoments"]?.booleanValue() == true && exchange.requestHeaders.getFirst("X-Import-Token") == "local-test"
@@ -151,6 +197,7 @@ class SearchIntegrationTest @Autowired constructor(
         fun page(number: Int) = service.search("ЗАКАТ над морем", "outdoors", null, "relevance", number, 2, viewer)
         try {
             val result = page(0)
+            assertEquals(SearchCoverage.EXTENDED, result.searchCoverage)
             assertEquals(3L, result.total)
             assertEquals(listOf(exact.id, first.id), result.items.map { it.id })
             assertEquals(listOf(0.0, 7.5), result.items.map { it.matchTimeSec })
@@ -168,13 +215,52 @@ class SearchIntegrationTest @Autowired constructor(
             val strict = service.search("ЗАКАТ над морем", "outdoors", null, "relevance", 0, 2, viewer, strict = true)
             assertEquals(exact.id, strict.items.single().id)
             assertNull(strict.items.single().matchTimeSec)
+            partial.set(true)
+            assertEquals(SearchCoverage.PARTIAL, page(0).searchCoverage)
+            offline.set(true)
+            assertEquals(SearchCoverage.UNAVAILABLE, page(0).searchCoverage)
+            assertEquals(listOf(exact.id), page(0).items.map { it.id })
+            offline.set(false)
+            partial.set(false)
+            assertEquals(listOf(exact.id, first.id, second.id), (page(0).items + page(1).items).map { it.id })
+            assertEquals(SearchCoverage.EXTENDED, page(0).searchCoverage)
         } finally {
             server.stop(0)
         }
-        val literal = page(0).items.single()
+        val fallback = page(0)
+        assertEquals(SearchCoverage.UNAVAILABLE, fallback.searchCoverage)
+        val literal = fallback.items.single()
         assertEquals(exact.id, literal.id)
         assertNull(literal.matchTimeSec)
         assertNull(literal.matchSource)
+    }
+
+    @Test
+    fun `extended search rejects unbound or outdated file hashes without losing literal matches`() {
+        val hash = "a".repeat(64)
+        val matching = videos.saveAndFlush(Video(storedFileName = "current.mp4", fileHash = hash))
+        val literal = videos.saveAndFlush(Video(storedFileName = "changed.mp4", fileHash = "b".repeat(64), caption = "hashtest"))
+        videos.saveAndFlush(Video(storedFileName = "unbound.mp4", fileHash = "c".repeat(64)))
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/search") { exchange ->
+            val bytes = """[{"name":"current.mp4","sha256":"$hash","atSec":1,"source":"frame"},
+                {"name":"changed.mp4","sha256":"$hash","atSec":2,"source":"frame"},
+                {"name":"unbound.mp4","atSec":3,"source":"frame"}]""".toByteArray()
+            exchange.responseHeaders.add("Content-Type","application/json")
+            exchange.responseHeaders.add("X-MellTok-Search-Coverage","EXTENDED")
+            exchange.sendResponseHeaders(200, bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }
+        server.start()
+        try {
+            val service = VideoQueryService(videos, events,
+                ContentSearch("http://127.0.0.1:${server.address.port}", "local-test", SimpleMeterRegistry(), "extended"), mapper)
+            val result = service.search("hash", null, null, "relevance", 0, 20, null)
+            assertEquals(SearchCoverage.PARTIAL, result.searchCoverage)
+            assertEquals(listOf(literal.id, matching.id), result.items.map { it.id })
+            assertNull(result.items[0].matchTimeSec)
+            assertEquals(1.0, result.items[1].matchTimeSec)
+        } finally { server.stop(0) }
     }
 
     @Test

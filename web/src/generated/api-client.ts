@@ -232,6 +232,7 @@ export interface VideoPageDto {
   "totalPages": number
   "first": boolean
   "last": boolean
+  "searchCoverage"?: "METADATA" | "EXTENDED" | "PARTIAL" | "UNAVAILABLE"
 }
 
 export interface LibraryPage {
@@ -819,7 +820,7 @@ export class ApiClient {
     return this.request<Array<VideoDto>>("GET", buildUrl("/api/videos/tag", args), { ...options })
   }
 
-  async searchVideos(args: { query?: { "q"?: string; "category"?: string; "tag"?: string; "sort"?: string; "strict"?: boolean; "page"?: number; "size"?: number } } = {} as { query?: { "q"?: string; "category"?: string; "tag"?: string; "sort"?: string; "strict"?: boolean; "page"?: number; "size"?: number } }, options: RequestOptions = {}): Promise<VideoPageDto> {
+  async searchVideos(args: { query?: { "q"?: string; "category"?: string; "tag"?: string; "sort"?: string; "strict"?: boolean; "metadataOnly"?: boolean; "page"?: number; "size"?: number } } = {} as { query?: { "q"?: string; "category"?: string; "tag"?: string; "sort"?: string; "strict"?: boolean; "metadataOnly"?: boolean; "page"?: number; "size"?: number } }, options: RequestOptions = {}): Promise<VideoPageDto> {
     return this.request<VideoPageDto>("GET", buildUrl("/api/videos/search", args), { ...options })
   }
 

@@ -2,6 +2,7 @@ package com.melltok.service
 
 import com.fasterxml.jackson.databind.JsonNode
 import com.melltok.model.Video
+import com.melltok.dto.SearchCoverage
 import io.micrometer.core.instrument.MeterRegistry
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.data.jpa.domain.Specification
@@ -12,31 +13,51 @@ import org.springframework.web.client.RestTemplate
 import java.time.Instant
 
 data class SearchMoment(val timeSec: Double, val source: String)
+data class SearchMatches(val moments: Map<String, SearchMoment?>, val coverage: SearchCoverage,
+                         val hashes: Map<String, String> = emptyMap())
 
 @Service
 class ContentSearch(
     @param:Value("\${search.vision.url:}") private val url: String,
     @param:Value("\${importer.token:}") private val token: String,
-    private val metrics: MeterRegistry
+    private val metrics: MeterRegistry,
+    @param:Value("\${search.vision.mode:auto}") private val mode: String = "auto"
 ) {
+    init { require(mode.lowercase() in setOf("auto", "metadata", "extended")) { "Invalid search mode" } }
+
     private val client = RestTemplate(SimpleClientHttpRequestFactory().apply {
         setConnectTimeout(350)
         setReadTimeout(1500)
     })
 
     // Keep insertion order for the SQL ranking. A null value is a legacy filename-only hit.
-    fun matches(text: String, strict: Boolean = false): Map<String, SearchMoment?> {
-        if (url.isBlank() || token.isBlank() || text.length !in 2..255 || text.none { it.isLetter() }) return emptyMap()
+    fun matches(text: String, strict: Boolean = false, metadataOnly: Boolean = false): SearchMatches {
+        if (metadataOnly || mode.equals("metadata", true) || text.length !in 2..255 || text.none { it.isLetter() })
+            return SearchMatches(emptyMap(), SearchCoverage.METADATA)
+        if (url.isBlank() || token.isBlank()) return if (mode.equals("extended", true)) fallback() else SearchMatches(emptyMap(), SearchCoverage.METADATA)
         return try {
             val request = org.springframework.http.HttpEntity(mapOf("query" to text, "includeMoments" to true, "strict" to strict),
                 org.springframework.http.HttpHeaders().apply { set("X-Import-Token", token) })
-            val rows = client.postForObject("$url/search", request, JsonNode::class.java)
+            val response = client.postForEntity("$url/search", request, JsonNode::class.java)
+            val rows = response.body
             if (rows == null || !rows.isArray) return fallback()
-            buildMap {
+            val coverage = when (response.headers.getFirst("X-MellTok-Search-Coverage")) {
+                null, "EXTENDED" -> SearchCoverage.EXTENDED
+                "PARTIAL" -> SearchCoverage.PARTIAL
+                else -> return fallback()
+            }
+            val hashes = linkedMapOf<String, String>()
+            var rejected = false
+            val matches = buildMap<String, SearchMoment?> {
                 for (row in rows) {
                     val name = row.textValue() ?: row.path("name").textValue() ?: continue
                     if (name.isBlank() || name.length > 255 || name.any { it == '/' || it == '\\' || it.isISOControl() }) continue
                     if (containsKey(name)) continue
+                    val digest = row.path("sha256").textValue()
+                    if (digest != null && !digest.matches(Regex("[a-f0-9]{64}")) || mode.equals("extended", true) && digest == null) {
+                        rejected = true
+                        continue
+                    }
                     if (row.isTextual) {
                         put(name, null)
                     } else {
@@ -46,27 +67,33 @@ class ContentSearch(
                         if (source != "frame" && source != "speech" && source != "both") continue
                         put(name, SearchMoment(at, source))
                     }
+                    if (digest != null) hashes[name] = digest
                     if (size == 100) break
                 }
             }
+            SearchMatches(matches, if (rejected) SearchCoverage.PARTIAL else coverage, hashes)
         } catch (_: RestClientException) {
             fallback()
         }
     }
 
-    private fun fallback(): Map<String, SearchMoment?> {
+    private fun fallback(): SearchMatches {
         metrics.counter("content_search_fallback").increment()
-        return emptyMap()
+        return SearchMatches(emptyMap(), SearchCoverage.UNAVAILABLE)
     }
 }
 
 // Visibility and filters are applied to the union in SQL, before counting or paging.
-internal fun contentMatches(text: String, names: Collection<String>, relevance: Boolean) =
+internal fun contentMatches(text: String, names: Collection<String>, relevance: Boolean, hashes: Map<String, String> = emptyMap()) =
     Specification<Video> { root, query, cb ->
         val file = root.get<String>("storedFileName")
         fun contains(field: String) = cb.gt(cb.locate(cb.lower(cb.coalesce(root.get<String>(field), "")), text), 0)
         val literal = cb.or(contains("caption"), contains("category"), contains("tags"))
-        val visual = if (names.isEmpty()) cb.disjunction() else file.`in`(names)
+        val legacy = names.filterNot(hashes::containsKey)
+        val bound = names.mapNotNull { name -> hashes[name]?.let { hash ->
+            cb.and(cb.equal(file, name), cb.equal(root.get<String>("fileHash"), hash))
+        } }
+        val visual = cb.or(*(bound + if (legacy.isEmpty()) emptyList() else listOf(file.`in`(legacy))).toTypedArray())
         if (relevance && query != null && query.resultType == Video::class.java) {
             val rank = cb.selectCase<Int>().`when`(literal, 0)
             names.forEachIndexed { index, name -> rank.`when`(cb.equal(file, name), index + 1) }

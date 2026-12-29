@@ -235,6 +235,8 @@ data class PageResponse<T>(
     val last: Boolean
 )
 
+enum class SearchCoverage { METADATA, EXTENDED, PARTIAL, UNAVAILABLE }
+
 @Schema(description = "Постраничный ответ со списком видео. Поля items/total/hasMore оставлены для совместимости, content/totalElements/totalPages/first/last являются единым форматом пагинации.")
 data class VideoPageDto(
     @field:Schema(description = "Видео текущей страницы, устаревшее имя поля для совместимости")
@@ -256,7 +258,9 @@ data class VideoPageDto(
     @field:Schema(description = "Это первая страница", example = "true")
     val first: Boolean = page <= 0,
     @field:Schema(description = "Это последняя страница", example = "false")
-    val last: Boolean = !hasMore
+    val last: Boolean = !hasMore,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val searchCoverage: SearchCoverage? = null
 )
 
 data class ImportRunReportRequest(

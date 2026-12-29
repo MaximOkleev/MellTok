@@ -51,6 +51,7 @@ services:
       AI_REMOTE_MAX_FAILURES: "${AI_REMOTE_MAX_FAILURES:-3}"
       IMPORTER_URL: "${CLOUD_IMPORTER_URL:-}"
       SEARCH_VISION_URL: "${CLOUD_SEARCH_VISION_URL:-}"
+      SEARCH_VISION_MODE: "${CLOUD_SEARCH_MODE:-metadata}"
       OLLAMA_URL: ""
       VIDEO_DIR: /videos
       APP_COOKIE_SECURE: "${COOKIE_SECURE:-false}"
@@ -137,12 +138,14 @@ services:
     networks: [media]
     environment:
       IMPORT_TOKEN: ${IMPORT_TOKEN:?Set a random IMPORT_TOKEN}
+      SEARCH_ENABLE_EVIDENCE: "${CLOUD_SEARCH_ENABLE_EVIDENCE:-false}"
+      SEARCH_INDEX_MODE: "${CLOUD_SEARCH_INDEX_MODE:-full}"
     volumes:
       - media_data:/videos:ro
       - search_models:/models
       - search_index:/index
     cpus: 2
-    mem_limit: 3g
+    mem_limit: "${CLOUD_SEARCH_MEM_LIMIT:-3g}"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8091/health',timeout=3)"]
       interval: 15s
