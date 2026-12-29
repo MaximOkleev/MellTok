@@ -2,7 +2,7 @@
 
 MellTok собирает короткие видео из Telegram в одну ленту. Смотреть ролики можно без регистрации.
 
-[План улучшений](docs/improvements.md) · [Цель следующего этапа: автономный сервер и локальный ИИ](docs/cloud-ai-goal.md) · [Безопасное развёртывание](docs/security.md) · [Авторские права](web/public/licenses/RIGHTS.txt) · [Лицензии компонентов](docs/licenses.md)
+[План улучшений](docs/improvements.md) · [Цель следующего этапа: автономный сервер и локальный ИИ](docs/cloud-ai-goal.md) · [Безопасное развёртывание](docs/security.md) · [Авторские права](LICENSE) · [Лицензии компонентов](docs/licenses.md)
 
 ## Интерфейс
 
