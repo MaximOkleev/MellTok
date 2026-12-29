@@ -6,6 +6,8 @@
 <p align="center">Личная видеоплатформа для просмотра и организации коротких видео</p>
 
 <p align="center">
+  <a href="https://github.com/MellTok"><img alt="Организация MellTok" src="https://img.shields.io/badge/Organization-MellTok-18181b?logo=github&amp;logoColor=white"></a>
+  <a href="https://t.me/MellTokMellTok"><img alt="Новости MellTok в Telegram" src="https://img.shields.io/badge/Telegram-MellTok-229ED9?logo=telegram&amp;logoColor=white"></a>
   <a href="https://github.com/MellTok/MellTok/releases/tag/v1.0.0"><img alt="Версия 1.0.0" src="https://img.shields.io/badge/release-v1.0.0-d92e36"></a>
   <a href="https://github.com/MellTok/MellTok/actions/workflows/build.yml"><img alt="Build MellTok" src="https://github.com/MellTok/MellTok/actions/workflows/build.yml/badge.svg?branch=main"></a>
 </p>
