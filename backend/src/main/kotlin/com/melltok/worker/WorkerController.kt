@@ -1,0 +1,93 @@
+package com.melltok.worker
+
+import com.melltok.service.VideoAiResult
+import io.swagger.v3.oas.annotations.Hidden
+import jakarta.servlet.http.HttpServletRequest
+import jakarta.servlet.http.HttpServletResponse
+import org.slf4j.LoggerFactory
+import org.springframework.web.bind.annotation.*
+import java.nio.file.Files
+
+@Hidden
+@RestController
+@RequestMapping("/internal/worker/v1")
+class WorkerController(
+    private val protocol: WorkerProtocol,
+    private val queue: WorkerQueue,
+    private val media: WorkerMedia,
+    private val request: HttpServletRequest,
+    private val response: HttpServletResponse
+) {
+    private val log = LoggerFactory.getLogger(javaClass)
+
+    private fun worker(): String {
+        response.setHeader("Cache-Control", "no-store")
+        return protocol.authenticate(request)
+    }
+
+    @PostMapping("/claim")
+    fun claim(): Assignment? {
+        val id = worker()
+        protocol.read(request, EmptyRequest::class.java)
+        val job = queue.claim(id)
+        if (job == null) response.status = 204
+        else log.info("worker={} claim job={} attempt={} video={}", id, job.ticket.jobId,
+            job.ticket.attempt, job.ticket.videoId)
+        return job
+    }
+
+    @PostMapping("/heartbeat")
+    fun heartbeat() = queue.status(worker(), protocol.read(request, Ticket::class.java), true)
+
+    @PostMapping("/status")
+    fun status() = queue.status(worker(), protocol.read(request, Ticket::class.java))
+
+    @PostMapping("/download")
+    fun download() {
+        val id = worker()
+        val ticket = protocol.read(request, Ticket::class.java)
+        val source = queue.source(id, ticket) ?: stale()
+        media.verified(source, ticket) { path ->
+            if (worker() != id || queue.source(id, ticket) != source) stale()
+            response.contentType = "application/octet-stream"
+            response.setContentLengthLong(source.second)
+            response.setHeader("X-Content-Type-Options", "nosniff")
+            response.setHeader("X-Media-SHA256", ticket.sha256)
+            val deadline = System.nanoTime() + 120_000_000_000L
+            Files.newInputStream(path).use { input ->
+                val buffer = ByteArray(65536)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    // A partial response fails the declared length and checksum. Retry under a valid lease.
+                    if (System.nanoTime() > deadline) break
+                    response.outputStream.write(buffer, 0, count)
+                }
+            }
+        }
+    }
+
+    @PostMapping("/complete")
+    fun complete(): Receipt {
+        val id = worker()
+        val dto = protocol.read(request, Completion::class.java)
+        return finish(id, dto.ticket, dto.metadata(), protocol.fingerprint(dto))
+    }
+
+    @PostMapping("/fail")
+    fun fail(): Receipt {
+        val id = worker()
+        val dto = protocol.read(request, Failure::class.java)
+        return finish(id, dto.ticket, dto.result(), protocol.fingerprint(dto))
+    }
+
+    private fun finish(id: String, ticket: Ticket, result: VideoAiResult, fingerprint: String): Receipt {
+        val source = queue.source(id, ticket, fingerprint)
+        if (source != null && result.aiError == null) media.verified(source, ticket)
+        if (worker() != id) stale()
+        val receipt = queue.finish(id, ticket, result, fingerprint)
+        log.info("worker={} finish job={} attempt={} video={} disposition={} code={}", id,
+            ticket.jobId, ticket.attempt, ticket.videoId, receipt.status, result.aiError ?: result.aiStatus)
+        return receipt
+    }
+}

@@ -60,5 +60,6 @@ class VideoAiJob(
 
     @Column(length = 64) var workerId: String? = null,
     @Column(length = 64) var lastCompletedWorker: String? = null,
-    var lastCompletedAttempt: Int? = null
+    var lastCompletedAttempt: Int? = null,
+    @Column(length = 64) var lastResultDigest: String? = null
 )

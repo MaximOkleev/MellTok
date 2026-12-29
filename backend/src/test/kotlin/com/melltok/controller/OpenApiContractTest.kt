@@ -1,5 +1,6 @@
 package com.melltok.controller
 
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc
@@ -22,6 +23,7 @@ class OpenApiContractTest @Autowired constructor(private val mvc: MockMvc) {
             jsonPath("$.paths['/api/admin/videos/ai-analyze'].post.responses['202']") { exists() }
             jsonPath("$.paths['/api/admin/videos/ai-analyze/retry-failed'].post.responses['202']") { exists() }
         }.andReturn()
+        assertFalse(result.response.contentAsString.contains("/internal/worker"))
         Files.createDirectories(Path.of("build"))
         Files.writeString(Path.of("build/openapi.json"), result.response.getContentAsString(StandardCharsets.UTF_8))
     }
