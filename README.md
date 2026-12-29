@@ -1,18 +1,18 @@
 <p align="center">
-  <img src="web/public/mell.svg" width="70" alt="Логотип MellTok">
+  <img src="web/public/mell-512.png" width="70" alt="Логотип MellTok">
 </p>
 
 <h1 align="center">MellTok</h1>
 <p align="center">Личная видеоплатформа для просмотра и организации коротких видео</p>
 
 <p align="center">
-  <a href="https://github.com/MaximOkleev/MellTok/releases/tag/v1.0.0"><img alt="Версия 1.0.0" src="https://img.shields.io/badge/release-v1.0.0-ff2960"></a>
-  <a href="https://github.com/MaximOkleev/MellTok/actions/workflows/build.yml"><img alt="Build MellTok" src="https://github.com/MaximOkleev/MellTok/actions/workflows/build.yml/badge.svg?branch=main"></a>
+  <a href="https://github.com/MellTok/MellTok/releases/tag/v1.0.0"><img alt="Версия 1.0.0" src="https://img.shields.io/badge/release-v1.0.0-ff2960"></a>
+  <a href="https://github.com/MellTok/MellTok/actions/workflows/build.yml"><img alt="Build MellTok" src="https://github.com/MellTok/MellTok/actions/workflows/build.yml/badge.svg?branch=main"></a>
 </p>
 
 MellTok объединяет короткие видео из Telegram и ручных загрузок в одну библиотеку: обычный плеер, вертикальная лента Shorts, поиск по видео и персональные рекомендации. Проект предназначен для локального или закрытого развёртывания.
 
-**Текущий выпуск:** [v1.0.0](https://github.com/MaximOkleev/MellTok/releases/tag/v1.0.0) · [Примечания к версии](docs/release-1.0.md)
+**Текущий выпуск:** [v1.0.0](https://github.com/MellTok/MellTok/releases/tag/v1.0.0) · [Примечания к версии](docs/release-1.0.md)
 
 ## Возможности
 
@@ -71,7 +71,7 @@ flowchart LR
 Требования: Docker с Compose v2 и Python 3.11+. На Windows вместо `python3` можно использовать `py -3`.
 
 ```bash
-git clone https://github.com/MaximOkleev/MellTok.git
+git clone https://github.com/MellTok/MellTok.git
 cd MellTok
 python3 scripts/dev.py
 ```

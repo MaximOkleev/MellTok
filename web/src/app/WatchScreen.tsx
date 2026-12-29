@@ -68,7 +68,7 @@ export function WatchScreen({
   const stepper=useGlass('selection')
   const retry=()=>navigate(location.pathname+location.search,true)
   const emptyView=<div className="empty-feed">
-    <div className="empty-art"><img src="/mell.svg" alt=""/></div>
+    <div className="empty-art"><img src="/mell-192.png" alt=""/></div>
     <h2 aria-live="polite">{loadingFeed?'Загружаем видео…':missing?'Видео недоступно':feedError?'Не удалось загрузить видео':
       feedMode==='search'?'Ничего не найдено':feedMode==='favorites'?'В избранном пока пусто':
       feedMode==='collection'?'В коллекции пока нет доступных видео':feedMode==='history'?'История пуста':feedMode==='continue'?'Нет незавершённых видео':feedMode==='recommended'?'Вы посмотрели все рекомендации':'Здесь появятся видео'}</h2>

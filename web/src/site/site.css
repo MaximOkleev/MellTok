@@ -54,7 +54,7 @@ button.danger {color:#ff8194}
 .logo-area,.wordmark,.top-actions,.mode-toggle,.search-box {display:flex;align-items:center}
 .logo-area {padding-left:clamp(20px,1.8vw,38px)}
 .wordmark {font-size:25px;line-height:1;font-weight:800;letter-spacing:-1.3px;gap:9px;width:fit-content}
-.wordmark img {width:39px;height:36px}
+.wordmark img {width:39px;height:auto;aspect-ratio:1;object-fit:contain;border-radius:8px}
 .menu-trigger,.drawer-shade {display:none}
 .site-search {margin:0 var(--gap);max-width:640px}
 .search-box {height:43px;border-radius:13px;border:1px solid #ffffff0f;background:#1e1e24;color:var(--muted);padding:0 6px}
@@ -277,7 +277,7 @@ body:has(dialog[open],.modal-backdrop,.shorts-stage-fullscreen) {overflow:hidden
 .empty-art {margin:8px 0 20px;position:relative;width:120px;height:84px;display:grid;place-items:center;isolation:isolate}
 .empty-art:before,.empty-art:after {content:'';position:absolute;inset:0;border:1px solid #ffffff2b;border-radius:18px;background:linear-gradient(145deg,#944466,#351e3b);z-index:-1;transform:rotate(-14deg) translateX(-8px)}
 .empty-art:after {transform:rotate(9deg) translateX(6px);background:linear-gradient(135deg,#ff889e70,#2f1529);box-shadow:0 12px 25px #170e216b}
-.empty-art img {width:48px;transform:translateX(6px) rotate(9deg)}
+.empty-art img {width:48px;aspect-ratio:1;object-fit:contain;border-radius:8px;transform:translateX(6px)}
 .empty-feed p {max-width:380px;color:var(--muted)}
 .empty-feed .hot {margin-top:12px}
 

@@ -84,7 +84,7 @@ export function Shell({ auth,mode,filters,setFilters,shorts,canSwitch,navigate,t
     <header className="topbar">
       <div className="logo-area">
         <button className="icon-btn menu-trigger" onClick={()=>setDrawer(!drawer)} aria-expanded={drawer} aria-label="Меню">{drawer?<X/>:<Menu/>}</button>
-        <a className="wordmark" href="/" onClick={e=>{e.preventDefault(); go('/')}}><img src="/mell.svg" alt=""/>MellTok</a>
+        <a className="wordmark" href="/" onClick={e=>{e.preventDefault(); go('/')}}><img src="/mell-192.png" alt=""/>MellTok</a>
       </div>
       <div className="site-search popup-host">
         <form ref={search} className="search-box" role="search" onSubmit={e=>{e.preventDefault();go(searchPath(filters));input.current?.blur()}}>

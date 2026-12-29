@@ -63,7 +63,7 @@ export function noticesPage() {
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="dark light">
   <title>Лицензии · MellTok</title>
-  <link rel="icon" href="/mell.svg" type="image/svg+xml">
+  <link rel="icon" href="/mell-32.png" type="image/png" sizes="32x32">
   <link rel="stylesheet" href="/licenses/notices.css">
 </head>
 <body>
