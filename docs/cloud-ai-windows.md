@@ -14,7 +14,7 @@
 {
   "server": "https://worker.example.invalid",
   "workerId": "laptop",
-  "tokenFile": "C:\\Users\\Honor\\AppData\\Local\\MellTok\\worker\\laptop.key",
+  "tokenFile": "C:\\Users\\YOUR_USER\\AppData\\Local\\MellTok\\worker\\laptop.key",
   "ffmpeg": "C:\\Tools\\ffmpeg\\bin\\ffmpeg.exe",
   "ollama": "http://127.0.0.1:11434",
   "model": "moondream"
@@ -23,11 +23,15 @@
 
 ## Запуск из PowerShell
 
-На тестовом ноутбуке использовались следующие полные пути. При установке на другое устройство укажите абсолютный путь к его Python и сохраните структуру каталогов ai-worker, docs/worker_contract.py и telegram-importer/topic_inference.py.
+Из корня репозитория запустите `py -3.12 -B scripts/package-worker.py`. Скрипт собирает ZIP из явного списка файлов и проверяет его во временной папке. Для запуска на втором ПК достаточно архива и внешних зависимостей из раздела подготовки. Получите контрольную сумму по доверенному каналу, сравните с `Get-FileHash .\MellTok-worker-windows.zip -Algorithm SHA256`. Распакуйте архив в новую папку. Конфигурацию и ключ храните отдельно. Не переносите .env или сессию Telegram.
+
+Откройте PowerShell в корне распакованного комплекта. При использовании Python 3.11 замените номер версии в первой команде. Первые четыре команды работают без сервера, FFmpeg и модели.
 
 ~~~powershell
-$python = 'C:\Users\Honor\.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe'
-$worker = 'D:\TgFeed\build\cloud-worker\ai-worker\worker.py'
+$python = py -3.12 -c "import sys; print(sys.executable)"
+$worker = (Resolve-Path .\ai-worker\worker.py).Path
+& $python -I -S -B -X utf8 $worker --help
+& $python -I -S -B -X utf8 -m unittest discover -s ai-worker -v
 & $python -I -B -X utf8 $worker check
 ~~~
 
@@ -37,10 +41,10 @@ $worker = 'D:\TgFeed\build\cloud-worker\ai-worker\worker.py'
 & $python -I -B -X utf8 $worker run
 ~~~
 
-Остановка после текущего видео — Ctrl+C в том же окне или следующая команда из второго окна того же пользователя Windows.
+Остановка после текущего видео — Ctrl+C в том же окне или следующая команда из второго окна того же пользователя Windows. В новом окне сначала задайте $python и $worker, как показано выше.
 
 ~~~powershell
-& 'C:\Users\Honor\.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe' -I -B -X utf8 'D:\TgFeed\build\cloud-worker\ai-worker\worker.py' stop
+& $python -I -B -X utf8 $worker stop
 ~~~
 
 Запуск только ручной. При пустой очереди или паузе в админке процесс выходит. После возобновления очереди снова запустите run, если обработчик уже завершился. Команда check обновляет информацию о подключении и модели в админке. Код 0 означает штатное завершение, 1 — во время запуска были пропуски или ошибки анализа, 2 — требуется проверить настройки, доступность или аренду. Вывод идёт только в консоль без ключей, названий роликов и ответов модели. Файлы журнала не создаются.
@@ -55,7 +59,7 @@ $worker = 'D:\TgFeed\build\cloud-worker\ai-worker\worker.py'
 
 ## Изолированные проверки
 
-Из корня worktree в PowerShell с переменной $python из примера выше выполните следующие команды.
+Только для разработчика с полной копией репозитория. Из корня worktree в PowerShell с переменной $python из примера выше выполните следующие команды.
 
 ~~~powershell
 & $python -B -X utf8 -m unittest discover -s ai-worker -v
