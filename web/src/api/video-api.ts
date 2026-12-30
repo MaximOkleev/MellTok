@@ -18,6 +18,8 @@ export type VideoDto = {
   favoriteByMe?: boolean
   qualityScore?: number
   progressSec?: number | null
+  historyGeneration?: number
+  progressEventAtMs?: number | null
   progressPercent?: number | null
   recommendationReason?: string | null
   recommendationSession?: string
@@ -85,12 +87,14 @@ export function getVideosByTag(tag: string, limit = 50, options: ApiRequestOptio
   return apiClient.request<VideoDto[]>('GET', `/api/videos/tag?${params}`, options)
 }
 
-export function toggleVideoLike(videoId: number, sessionKey: string): Promise<VideoDto> {
-  return apiClient.request<VideoDto>('POST', `/api/videos/${videoId}/like`, { sessionKey })
+export function toggleVideoLike(videoId: number, sessionKey: string, active?: boolean, eventAtMs = Date.now()): Promise<VideoDto> {
+  const query = active === undefined ? '' : `?active=${active}&eventAtMs=${eventAtMs}`
+  return apiClient.request<VideoDto>('POST', `/api/videos/${videoId}/like${query}`, { sessionKey })
 }
 
-export function toggleVideoFavorite(videoId: number, sessionKey: string): Promise<VideoDto> {
-  return apiClient.request<VideoDto>('POST', `/api/videos/${videoId}/favorite`, { sessionKey })
+export function toggleVideoFavorite(videoId: number, sessionKey: string, active?: boolean, eventAtMs = Date.now()): Promise<VideoDto> {
+  const query = active === undefined ? '' : `?active=${active}&eventAtMs=${eventAtMs}`
+  return apiClient.request<VideoDto>('POST', `/api/videos/${videoId}/favorite${query}`, { sessionKey })
 }
 
 export function saveVideoProgress(
@@ -99,14 +103,15 @@ export function saveVideoProgress(
   positionSec: number,
   durationSec: number | null,
   watchedSec: number | null,
-  context: { impressionId?: string, impressionSurface?: string, impressionSession?: string } = {},
+  context: { impressionId?: string, impressionSurface?: string, impressionSession?: string, historyGeneration?: number, updatedAt?: number } = {},
   options: Pick<ApiRequestOptions, 'headers' | 'signal'> = {}
 ): Promise<VideoDto> {
   return apiClient.request<VideoDto>('POST', `/api/videos/${videoId}/progress`, {
     ...options,
     sessionKey,
     body: { positionSec, durationSec, watchedSec, impressionId: context.impressionId,
-      impressionSurface: context.impressionSurface, impressionSession: context.impressionSession }
+      impressionSurface: context.impressionSurface, impressionSession: context.impressionSession,
+      historyGeneration: context.historyGeneration ?? 0, eventAtMs: context.updatedAt ?? Date.now() }
   })
 }
 
@@ -114,6 +119,6 @@ export function recordVideoView(videoId: number, sessionKey: string): Promise<Vi
   return apiClient.request<VideoDto>('POST', `/api/videos/${videoId}/view`, { sessionKey })
 }
 
-export function removeVideoFromHistory(videoId: number, sessionKey: string): Promise<{ status?: string }> {
-  return apiClient.request<{ status?: string }>('DELETE', `/api/videos/${videoId}/history`, { sessionKey })
+export function removeVideoFromHistory(videoId: number, sessionKey: string, historyGeneration = 0): Promise<{ status?: string }> {
+  return apiClient.request<{ status?: string }>('DELETE', `/api/videos/${videoId}/history?historyGeneration=${historyGeneration}`, { sessionKey })
 }

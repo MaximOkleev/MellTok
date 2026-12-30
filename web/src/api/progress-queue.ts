@@ -4,6 +4,7 @@ export type ProgressQueueItem = {
   durationSec: number | null
   watchedSec?: number
   updatedAt: number
+  historyGeneration?: number
   impressionId?: string
   impressionSurface?: string
   impressionSession?: string
@@ -33,6 +34,7 @@ export function readProgressQueue(storage: QueueStorage, sessionKey?: string): P
       Number.isSafeInteger(item.positionSec) && item.positionSec >= 0 &&
       (item.durationSec === null || (Number.isSafeInteger(item.durationSec) && item.durationSec > 0)) &&
       (item.watchedSec === undefined || (Number.isFinite(item.watchedSec) && item.watchedSec >= 0)) &&
+      (item.historyGeneration === undefined || (Number.isSafeInteger(item.historyGeneration) && item.historyGeneration >= 0)) &&
       Number.isFinite(item.updatedAt) && typeof item.revision === 'string'
     ).slice(-200)
   } catch {

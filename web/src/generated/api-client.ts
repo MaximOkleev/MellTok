@@ -61,6 +61,8 @@ export interface VideoDto {
   "viewedByMe": boolean
   "favoriteByMe": boolean
   "progressSec"?: number | null
+  "historyGeneration": number
+  "progressEventAtMs"?: number | null
   "progressPercent"?: number | null
   "maxProgressSec"?: number | null
   "watchedSec"?: number | null
@@ -109,6 +111,8 @@ export interface VideoProgressRequest {
   "impressionSurface"?: string | null
   "impressionSession"?: string | null
   "offlineResume"?: boolean
+  "historyGeneration"?: number | null
+  "eventAtMs"?: number | null
 }
 
 export interface RecommendationPageDto {
@@ -720,7 +724,7 @@ export class ApiClient {
     return this.request<Record<string, unknown>>("DELETE", buildUrl("/api/videos/{id}/not-interested", args), { ...options })
   }
 
-  async likeVideo(args: { path: { "id": number } } = {} as { path: { "id": number } }, options: RequestOptions = {}): Promise<VideoDto> {
+  async likeVideo(args: { path: { "id": number }; query?: { "active"?: boolean; "eventAtMs"?: number } } = {} as { path: { "id": number }; query?: { "active"?: boolean; "eventAtMs"?: number } }, options: RequestOptions = {}): Promise<VideoDto> {
     return this.request<VideoDto>("POST", buildUrl("/api/videos/{id}/like", args), { ...options })
   }
 
@@ -728,7 +732,7 @@ export class ApiClient {
     return this.request<void>("POST", buildUrl("/api/videos/{id}/impression", args), { ...options })
   }
 
-  async addVideoToFavorites(args: { path: { "id": number } } = {} as { path: { "id": number } }, options: RequestOptions = {}): Promise<VideoDto> {
+  async addVideoToFavorites(args: { path: { "id": number }; query?: { "active"?: boolean; "eventAtMs"?: number } } = {} as { path: { "id": number }; query?: { "active"?: boolean; "eventAtMs"?: number } }, options: RequestOptions = {}): Promise<VideoDto> {
     return this.request<VideoDto>("POST", buildUrl("/api/videos/{id}/favorite", args), { ...options })
   }
 
@@ -1020,7 +1024,7 @@ export class ApiClient {
     return this.request<AdminAiStatusDto>("GET", buildUrl("/api/admin/ai/status", {}), { ...options })
   }
 
-  async removeVideoFromHistory(args: { path: { "id": number } } = {} as { path: { "id": number } }, options: RequestOptions = {}): Promise<Record<string, unknown>> {
+  async removeVideoFromHistory(args: { path: { "id": number }; query?: { "historyGeneration"?: number } } = {} as { path: { "id": number }; query?: { "historyGeneration"?: number } }, options: RequestOptions = {}): Promise<Record<string, unknown>> {
     return this.request<Record<string, unknown>>("DELETE", buildUrl("/api/videos/{id}/history", args), { ...options })
   }
 

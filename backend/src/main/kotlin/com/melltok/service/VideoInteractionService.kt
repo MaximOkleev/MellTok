@@ -15,6 +15,7 @@ import java.util.UUID
 class VideoInteractionService(
     private val videos: VideoRepository,
     private val users: UserRepository,
+    private val revisions: VideoUserRevisionRepository,
     private val likes: VideoLikeRepository,
     private val favorites: VideoFavoriteRepository,
     private val reports: VideoReportRepository,
@@ -28,47 +29,65 @@ class VideoInteractionService(
     @Value("\${app.quarantine-report-threshold:5}") private val quarantineReportThreshold: Long
 ) {
     @Transactional
-    fun like(videoId: Long, user: User): VideoDto {
+    fun like(videoId: Long, user: User, active: Boolean? = null, eventAtMs: Long? = null): VideoDto {
         abuse.requireAllowed(user.id, "like")
-        val video = videos.requireActiveVideo(videoId)
+        val viewer = users.lockViewer(user)
+        val video = videos.lockActiveVideo(videoId)
         val id = requireNotNull(video.id)
-        val previous = likes.findByUserIdAndVideoId(user.id, id)
-        if (previous == null) {
-            likes.save(VideoLike(userId = user.id, videoId = id))
-            video.likes += 1
-        } else {
-            likes.delete(previous)
-            video.likes = (video.likes - 1).coerceAtLeast(0)
+        val rev = revisions.revision(viewer.id, id)
+        val at = eventTime(eventAtMs)
+        if (eventAtMs != null && rev.likeEventAtMs?.let { at <= it } == true)
+            return mapper.toDto(video, viewer)
+        val previous = likes.findByUserIdAndVideoId(viewer.id, id)
+        val desired = active ?: (previous == null)
+        if (desired != (previous != null)) {
+            if (desired) {
+                likes.save(VideoLike(userId = viewer.id, videoId = id))
+                video.likes++
+            } else {
+                likes.delete(requireNotNull(previous))
+                video.likes = (video.likes - 1).coerceAtLeast(0)
+            }
+            if (previous == null || previous.createdAt > (viewer.preferencesResetAt ?: Instant.EPOCH))
+                preferences.like(viewer, video, desired)
         }
-        // Removing a pre-reset reaction must not create a new negative weight.
-        if (previous == null || previous.createdAt > (user.preferencesResetAt ?: Instant.EPOCH)) {
-            preferences.like(user, video, previous == null)
-        }
-        return mapper.toDto(videos.save(video), user)
+        rev.likeEventAtMs = maxOf(at, rev.likeEventAtMs ?: 0)
+        revisions.save(rev)
+        return mapper.toDto(video, viewer)
     }
 
     @Transactional
-    fun favorite(videoId: Long, user: User): VideoDto {
+    fun favorite(videoId: Long, user: User, active: Boolean? = null, eventAtMs: Long? = null): VideoDto {
         abuse.requireAllowed(user.id, "favorite")
-        val video = videos.requireActiveVideo(videoId)
+        val viewer = users.lockViewer(user)
+        val video = videos.lockActiveVideo(videoId)
         val id = requireNotNull(video.id)
-        val previous = favorites.findByUserIdAndVideoId(user.id, id)
-        if (previous == null) {
-            favorites.save(VideoFavorite(userId = user.id, videoId = id))
-            hidden.deleteByUserIdAndVideoId(user.id, id)
-        } else {
-            favorites.delete(previous)
+        val rev = revisions.revision(viewer.id, id)
+        val at = eventTime(eventAtMs)
+        if (eventAtMs != null && rev.favoriteEventAtMs?.let { at <= it } == true)
+            return mapper.toDto(video, viewer)
+        val previous = favorites.findByUserIdAndVideoId(viewer.id, id)
+        val desired = active ?: (previous == null)
+        if (desired != (previous != null)) {
+            if (desired) {
+                favorites.save(VideoFavorite(userId = viewer.id, videoId = id))
+                hidden.deleteByUserIdAndVideoId(viewer.id, id)
+            } else {
+                favorites.delete(requireNotNull(previous))
+            }
+            if (previous == null || previous.createdAt > (viewer.preferencesResetAt ?: Instant.EPOCH))
+                preferences.favorite(viewer, video, desired)
         }
-        if (previous == null || previous.createdAt > (user.preferencesResetAt ?: Instant.EPOCH)) {
-            preferences.favorite(user, video, previous == null)
-        }
-        return mapper.toDto(video, user)
+        rev.favoriteEventAtMs = maxOf(at, rev.favoriteEventAtMs ?: 0)
+        revisions.save(rev)
+        return mapper.toDto(video, viewer)
     }
 
     @Transactional
     fun notInterested(videoId: Long, user: User): Map<String, Any> {
         abuse.requireAllowed(user.id, "hide")
-        val video = videos.requireActiveVideo(videoId)
+        users.lockViewer(user)
+        val video = videos.lockActiveVideo(videoId)
         val id = requireNotNull(video.id)
         if (!hidden.existsByUserIdAndVideoId(user.id, id)) {
             hidden.save(HiddenVideo(userId = user.id, videoId = id, hiddenCategory = video.category, hiddenTags = video.tags))
@@ -78,6 +97,7 @@ class VideoInteractionService(
 
     @Transactional
     fun undoNotInterested(videoId: Long, user: User): Map<String, Any> {
+        users.lockViewer(user)
         hidden.deleteByUserIdAndVideoId(user.id, videoId)
         return mapOf("status" to "visible", "videoId" to videoId)
     }
@@ -85,7 +105,8 @@ class VideoInteractionService(
     @Transactional
     fun report(videoId: Long, user: User, reason: String): Map<String, Any> {
         abuse.requireAllowed(user.id, "report")
-        val video = videos.requireActiveVideo(videoId)
+        users.lockViewer(user)
+        val video = videos.lockActiveVideo(videoId)
         val id = requireNotNull(video.id)
         if (reports.existsByUserIdAndVideoIdAndStatus(user.id, id, VideoReportStatus.OPEN)) {
             throw ConflictException("An open report for this video already exists")
@@ -105,8 +126,8 @@ class VideoInteractionService(
     @Transactional
     fun recordImpression(videoId: Long, user: User?, surface: String, sessionId: UUID? = null,
                          eventId: UUID? = null): VideoImpression {
+        if (user != null) users.lockViewer(user)
         if (user != null && eventId != null) {
-            users.lockAccount(user.id)
             impressions.findByUserIdAndEventId(user.id, eventId)?.let {
                 if (it.videoId != videoId || it.surface != surface) throw ConflictException("Impression mismatch")
                 return it

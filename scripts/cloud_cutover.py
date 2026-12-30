@@ -37,6 +37,11 @@ def capture(project, schema):
     return data
 
 
+def tables_for(schema):
+    require(str(schema).isdigit() and int(schema) in (30, 31), "Unsupported cutover schema")
+    return TABLES + (("video_user_revisions", "recommendation_pages") if int(schema) >= 31 else ())
+
+
 def inventory(query, schema):
     # UTC, stable row encoding and sorted hashes. Only aggregate counts/digests leave PostgreSQL.
     sql = ["begin isolation level repeatable read read only", "set local time zone 'UTC'",
@@ -45,15 +50,16 @@ def inventory(query, schema):
            "select count(*) from user_sessions",
            "select count(*) from pg_stat_activity where datname=current_database() "
            "and pid<>pg_backend_pid() and backend_type='client backend'"]
-    for table in TABLES:
+    tables = tables_for(schema)
+    for table in tables:
         sql.append(f"""select count(*), encode(sha256(convert_to(
             coalesce(string_agg(h,'' order by h collate "C"),''),'UTF8')),'hex')
             from (select encode(sha256(convert_to(to_jsonb(t)::text,'UTF8')),'hex') h
                   from public.{table} t) s""")
     rows = query(";\n".join(sql + ["commit;"])).splitlines()
-    require(len(rows) == 4 + len(TABLES) and rows[:2] == [schema, "0"], "Flyway mismatch")
+    require(len(rows) == 4 + len(tables) and rows[:2] == [schema, "0"], "Flyway mismatch")
     require(rows[3] == "0", "Other PostgreSQL clients connected")
-    return dict(schema=schema, sessions=int(rows[2]), tables=dict(zip(TABLES, rows[4:], strict=True)))
+    return dict(schema=schema, sessions=int(rows[2]), tables=dict(zip(tables, rows[4:], strict=True)))
 
 
 def compare(source, target):
@@ -62,7 +68,9 @@ def compare(source, target):
     require(source["archive"] == target["archive"] and source["schema"] == target["schema"],
             "Archive or schema mismatch")
     require(target["sessions"] == 0, "Restored sessions present")
-    for table in TABLES:
+    tables = tables_for(source["schema"])
+    require(set(source["tables"]) == set(target["tables"]) == set(tables), "Missing inventory table")
+    for table in tables:
         left = source["tables"][table]
         require(re.fullmatch(r"[0-9]+\|[a-f0-9]{64}", left) and left == target["tables"][table],
                 "Different table: " + table)

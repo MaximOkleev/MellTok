@@ -64,7 +64,7 @@ export function useVideoActions({
     )
 
     try {
-      const updated = await toggleVideoLike(id, auth.sessionKey)
+      const updated = await toggleVideoLike(id, auth.sessionKey, nextLiked)
       if (sessionKeyRef.current !== auth.sessionKey) return
       setVideos((current) =>
           current.map((video) => video.id === id ? { ...video, likes: updated.likes, likedByMe: updated.likedByMe } : video)
@@ -105,7 +105,7 @@ export function useVideoActions({
     )
 
     try {
-      const updated = await toggleVideoFavorite(id, auth.sessionKey)
+      const updated = await toggleVideoFavorite(id, auth.sessionKey, nextFavorite)
       if (sessionKeyRef.current !== auth.sessionKey) return
       setVideos((current) =>
           current.map((video) => video.id === id ? { ...video, favoriteByMe: updated.favoriteByMe } : video)
@@ -114,7 +114,7 @@ export function useVideoActions({
       if (!nextFavorite) {
         showUndo('Видео удалено из избранного', async () => {
           if (!isCurrent()) return
-          const restored = await toggleVideoFavorite(id, auth.sessionKey)
+          const restored = await toggleVideoFavorite(id, auth.sessionKey, true)
           if (!isCurrent()) return
           setVideos((current) =>
               current.some((video) => video.id === id)
@@ -213,7 +213,7 @@ export function useVideoActions({
     setSelectedVideos((current) => current.filter((videoId) => videoId !== id))
     setSelectedId(nextVideos[0]?.id ?? null)
     try {
-      await removeVideoFromHistory(id, auth.sessionKey)
+      await removeVideoFromHistory(id, auth.sessionKey, removedVideo.historyGeneration ?? 0)
       if (version !== collectionVersion.current) return
 
       showUndo('Видео удалено из истории', () => {

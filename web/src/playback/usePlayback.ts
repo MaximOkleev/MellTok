@@ -1,3 +1,4 @@
+import { mergeProgress } from './mergeProgress'
 import { playerStorage } from '../api/browser-storage'
 import { rememberRecent } from './preload'
 import React, { useEffect, useRef, useState, type RefObject } from 'react'
@@ -57,6 +58,7 @@ export function usePlayback({
   const progressSaveAtRef = useRef<Map<number, number>>(new Map())
   const progressPayloadRef = useRef<Map<number, string>>(new Map())
   const watchedSecondsRef = useRef<Map<number, number>>(new Map())
+  const historyGenerationsRef = useRef<Map<number, number>>(new Map())
   const playbackSamplesRef = useRef<Map<number, PlaybackSample>>(new Map())
 
   const progressSyncingRef = useRef(false)
@@ -114,8 +116,10 @@ export function usePlayback({
       trackPlayback(video.id, player)
       const watchedSec = Math.min(86400, Math.max(0, watchedSecondsRef.current.get(video.id) ?? video.watchedSec ?? 0))
 
-      const body = { positionSec, durationSec, watchedSec, ...contextFor(sessionKey, video.id) }
-      const item = { ...body, videoId: video.id, updatedAt: Date.now(), revision: newEventId() }
+      const updatedAt = Date.now()
+      const historyGeneration = video.historyGeneration ?? 0
+      const body = { positionSec, durationSec, watchedSec, ...contextFor(sessionKey, video.id), historyGeneration, eventAtMs: updatedAt }
+      const item = { ...body, videoId: video.id, updatedAt, revision: newEventId() }
       enqueueProgress(playerStorage, sessionKey, item)
       void api(`/api/videos/${video.id}/progress`, {
         method: 'POST',
@@ -211,7 +215,7 @@ export function usePlayback({
     rememberRecent(progressSaveAtRef.current, videoId, now)
     rememberRecent(progressPayloadRef.current, videoId, payloadKey)
 
-    const queueItem = { ...contextFor(sessionKey, videoId), videoId, positionSec, durationSec, watchedSec, updatedAt: now, revision: `${now}-${Math.random()}` }
+    const queueItem = { ...contextFor(sessionKey, videoId), videoId, positionSec, durationSec, watchedSec, historyGeneration: selectedVideoRef.current?.id === videoId ? selectedVideoRef.current.historyGeneration ?? 0 : historyGenerationsRef.current.get(videoId) ?? 0, updatedAt: now, revision: `${now}-${Math.random()}` }
     const queued = enqueueProgress(playerStorage, sessionKey, queueItem)
     if (!navigator.onLine) {
       setNetworkStatus({ online: false, retrying: false, message: queued ? 'Соединение потеряно. Прогресс сохранён локально.' : 'Не удалось сохранить прогресс: сеть и локальное хранилище недоступны.' })
@@ -222,16 +226,12 @@ export function usePlayback({
       const updated = await saveVideoProgressRequest(videoId, sessionKey, positionSec, durationSec, watchedSec, queueItem)
       acknowledgeProgress(playerStorage, sessionKey, queueItem)
       if (sessionKeyRef.current !== sessionKey) return
-      rememberRecent(watchedSecondsRef.current, videoId, Math.max(watchedSec, updated.watchedSec ?? 0))
+      if ((historyGenerationsRef.current.get(videoId) ?? queueItem.historyGeneration) === (updated.historyGeneration ?? 0))
+        rememberRecent(watchedSecondsRef.current, videoId, Math.max(watchedSec, updated.watchedSec ?? 0))
 
       setVideos((current) => {
-        if (feedModeRef.current === 'continue' && updated.completed) {
-          return current.filter((video) => video.id !== videoId)
-        }
-
-        return current.map((video) =>
-            video.id === videoId ? { ...video, ...updated } : video
-        )
+        const merged = current.map((video) => video.id === videoId ? mergeProgress(video, updated) : video)
+        return feedModeRef.current === 'continue' ? merged.filter(video => video.id !== videoId || !video.completed) : merged
       })
     } catch (err) {
       if (isApiError(err) && shouldRemoveProgress(err.status)) {
@@ -255,6 +255,14 @@ export function usePlayback({
     if (!video || !sessionKeyRef.current) return
     if (collectionId && feedModeRef.current==='collection') {
       void recordCollection(sessionKeyRef.current,collectionId,video.id)
+    }
+    const generation = video.historyGeneration ?? 0
+    if (historyGenerationsRef.current.get(video.id) !== generation) {
+      rememberRecent(historyGenerationsRef.current, video.id, generation)
+      watchedSecondsRef.current.delete(video.id)
+      progressPayloadRef.current.delete(video.id)
+      progressSaveAtRef.current.delete(video.id)
+      playbackSamplesRef.current.delete(video.id)
     }
     if (!watchedSecondsRef.current.has(video.id)) {
       rememberRecent(watchedSecondsRef.current, video.id, video.watchedSec ?? 0)
@@ -381,6 +389,7 @@ export function usePlayback({
 
   function clearSamples() {
     watchedSecondsRef.current.clear()
+    historyGenerationsRef.current.clear()
     playbackSamplesRef.current.clear()
   }
 

@@ -41,6 +41,8 @@ class VideoServiceFailureTest {
 
     private fun playback() = WatchProgressService(
         interactions = mock(),
+        users = mock<UserRepository>().also { whenever(it.lockAccount(user.id)).thenReturn(user) },
+        revisions = mock(),
         impressions = mock(),
         videos = videos,
         views = mock(),
@@ -164,7 +166,7 @@ class VideoServiceFailureTest {
 
     @Test
     fun `client duration cannot override known server duration`() {
-        whenever(videos.findById(1)).thenReturn(Optional.of(Video(id = 1, durationSec = 60)))
+        whenever(videos.lockAllByIdIn(listOf(1L))).thenReturn(listOf(Video(id = 1, durationSec = 60)))
         assertThrows(ValidationException::class.java) {
             playback().saveProgress(1, user, VideoProgressRequest(positionSec = 100, durationSec = 1000))
         }
