@@ -28,6 +28,7 @@ class VideoQueryService(
         val cleanQuery = query.trim().lowercase().replace(Regex("\\s+"), " ")
         val safePage = page.coerceAtLeast(0)
         val safeSize = size.coerceIn(1, 50)
+        require(safePage.toLong() * safeSize <= Int.MAX_VALUE) { "Pagination offset exceeds the JPA limit" }
         val relevance = cleanQuery.isNotEmpty() && sort.equals("relevance", true)
         val filtered = publicSpecification(category, tag).and(searchVisibilityAndRating(user, sort))
         val content = cleanQuery.takeIf { it.isNotEmpty() }?.let { contentSearch.matches(it, strict, metadataOnly) }

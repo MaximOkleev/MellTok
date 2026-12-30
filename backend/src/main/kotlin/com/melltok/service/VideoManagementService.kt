@@ -78,6 +78,7 @@ class VideoManagementService(
     fun adminVideos(status: String?, issue: String?, page: Int, size: Int, user: User): VideoPageDto {
         val safePage = page.coerceAtLeast(0)
         val safeSize = size.coerceIn(1, 100)
+        require(safePage.toLong() * safeSize <= Int.MAX_VALUE) { "Pagination offset exceeds the JPA limit" }
         val spec = adminSpecification(status, issue)
         val result = videos.findAll(spec, PageRequest.of(safePage, safeSize, Sort.by(Sort.Direction.DESC, "createdAt", "id")))
         return VideoPageDto(mapper.toDtos(result.content, user), safePage, safeSize, result.totalElements, result.hasNext())
