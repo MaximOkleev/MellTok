@@ -83,7 +83,7 @@ class VideoFileServiceTest {
                 }
             })
         }
-        Thread(task).start()
+        val writer = Thread(task).apply { start() }
         try {
             assertTrue(acquired.await(5, TimeUnit.SECONDS))
             assertEquals(7L, second.capacity.status().reservedBytes)
@@ -93,6 +93,8 @@ class VideoFileServiceTest {
         } finally {
             release.countDown()
             task.get(10, TimeUnit.SECONDS)
+            writer.join(10_000)
+            assertFalse(writer.isAlive)
         }
         assertEquals(0L, first.capacity.status().reservedBytes)
         assertEquals(7L, first.capacity.status().usedBytes)

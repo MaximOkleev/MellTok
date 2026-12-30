@@ -186,7 +186,7 @@ $run = 'backend/build/perf-' + (Get-Date -Format yyyyMMdd-HHmmss)
 
 ### Плеер
 
-Потребуются Node.js 20+, Chrome, Playwright и FFmpeg с libx264.
+Потребуются Node.js 24+, Chrome, Playwright и FFmpeg с libx264.
 Для двух версий используйте отдельные сборки сайта. Ниже показан запуск текущей
 версии. Зависимости стенда и видео остаются в игнорируемом Git каталоге `build`.
 

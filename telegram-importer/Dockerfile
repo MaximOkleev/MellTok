@@ -1,4 +1,4 @@
-FROM python:3.12-slim
+FROM python:3.12.16-slim
 
 WORKDIR /app
 
@@ -13,7 +13,7 @@ RUN apt-get update \
 
 COPY requirements.txt .
 
-RUN python -m pip install --upgrade pip setuptools wheel \
+RUN python -m pip install --upgrade pip==26.3.1 setuptools wheel \
     --index-url https://pypi.org/simple \
     --timeout 120 \
     --retries 10

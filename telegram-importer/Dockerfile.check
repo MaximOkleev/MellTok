@@ -1,7 +1,11 @@
-FROM python:3.12-slim
-RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ffmpeg clamav clamav-freshclam \
+FROM clamav/clamav:1.4.7-debian
+USER root
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ffmpeg python3 python-is-python3 \
     && rm -rf /var/lib/apt/lists/* \
-    && printf 'DatabaseDirectory /var/lib/clamav\nDatabaseMirror database.clamav.net\nDatabaseOwner clamav\nChecks 12\n' > /etc/clamav/freshclam.conf
+    && printf 'DatabaseDirectory /var/lib/clamav\nDatabaseMirror database.clamav.net\nDatabaseOwner clamav\nChecks 12\n' > /etc/clamav/freshclam.conf \
+    && chmod 755 /var/lib/clamav
 WORKDIR /app
 COPY upload_check.py .
+ENTRYPOINT []
+HEALTHCHECK --interval=15s --timeout=5s --start-period=10s --retries=3 CMD ["python", "-B", "-c", "from pathlib import Path; import sys; sys.exit(0 if all(any((Path('/var/lib/clamav') / (name + suffix)).is_file() for suffix in ('.cvd', '.cld')) for name in ('main', 'daily')) else 1)"]
 CMD ["python", "-B", "upload_check.py"]

@@ -78,6 +78,9 @@ jobs:
       - name: Build web Docker image
         run: docker build -t melltok-web-test .
 
+      - name: Validate monitoring configuration
+        run: docker run --rm --network none -v "$GITHUB_WORKSPACE/ops/prometheus.yml:/etc/prometheus/prometheus.yml:ro" --entrypoint /bin/promtool prom/prometheus:v3.13.7 check config /etc/prometheus/prometheus.yml
+
       - name: Validate reverse proxy configuration
         run: |
           docker run --rm --network none --add-host backend:127.0.0.1 melltok-web-test nginx -t
@@ -87,7 +90,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:16-alpine
+        image: postgres:16.16-alpine
         env:
           POSTGRES_DB: melltok
           POSTGRES_USER: melltok
@@ -111,10 +114,13 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "24"
 
       - name: Make Gradle wrapper executable
         run: chmod +x backend/gradlew
+
+      - name: Run full backend tests on disposable PostgreSQL
+        run: python3 -B scripts/test-postgres.py
 
       - name: Start backend
         working-directory: backend
@@ -148,6 +154,7 @@ jobs:
           OPENAPI_URL: http://localhost:8080/api-docs
         run: |
           npm ci --no-audit --no-fund
+          npm audit --audit-level=high
           npm run check:api-client
 
       - name: Stop backend

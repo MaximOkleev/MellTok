@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import uuid
 
 import requests
 from budget_lab import Lab, ROOT, docker, IMPORTER, MEDIA
@@ -18,11 +19,12 @@ class ScannerBusy(Exception):
 
 
 class Traffic:
-    def __init__(self, lab, writer):
+    def __init__(self, lab, writer, queued_uploads=False):
         self.lab = lab
         self.writer = writer
         self.lock = threading.Lock()
         self.phase = "setup"
+        self.queued_uploads = queued_uploads
         self.users = [dict(username=f"viewer{i}", password=secrets.token_hex(14)) for i in range(5)]
         self.admin = self.session()
 
@@ -99,11 +101,32 @@ class Traffic:
 
     def publish(self, client, number):
         data = self.clip + b"\x00\x00\x00\x0cfree" + number.to_bytes(4, "big")
-        video = self.request(client, "upload", "/api/admin/videos/upload", "POST",
-                             files={"file": (f"synthetic-{number}.mp4", data, "video/mp4")},
-                             data={"caption": f"Stage 39 test {number}"}).json()
-        assert video["status"] == "QUARANTINED" and video["publicationRights"] == "UNKNOWN"
-        vid = video["id"]
+        if self.queued_uploads:
+            path = "/api/admin/videos/upload-queue"
+            ticket = self.request(client, "upload_admit", path, "POST",
+                                  files={"file": (f"synthetic-{number}.mp4", data, "video/mp4")},
+                                  data={"caption": f"Stage 39 test {number}", "requestId": str(uuid.uuid4())})
+            assert ticket.status_code == 202
+            ticket_id = ticket.json()["id"]
+            deadline = time.monotonic() + 300
+            while time.monotonic() < deadline:
+                rows = self.request(client, "upload_poll", path).json()
+                assert rows["enabled"]
+                current = next((item for item in rows["items"] if item["id"] == ticket_id), None)
+                if current and current["status"] == "QUARANTINED":
+                    vid = current["videoId"]
+                    assert vid is not None
+                    break
+                assert current and current["status"] in ("QUEUED", "SCANNING"), current
+                time.sleep(2)
+            else:
+                raise RuntimeError("Queued upload did not reach quarantine")
+        else:
+            video = self.request(client, "upload", "/api/admin/videos/upload", "POST",
+                                 files={"file": (f"synthetic-{number}.mp4", data, "video/mp4")},
+                                 data={"caption": f"Stage 39 test {number}"}).json()
+            assert video["status"] == "QUARANTINED" and video["publicationRights"] == "UNKNOWN"
+            vid = video["id"]
         approved = self.request(client, "approve", f"/api/admin/videos/{vid}/upload-approval", "POST",
                                 json=dict(reviewed=True, acceptWarnings=True, publicationAuthorized=True)).json()
         assert approved["status"] == "ACTIVE"
@@ -127,7 +150,7 @@ class Traffic:
                 except ScannerBusy:
                     retry.append(clip)
             if retry:
-                if uploads != 2 or len(retry) != 1:
+                if self.queued_uploads or uploads != 2 or len(retry) != 1:
                     raise RuntimeError("Unexpected scanner contention")
                 print(self.phase, "SCAN_BUSY, retry once after the other upload", flush=True)
                 self.upload(retry[0])
@@ -200,13 +223,16 @@ def main():
     parser.add_argument("--seconds", type=int, default=64)
     parser.add_argument("--offline", type=int, default=3600)
     parser.add_argument("--repeat", type=int, default=2)
-    parser.add_argument("--uploads", type=int, default=1, choices=[1, 2])
+    parser.add_argument("--uploads", type=int, default=1, choices=range(1, 6))
+    parser.add_argument("--queued-uploads", action="store_true", help="Use the durable manual upload queue instead of the legacy endpoint")
     parser.add_argument("--reserve-host", action="store_true", help="Leave 512 MiB outside container caps")
     parser.add_argument("--quota-check", action="store_true")
     parser.add_argument("--browser-check", action="store_true")
     args = parser.parse_args()
     if not __debug__ or min(args.seconds, args.repeat) < 1 or not args.av_database.is_dir():
         parser.error("Use positive durations, a signature directory and enabled assertions")
+    if args.uploads > 2 and not args.queued_uploads:
+        parser.error("Three to five concurrent uploads require --queued-uploads")
     out = ROOT / "build" / ("budget-" + secrets.token_hex(5))
     out.mkdir(parents=True)
     print(out, flush=True)
@@ -223,7 +249,7 @@ def main():
             with (out / "http.csv").open("w", newline="", buffering=1) as log:
                 writer = csv.writer(log)
                 writer.writerow(["epoch", "phase", "action", "status", "ms", "bytes"])
-                Traffic(lab, writer).run(args)
+                Traffic(lab, writer, args.queued_uploads).run(args)
             lab.finish()
         finally:
             lab.close()

@@ -1,4 +1,4 @@
-FROM gradle:9.3.0-jdk17 AS build
+FROM gradle:9.9.4-jdk17 AS build
 WORKDIR /app
 COPY . .
 # The builder already ships the same version as gradle-wrapper.properties.
