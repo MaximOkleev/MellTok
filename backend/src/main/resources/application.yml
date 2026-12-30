@@ -44,7 +44,8 @@ springdoc:
 
 jwt:
   secret: ${JWT_SECRET:}
-  ttl-seconds: ${JWT_TTL_SECONDS:86400}
+  ttl-seconds: ${JWT_TTL_SECONDS:2592000}
+  admin-ttl-seconds: ${JWT_ADMIN_TTL_SECONDS:86400}
 
 admin:
   username: ${ADMIN_USERNAME:}

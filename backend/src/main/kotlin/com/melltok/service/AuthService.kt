@@ -52,7 +52,8 @@ class AuthService(
     private val adminGuard: AdminGuardRepository,
     private val entityManager: EntityManager,
     @Value("\${jwt.secret}") private val jwtSecret: String,
-    @Value("\${jwt.ttl-seconds:86400}") private val tokenTtlSeconds: Long,
+    @Value("\${jwt.ttl-seconds:2592000}") private val tokenTtlSeconds: Long,
+    @Value("\${jwt.admin-ttl-seconds:86400}") private val adminTokenTtlSeconds: Long,
     @Value("\${admin.username:}") private val adminUsername: String,
     @Value("\${admin.password:}") private val adminPassword: String
 ) {
@@ -69,6 +70,7 @@ class AuthService(
     fun validateConfigurationAndBootstrapAdmin() {
         require(jwtSecret.trim().length >= 32) { "JWT_SECRET must contain at least 32 characters" }
         require(tokenTtlSeconds in 300..2_592_000) { "JWT_TTL_SECONDS must be between 5 minutes and 30 days" }
+        require(adminTokenTtlSeconds in 300..86_400) { "JWT_ADMIN_TTL_SECONDS must be between 5 minutes and 24 hours" }
 
         val username = adminUsername.trim()
         if (username.isBlank() && adminPassword.isBlank()) return
@@ -374,7 +376,8 @@ class AuthService(
 
     private fun makeAuthResponse(user: User): AuthResponse {
         val now = Instant.now()
-        val expiresAt = now.epochSecond + tokenTtlSeconds
+        val ttl = if (user.role == UserRole.ADMIN) adminTokenTtlSeconds else tokenTtlSeconds
+        val expiresAt = now.epochSecond + ttl
         val session = sessions.save(UserSession(
             account = user, device = deviceLabel(), createdAt = now, expiresAt = Instant.ofEpochSecond(expiresAt)
         ))
