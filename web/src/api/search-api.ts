@@ -13,6 +13,7 @@ export type VideoPageDto = {
 }
 
 export type SearchVideosParams = {
+  searchId?: string
   strict?: boolean
   metadataOnly?: boolean
   q?: string
@@ -32,6 +33,10 @@ export function searchVideos(params: SearchVideosParams, options: ApiRequestOpti
     page: String(params.page ?? 0),
     size: String(params.size ?? 20)
   })
+  if ((params.page ?? 0) === 0) {
+    const id = params.searchId ?? globalThis.crypto?.randomUUID?.()
+    if (id) query.set('searchId', id)
+  }
   if (params.strict) query.set('strict','true')
   if (params.metadataOnly) query.set('metadataOnly','true')
   return apiClient.request<VideoPageDto>('GET', `/api/videos/search?${query}`, options)
