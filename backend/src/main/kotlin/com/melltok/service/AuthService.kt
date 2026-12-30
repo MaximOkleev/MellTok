@@ -78,7 +78,7 @@ class AuthService(
             userRepository.save(
                 User(
                     username = username,
-                    passwordHash = passwordEncoder.encode(adminPassword),
+                    passwordHash = checkNotNull(passwordEncoder.encode(adminPassword)),
                     role = UserRole.ADMIN
                 )
             )
@@ -94,7 +94,7 @@ class AuthService(
         val user = userRepository.save(
             User(
                 username = cleanUsername,
-                passwordHash = passwordEncoder.encode(password),
+                passwordHash = checkNotNull(passwordEncoder.encode(password)),
                 role = UserRole.USER
             )
         )
@@ -117,7 +117,7 @@ class AuthService(
             throw UnauthorizedException("Invalid login")
 
         if (!user.passwordHash.startsWith("$2")) {
-            user.passwordHash = passwordEncoder.encode(password)
+            user.passwordHash = checkNotNull(passwordEncoder.encode(password))
             userRepository.save(user)
         }
         return makeAuthResponse(user)
@@ -271,7 +271,7 @@ class AuthService(
         if (!oldMatches) throw ValidationException("Old password is incorrect")
         if (oldPassword == newPassword) throw ValidationException("New password must differ from the old password")
 
-        user.passwordHash = passwordEncoder.encode(newPassword)
+        user.passwordHash = checkNotNull(passwordEncoder.encode(newPassword))
         user.tokenVersion += 1
         sessions.revokeAll(user.id)
         userRepository.save(user)

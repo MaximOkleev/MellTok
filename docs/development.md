@@ -46,7 +46,7 @@ git push -u origin HEAD
 | Добавить локальный поиск CLIP с загрузкой моделей | `python3 scripts/dev.py --ai` |
 | Остановить проект, сохранив тома | `python3 scripts/dev.py down` |
 | Проверить основной стек с временной БД и импортёром из Git-клона | `python3 scripts/verify-images.py --build` |
-| Проверить веб-клиент с Node.js 20 | `cd web && npm ci && npm test && npm run build` |
+| Проверить веб-клиент с Node.js 24 | `cd web && npm ci && npm test && npm run build` |
 | Проверить сервер с JDK 17 | `cd backend && sh gradlew test bootJar` |
 | Запустить весь набор Gradle на временной PostgreSQL с миграциями Flyway | `python3 scripts/test-postgres.py` |
 | Проверить диагностику, фильтры, истечение сеанса и PWA на двух размерах окна | `node scripts/check-browser.cjs` |

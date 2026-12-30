@@ -1,6 +1,6 @@
 package com.melltok.service
 
-import com.fasterxml.jackson.databind.ObjectMapper
+import tools.jackson.databind.ObjectMapper
 import com.melltok.model.*
 import com.melltok.dto.SearchCoverage
 import com.melltok.repository.*
@@ -177,7 +177,7 @@ class SearchIntegrationTest @Autowired constructor(
             }
             if (partial.get()) exchange.responseHeaders.add("X-MellTok-Search-Coverage", "PARTIAL")
             val body = json.readTree(exchange.requestBody)
-            val valid = exchange.requestMethod == "POST" && body["query"]?.textValue() == "закат над морем" &&
+            val valid = exchange.requestMethod == "POST" && body["query"]?.stringValue() == "закат над морем" &&
                 body["includeMoments"]?.booleanValue() == true && exchange.requestHeaders.getFirst("X-Import-Token") == "local-test"
             val hits = if (body.path("strict").asBoolean()) "[]".toByteArray() else """[
                 {"name":"hidden.mp4","atSec":1.2,"source":"frame"},

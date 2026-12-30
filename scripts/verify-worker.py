@@ -48,7 +48,7 @@ def verify(root, backend, importer):
 
     try:
         db = start("--network", "none", "--tmpfs", "/var/lib/postgresql/data",
-                   "-e", "POSTGRES_PASSWORD", "postgres:16-alpine")
+                   "-e", "POSTGRES_PASSWORD", "postgres:16.16-alpine")
         net = ["--network", "container:" + db]
         wait(lambda: "accepting connections" in docker("exec", db, "sh", "-c",
                                                       "pg_isready -h 127.0.0.1 -U postgres || true"))

@@ -347,7 +347,7 @@ def temporary_postgres(*, password=None):
     # No ports, host files or access to the project network. No production credentials.
     name = "melltok-restore-" + secrets.token_hex(8)
     docker("run", "--pull=never", "--rm", "-d", "--network", "none", "--name", name,
-           "-e", "POSTGRES_DB=melltok", "-e", "POSTGRES_PASSWORD", "postgres:16-alpine",
+           "-e", "POSTGRES_DB=melltok", "-e", "POSTGRES_PASSWORD", "postgres:16.16-alpine",
            env={**os.environ, "POSTGRES_PASSWORD": password or secrets.token_hex(32)}, stdout=subprocess.DEVNULL)
     try:
         for _ in range(90):

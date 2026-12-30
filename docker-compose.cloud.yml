@@ -7,7 +7,7 @@ x-secure: &secure
 services:
   postgres:
     <<: *secure
-    image: postgres:16-alpine
+    image: postgres:16.16-alpine
     networks: [database]
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-melltok}
@@ -159,7 +159,7 @@ services:
   prometheus:
     <<: *secure
     profiles: [monitoring]
-    image: prom/prometheus:v2.55.1
+    image: prom/prometheus:v3.13.7
     networks: [monitoring]
     command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=7d"]
     volumes:
@@ -170,7 +170,7 @@ services:
   grafana:
     <<: *secure
     profiles: [monitoring]
-    image: grafana/grafana:11.3.1
+    image: grafana/grafana:12.4.17
     networks: [monitoring]
     depends_on: [prometheus]
     environment:

@@ -76,7 +76,7 @@ class ManualUploadQueue(
             if (videos.findByFileHash(digest) != null ||
                 db.queryForObject("select exists(select 1 from manual_uploads where $active and digest=?)",
                     Boolean::class.java, digest) == true) throw ConflictException("Duplicate upload")
-            val sizes = db.queryForList("select size_bytes from manual_uploads where $active", Long::class.java)
+            val sizes = db.queryForList("select size_bytes from manual_uploads where $active", Long::class.java).map { checkNotNull(it) }
             if (sizes.size >= 10 || sizes.sum() + file.size > 2147483648L) throw UploadRejected("QUEUE_FULL")
             files.capacity.status().requireSpace(file.size + maxOf(file.size, sizes.maxOrNull() ?: 0L))
             files.capacity.store(file.size, { file.inputStream }, path)
