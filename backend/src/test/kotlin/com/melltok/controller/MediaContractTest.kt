@@ -11,6 +11,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.get
 import org.springframework.test.web.servlet.post
+import org.springframework.test.web.servlet.head
 import org.springframework.transaction.annotation.Transactional
 import tools.jackson.databind.ObjectMapper
 import java.nio.file.Files
@@ -87,6 +88,17 @@ class MediaContractTest @Autowired constructor(
                 header { string("Content-Range","bytes 2-5/10") }
                 header { string("Accept-Ranges","bytes") }
                 content { bytes("2345".toByteArray()) }
+            }
+            mvc.head(url).andExpect {
+                status { isOk() }
+                header { string("Content-Length","10") }
+                content { bytes(byteArrayOf()) }
+            }
+            mvc.head(url) { header("Range", "bytes=2-5") }.andExpect {
+                status { isOk() }
+                header { string("Content-Length","10") }
+                header { doesNotExist("Content-Range") }
+                content { bytes(byteArrayOf()) }
             }
             mvc.get(url) { header("Range","bytes=20-30") }.andExpect {
                 status { isEqualTo(416) }

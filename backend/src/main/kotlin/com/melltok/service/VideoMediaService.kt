@@ -4,7 +4,6 @@ import com.melltok.dto.*
 import com.melltok.model.*
 import com.melltok.repository.*
 import org.springframework.stereotype.Service
-import java.nio.file.Path
 
 @Service
 class VideoMediaService(
@@ -14,27 +13,27 @@ class VideoMediaService(
 ) {
     fun getAdminVideoById(videoId: Long, user: User): VideoDto = mapper.toDto(videos.requireAdminMedia(videoId), user)
 
-    fun file(videoId: Long): Path = files.resolveCatalog(videos.requirePublicMedia(videoId))
+    fun file(videoId: Long): MediaRead = files.openCatalog(videos.requirePublicMedia(videoId))
 
-    fun preview(videoId: Long): Path {
+    fun preview(videoId: Long): ByteArray {
         val video = videos.requirePublicMedia(videoId)
-        return files.resolveCatalogImage(video, video.previewFileName)
+        return files.readCatalogImage(video, video.previewFileName)
     }
 
-    fun thumbnailSheet(videoId: Long): Path {
+    fun thumbnailSheet(videoId: Long): ByteArray {
         val video = videos.requirePublicMedia(videoId)
-        return files.resolveCatalogImage(video, video.thumbnailSheetFileName)
+        return files.readCatalogImage(video, video.thumbnailSheetFileName)
     }
 
-    fun adminFile(videoId: Long): Path = files.resolveCatalog(videos.requireAdminMedia(videoId))
+    fun adminFile(videoId: Long): MediaRead = files.openCatalog(videos.requireAdminMedia(videoId))
 
-    fun adminPreview(videoId: Long): Path {
+    fun adminPreview(videoId: Long): ByteArray {
         val video = videos.requireAdminMedia(videoId)
-        return files.resolveCatalogImage(video, video.previewFileName)
+        return files.readCatalogImage(video, video.previewFileName)
     }
 
-    fun adminThumbnailSheet(videoId: Long): Path {
+    fun adminThumbnailSheet(videoId: Long): ByteArray {
         val video = videos.requireAdminMedia(videoId)
-        return files.resolveCatalogImage(video, video.thumbnailSheetFileName)
+        return files.readCatalogImage(video, video.thumbnailSheetFileName)
     }
 }

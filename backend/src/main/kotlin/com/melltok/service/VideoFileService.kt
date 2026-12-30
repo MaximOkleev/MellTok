@@ -38,6 +38,13 @@ class VideoFileService(
     private val guard = CatalogMediaGuard(this)
     private val journalMapper = jacksonObjectMapper()
 
+    fun openCatalog(video: Video): MediaRead = guard.open(video, verifyMediaIntegrity)
+
+    fun readCatalogImage(video: Video, name: String?): ByteArray {
+        if (verifyMediaIntegrity) guard.original(video)
+        return guard.snapshot(resolveExisting(name ?: throw NotFoundException("Image not found")), verifyMediaIntegrity)
+    }
+
     fun resolveCatalog(video: Video): Path =
         if (verifyMediaIntegrity) guard.original(video) else resolveExisting(video.storedFileName)
 
