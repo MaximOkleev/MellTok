@@ -20,6 +20,12 @@ class WorkerController(
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
 
+    @ExceptionHandler(InvalidWorkerMedia::class)
+    fun invalidMedia() {
+        response.status = 409
+        response.setHeader("X-Worker-Error", "MEDIA_INVALID")
+    }
+
     private fun worker(): String {
         response.setHeader("Cache-Control", "no-store")
         return protocol.authenticate(request)

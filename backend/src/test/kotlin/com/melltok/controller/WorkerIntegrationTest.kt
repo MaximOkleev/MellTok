@@ -59,12 +59,14 @@ class WorkerIntegrationTest @Autowired constructor(
         Files.deleteIfExists(registry)
     }
 
-    private fun call(path: String, body: String = "{}", expected: Int = 200, header: String? = auth, public: Boolean = false): ByteArray {
+    private fun call(path: String, body: String = "{}", expected: Int = 200, header: String? = auth,
+                     public: Boolean = false, mediaError: Boolean = false): ByteArray {
         val req = post("/internal/worker/v1/$path").contentType("application/json").content(body)
         if (header != null) req.header("Authorization", header)
         if (public) req.header("X-MellTok-Public", "1")
         val response = mvc.perform(req).andReturn().response
         assertEquals(expected, response.status, path)
+        assertEquals(if (mediaError) "MEDIA_INVALID" else null, response.getHeader("X-Worker-Error"))
         return response.contentAsByteArray
     }
 
@@ -131,6 +133,26 @@ class WorkerIntegrationTest @Autowired constructor(
     }
 
     @Test
+    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named = "MELLTOK_DISPOSABLE_POSTGRES", matches = "true")
+    fun competingWorkersHaveOnlyOneLease() {
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(2)
+        val barrier = java.util.concurrent.CyclicBarrier(2)
+        try {
+            val attempts = listOf(auth, "Worker $other.$key").map { identity ->
+                pool.submit<Int> {
+                    barrier.await(10, java.util.concurrent.TimeUnit.SECONDS)
+                    mvc.perform(post("/internal/worker/v1/claim").contentType("application/json")
+                        .header("Authorization", identity).content("{}")).andReturn().response.status
+                }
+            }
+            assertEquals(listOf(200, 204), attempts.map { it.get(15, java.util.concurrent.TimeUnit.SECONDS) }.sorted())
+            assertEquals(1, jobs.findById(job).get().attempts)
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
     fun bindingAndExpiry() {
         val ticket = claim()
         assertEquals(ticket, claim())
@@ -163,8 +185,8 @@ class WorkerIntegrationTest @Autowired constructor(
             dto.replace("\"ticket\"", "\"previewFileName\":\"test\",\"ticket\""),
             dto.replace("\"attempt\"", "\"attempt\":1,\"attempt\""))) call("complete", invalid, 400)
         Files.write(file, ByteArray(data.size))
-        call("download", ticket, 409)
-        call("complete", dto, 409)
+        call("download", ticket, 409, mediaError = true)
+        call("complete", dto, 409, mediaError = true)
         Files.write(file, data)
         repeat(2) { assertArrayEquals(data, call("download", ticket)) }
         assertEquals("APPLIED", json.readTree(call("complete", dto))["status"].asText())

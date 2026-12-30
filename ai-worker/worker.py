@@ -9,13 +9,14 @@ import signal
 import subprocess
 import sys
 import threading
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / folder) for folder in ("ai-worker", "docs", "telegram-importer")]
 
 from local_model import Ollama
 from runtime_limits import execution_slot, limit_windows
-from transport import Client, Offline, PAUSED, SKIPPED, WorkerError, validate
+from transport import Client, InvalidMedia, Lost, Offline, PAUSED, SKIPPED, WorkerError, validate
 
 
 class Lease:
@@ -49,10 +50,10 @@ class Lease:
         self.check()
 
 
-def process(client, model, job, path):
+def process(client, model, job, path, *, anonymous=False, volume=None):
     validate(job)
     ticket = job["ticket"]
-    if shutil.disk_usage(path.parent).free < job["sizeBytes"] + 256 * 1024**2:
+    if shutil.disk_usage(volume or path.parent).free < job["sizeBytes"] + 256 * 1024**2:
         raise WorkerError("Недостаточно места для временного видео")
     try:
         with Lease(client, job) as lease:
@@ -68,14 +69,32 @@ def process(client, model, job, path):
         if receipt.get("status") not in ("APPLIED", "ALREADY_APPLIED"):
             raise WorkerError("Сервер не подтвердил результат")
         print("Результат:", payload.get("result") or payload["error"], flush=True)
-        return operation
+        return "invalid" if payload.get("error") == "MEDIA_INVALID" else operation
     finally:
-        path.unlink(missing_ok=True)
+        if not anonymous:
+            path.unlink(missing_ok=True)
+
+
+def attempt(client, model, job, directory):
+    with tempfile.TemporaryDirectory(prefix="attempt-", dir=directory) as work:
+        try:
+            # On Linux the kernel also releases the bytes after SIGKILL.
+            if sys.platform == "linux" and Path("/proc/self/fd").is_dir():
+                with tempfile.TemporaryFile() as temporary:
+                    path = Path(f"/proc/{os.getpid()}/fd/{temporary.fileno()}")
+                    return process(client, model, job, path, anonymous=True, volume=tempfile.gettempdir())
+            return process(client, model, job, Path(work) / "current.part")
+        except InvalidMedia as error:
+            ticket = job["ticket"]
+            validate(client.send("status", ticket), job)
+            receipt = client.send("fail", {"ticket": ticket, "error": "MEDIA_INVALID"})
+            if receipt.get("status") not in ("APPLIED", "ALREADY_APPLIED"):
+                raise WorkerError("Сервер не подтвердил ошибку видео")
+            print(error, flush=True)
+            return "invalid"
 
 
 def drain(client, model, directory, stopping):
-    path = directory / "current.part"
-    path.unlink(missing_ok=True)
     failed = False
     while not stopping.is_set() and not (directory / "stop").exists():
         job = client.send("claim", {})
@@ -90,7 +109,15 @@ def drain(client, model, directory, stopping):
             print("Сервер пропустил недоступное видео")
             continue
         print("Получено видео", flush=True)
-        if process(client, model, job, path) == "fail":
+        try:
+            outcome = attempt(client, model, job, directory)
+        except Lost as error:
+            print(error, flush=True)
+            failed = True
+            continue
+        if outcome == "invalid":
+            failed = True
+        if outcome == "fail":
             failed = True
             # A stopped Ollama instance must not exhaust retries for the rest of the queue.
             if not model.health()["available"]:
@@ -135,7 +162,6 @@ def main():
     limit_windows()
     with execution_slot(directory):
         stop.unlink(missing_ok=True)
-        (directory / "current.part").unlink(missing_ok=True)
         stopping = threading.Event()
         signal.signal(signal.SIGINT, lambda *_: stopping.set())
         client, model = configure(args.config)
