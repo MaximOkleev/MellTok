@@ -7,14 +7,20 @@ x-budget-logs: &budget-logs
     max-size: "10m"
     max-file: "3"
 
+# This profile is a fixed budget. Local .env defaults must never disable either guard.
+x-budget-storage: &budget-storage
+  MAX_STORAGE_BYTES: "31746388992"
+  MIN_FREE_STORAGE_BYTES: "5368709120"
+
 services:
+  telegram-importer:
+    environment: *budget-storage
   backend:
     cpus: 0.90
     mem_limit: 1024m
     memswap_limit: 1024m
     environment:
-      MAX_STORAGE_BYTES: ${MAX_STORAGE_BYTES:-31746388992}
-      MIN_FREE_STORAGE_BYTES: ${MIN_FREE_STORAGE_BYTES:-5368709120}
+      <<: *budget-storage
       SEARCH_VISION_MODE: "metadata"
     logging: *budget-logs
   postgres:

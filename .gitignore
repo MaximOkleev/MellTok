@@ -1,6 +1,7 @@
 .env
 .env.*
 !.env.example
+!/.env.cloud.example
 !**/.env.example
 
 # Local secrets and credentials
