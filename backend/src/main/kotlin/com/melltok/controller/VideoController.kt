@@ -188,13 +188,15 @@ class VideoController(
 
     @Operation(summary = "Поставить или убрать лайк", operationId = "likeVideo")
     @PostMapping("/{id}/like")
-    fun like(@PathVariable id: Long, @RequestHeader("Authorization", required = false) authorization: String?): VideoDto =
-        videoInteraction.like(id, authService.requireUser(authorization))
+    fun like(@PathVariable id: Long, @RequestHeader("Authorization", required = false) authorization: String?,
+             @RequestParam(required = false) active: Boolean?, @RequestParam(required = false) eventAtMs: Long?): VideoDto =
+        videoInteraction.like(id, authService.requireUser(authorization), active, eventAtMs)
 
     @Operation(summary = "Добавить или убрать видео из избранного", operationId = "addVideoToFavorites")
     @PostMapping("/{id}/favorite")
-    fun favorite(@PathVariable id: Long, @RequestHeader("Authorization", required = false) authorization: String?): VideoDto =
-        videoInteraction.favorite(id, authService.requireUser(authorization))
+    fun favorite(@PathVariable id: Long, @RequestHeader("Authorization", required = false) authorization: String?,
+                 @RequestParam(required = false) active: Boolean?, @RequestParam(required = false) eventAtMs: Long?): VideoDto =
+        videoInteraction.favorite(id, authService.requireUser(authorization), active, eventAtMs)
 
     @Operation(summary = "Отметить видео как неинтересное", operationId = "markVideoNotInterested")
     @PostMapping("/{id}/not-interested")
@@ -208,8 +210,9 @@ class VideoController(
 
     @Operation(summary = "Удалить видео из истории просмотров", operationId = "removeVideoFromHistory", tags = ["Watch progress"])
     @DeleteMapping("/{id}/history")
-    fun removeFromHistory(@PathVariable id: Long, @RequestHeader("Authorization", required = false) authorization: String?): Map<String, Any> =
-        watchProgress.removeFromHistory(id, authService.requireUser(authorization))
+    fun removeFromHistory(@PathVariable id: Long, @RequestHeader("Authorization", required = false) authorization: String?,
+                          @RequestParam(required = false) historyGeneration: Long?): Map<String, Any> =
+        watchProgress.removeFromHistory(id, authService.requireUser(authorization), historyGeneration)
 
     @Operation(summary = "Пожаловаться на видео", operationId = "createReport", tags = ["Reports"])
     @PostMapping("/{id}/report")

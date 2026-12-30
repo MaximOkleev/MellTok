@@ -29,6 +29,17 @@ class CutoverTests(unittest.TestCase):
             with self.subTest(table=name), self.assertRaises(ValueError):
                 gate.compare(self.src, dict(self.dst, tables={**self.dst["tables"], name: "1|"+"c"*64}))
 
+    def test_v31_inventory_includes_history_and_page_markers(self):
+        tables = {name: "1|"+"b"*64 for name in gate.tables_for("31")}
+        source = dict(self.src, schema="31", tables=tables)
+        target = dict(self.dst, schema="31", tables=dict(tables))
+        gate.compare(source, target)
+        for missing in ("video_user_revisions", "recommendation_pages"):
+            incomplete = dict(target["tables"])
+            incomplete.pop(missing)
+            with self.assertRaises(ValueError):
+                gate.compare(source, dict(target, tables=incomplete))
+
     def test_invalid_destination(self):
         for key, value in (("schema", "29"), ("archive", "c"*64), ("target", "old"), ("sessions", 1)):
             with self.subTest(key=key), self.assertRaises(ValueError):

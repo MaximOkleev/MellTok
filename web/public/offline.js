@@ -90,11 +90,12 @@ player.ontimeupdate = () => {
   const position = Math.floor(player.currentTime)
   if (!row || !position || row.position === position) return
   row.position = position
+  row.positionAt = Date.now()
   const tx = db.transaction('titles', 'readwrite')
   const titles = tx.objectStore('titles')
   const req = titles.get(row.id)
   req.onsuccess = () => {
-    if (req.result?.saved === row.saved) titles.put({...req.result, position}, row.id)
+    if (req.result?.saved === row.saved) titles.put({...req.result, position, positionAt: row.positionAt}, row.id)
   }
   tx.onabort = () => { statusText.textContent = 'Не удалось сохранить позицию' }
 }
@@ -118,8 +119,9 @@ get('sync').onclick = async () => {
     if (playing !== row || !confirm('Передать позицию ' + row.position + ' с в аккаунт ' + user.username + '? Если вы уже посмотрели дальше, позиция в аккаунте сохранится.')) return
     const response = await fetch('/api/videos/' + row.id + '/progress', {
       method:'POST', redirect:'error', headers:{'Content-Type':'application/json','X-MellTok-Request':'1','X-MellTok-User':String(user.id)},
-      body:JSON.stringify({positionSec:row.position,offlineResume:true})
+      body:JSON.stringify({positionSec:row.position,offlineResume:true,historyGeneration:row.historyGeneration ?? 0,eventAtMs:row.positionAt ?? row.saved})
     })
+    if (response.status === 409) { statusText.textContent = 'История изменилась. Откройте видео онлайн заново.'; return }
     if (!response.ok) throw Error()
     statusText.textContent = 'Позиция передана'
   } catch { statusText.textContent = 'Позиция осталась на устройстве. Повторите при подключении.' }
@@ -277,6 +279,12 @@ async function download(title) {
       return
     }
     const owner = persist ? (await account())?.id : undefined
+    let historyGeneration = 0
+    if (owner) {
+      const current = await fetch('/api/videos/' + id, {cache:'no-store', redirect:'error', signal})
+      if (!current.ok) throw Error()
+      historyGeneration = (await current.json()).historyGeneration ?? 0
+    }
     const previous = persist && tag && await transaction(['titles'],'readonly', store => store('titles').get(id))
     if (previous?.partial && previous.owner !== owner) {
       statusText.textContent = 'Загрузку начал другой пользователь. Войдите в исходный аккаунт или удалите незавершённую копию.'
@@ -299,7 +307,7 @@ async function download(title) {
       if (part.size !== end + 1 - file.size || signal.aborted) throw Error()
       file = new Blob([file,part], {type})
       get('meter').value = file.size
-      if (persist && (!shrink || file.size < total)) await checkpoint(file, {id,title,owner,tag,total,size:file.size,compact:shrink,
+      if (persist && (!shrink || file.size < total)) await checkpoint(file, {id,title,owner,historyGeneration,tag,total,size:file.size,compact:shrink,
         saved:Date.now(),partial:file.size < total}, signal)
     }
     if (shrink && !signal.aborted) {
@@ -309,7 +317,7 @@ async function download(title) {
         statusText.textContent = signal.aborted ? 'Загрузка остановлена' : 'Не удалось сжать видео. Снимите отметку сжатия и сохраните оригинал.'
         return
       }
-      if (persist && !signal.aborted) await checkpoint(file,{id,title,owner,tag,total:file.size,size:file.size,
+      if (persist && !signal.aborted) await checkpoint(file,{id,title,owner,historyGeneration,tag,total:file.size,size:file.size,
         saved:Date.now(),compressed:file.size<total,partial:false},signal)
     }
     if (signal.aborted) return

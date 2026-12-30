@@ -19,6 +19,8 @@ import java.util.concurrent.TimeUnit
 @Service
 class VideoRecommendationService(
     private val videos: VideoRepository,
+    private val users: UserRepository,
+    private val pages: RecommendationPageRepository,
     private val hidden: HiddenVideoRepository,
     private val likes: VideoLikeRepository,
     private val progress: VideoProgressRepository,
@@ -41,29 +43,31 @@ class VideoRecommendationService(
     @Transactional
     fun recommendationPage(user: User, sessionId: UUID?, page: Int): RecommendationPageDto {
         if (page < 0 || (sessionId == null) != (page == 0)) throw ValidationException("Invalid recommendation cursor")
+        val viewer = users.lockViewer(user)
         val session = sessionId ?: UUID.randomUUID()
         val limit = 20
-        if (page > 0) {
-            // A response may be lost after commit. Replaying a page must not consume the next one.
-            val issued = deliveries.findByUserIdAndSessionIdAndPageNumberOrderById(user.id, session, page)
-            if (issued.isNotEmpty()) {
-                val reasons = issued.associate { it.videoId to it.reason }
-                val items = orderedUserVideos(issued.map { it.videoId }, limit, user).withReasons(reasons)
-                return RecommendationPageDto(items, session, page, issued.first().hasMore)
-            }
+        val existing = pages.findByUserIdAndSessionIdAndPageNumber(viewer.id, session, page)
+        val issued = deliveries.findByUserIdAndSessionIdAndPageNumberOrderById(viewer.id, session, page)
+        if (existing != null || issued.isNotEmpty()) {
+            val reasons = issued.associate { it.videoId to it.reason }
+            val items = if (issued.isEmpty()) emptyList() else orderedUserVideos(issued.map { it.videoId }, limit, viewer).withReasons(reasons)
+            return RecommendationPageDto(items, session, page, existing?.hasMore ?: issued.first().hasMore)
         }
-        val (selected, more, signals, reasons) = rankRecommendations(user, limit, session, emptySet())
+        val (selected, more, signals, reasons) = rankRecommendations(viewer, limit, session, emptySet())
         deliveries.saveAll(selected.map { RecommendationDelivery(
-            userId = user.id, sessionId = session, pageNumber = page, videoId = requireNotNull(it.id), hasMore = more,
+            userId = viewer.id, sessionId = session, pageNumber = page, videoId = requireNotNull(it.id), hasMore = more,
             reason = reasons.getValue(requireNotNull(it.id))
         ) })
-        return RecommendationPageDto(mapper.toDtos(selected, user, signals).withReasons(reasons), session, page, more)
+        pages.save(RecommendationPage(userId = viewer.id, sessionId = session, pageNumber = page, hasMore = more))
+        return RecommendationPageDto(mapper.toDtos(selected, viewer, signals).withReasons(reasons), session, page, more)
     }
 
     @Scheduled(fixedDelay = 3_600_000)
     @Transactional
     fun expireRecommendationDeliveries() {
-        deliveries.expire(Instant.now().minus(1, ChronoUnit.DAYS))
+        val cutoff = Instant.now().minus(1, ChronoUnit.DAYS)
+        deliveries.expire(cutoff)
+        pages.expire(cutoff)
     }
 
     private data class RankedPage(

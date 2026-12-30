@@ -329,7 +329,7 @@ class VideoManagementService(
     @Transactional
     fun deleteVideos(videoIds: List<Long>, actor: Long? = null): Int {
         var deleted = 0
-        videoIds.distinct().take(100).forEach { id ->
+        videoIds.distinct().take(100).sorted().forEach { id ->
             if (videos.existsById(id)) {
                 deleteVideo(id, actor)
                 deleted++

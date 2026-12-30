@@ -49,6 +49,8 @@ data class VideoDto(
     val favoriteByMe: Boolean = false,
     @field:Schema(description = "Последняя сохранённая позиция просмотра в секундах", nullable = true, example = "12")
     val progressSec: Int? = null,
+    val historyGeneration: Long = 0,
+    val progressEventAtMs: Long? = null,
     @field:Schema(description = "Последний сохранённый прогресс в процентах", nullable = true, example = "40")
     val progressPercent: Int? = null,
     @field:Schema(description = "Максимальная достигнутая позиция просмотра в секундах", nullable = true, example = "18")
@@ -175,7 +177,9 @@ data class VideoProgressRequest(
     val impressionId: java.util.UUID? = null,
     val impressionSurface: String? = null,
     val impressionSession: java.util.UUID? = null,
-    val offlineResume: Boolean = false
+    val offlineResume: Boolean = false,
+    @field:Min(0) val historyGeneration: Long? = null,
+    @field:Min(1) val eventAtMs: Long? = null
 )
 
 @Schema(description = "Запрос создания жалобы на видео")
