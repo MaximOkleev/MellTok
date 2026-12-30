@@ -7,6 +7,7 @@ import argparse
 from contextlib import contextmanager, closing
 from datetime import datetime, timezone
 import hashlib
+import inspect
 import json
 import os
 from pathlib import Path
@@ -216,7 +217,7 @@ class Project:
             require(output("inspect", "-f", "{{.State.Running}}", cid) == "true", "Writer did not start")
 
     @contextmanager
-    def paused(self, state):
+    def paused(self, state, *, repair_import=False):
         # Exclude active import first; backend drains on graceful stop. A racing
         # import can still make the frozen journal busy: payload then fails closed.
         active = []
@@ -226,10 +227,12 @@ class Project:
             cid = self.cid(service, optional=True, running=True)
             if cid:
                 if service == "telegram-importer":
-                    code = ("import os,sqlite3,pathlib; p=pathlib.Path(os.environ['DATA_DIR'])/'import_state.sqlite3'; "
-                            "c=sqlite3.connect(p.resolve().as_uri()+'?mode=ro',uri=True); "
-                            "assert not c.execute('SELECT 1 FROM import_lock WHERE locked=1').fetchone(); "
-                            "assert not c.execute(\"SELECT 1 FROM import_jobs WHERE status IN ('DOWNLOADING','PROCESSING')\").fetchone()")
+                    code = ("import os,sqlite3,pathlib,time\n" + inspect.getsource(r.import_lock_state) +
+                            "\np=pathlib.Path(os.environ['DATA_DIR'])/'import_state.sqlite3'\n"
+                            "c=sqlite3.connect(p.resolve().as_uri()+'?mode=ro',uri=True)\n"
+                            + ("assert import_lock_state(c) != 'active'\n" if repair_import else
+                               "assert import_lock_state(c) == 'idle'\n"
+                               "assert not c.execute(\"SELECT 1 FROM import_jobs WHERE status IN ('DOWNLOADING','PROCESSING')\").fetchone()\n"))
                     docker("exec", cid, "python", "-B", "-c", code, stdout=subprocess.DEVNULL)
                 active.append((service, cid))
         require(any(s == "backend" for s, _ in active), "Backend must be running before backup")
@@ -294,18 +297,19 @@ def empty_state(path):
 def payload(source, folder, *, reserve=5*GIB):
     meta = json.loads((folder / "source.json").read_text(encoding="utf8"))
     videos, pending = meta["videos"], meta["pending"]
+    deletions = r.metadata_deletions(meta)
     state = folder / r.STATE.name
     original = source / r.STATE
     if original.is_file():
         require(not original.is_symlink(), "Unsafe import journal")
-        with closing(r.readonly(original)) as db, closing(sqlite3.connect(state)) as dest:
+        with r.stable_readonly(original) as db, closing(sqlite3.connect(state)) as dest:
             db.backup(dest)
             dest.execute("PRAGMA journal_mode=DELETE")
     else:
-        require(not any(v["message"] is not None for v in videos), "Missing Telegram journal")
+        require(not deletions and not any(v["message"] is not None for v in videos), "Missing Telegram journal")
         empty_state(state)
     media = source / r.MEDIA
-    ready = r.check_state(state, videos, media)
+    ready = r.check_state(state, videos, media, deletions=deletions)
     files = r.check_media(source, videos)
     files.update(pending_files(media, pending, files))
     size = sum(p.stat().st_size for p in files) + state.stat().st_size
@@ -507,18 +511,20 @@ def backup(project, state, root, archives, gpg, home, recipient, *, retention=14
                     schema = project.query(r.SCHEMA)
                     videos = rows(project.query(r.CATALOG))
                     pending = rows(project.query(PENDING))
+                    deletions = r.deletion_receipts(project.query,schema)
                     required = int(project.query("select pg_database_size(current_database())"))
                     require(shutil.disk_usage(folder).free > required + 5*GIB, "Insufficient dump space")
                     with (folder/r.DUMP).open("xb") as out:
                         project.pg("pg_dump -Fc --no-acl --no-owner --exclude-table-data=public.user_sessions", stdout=out)
-                    atomic_json(folder/"source.json",dict(schema=schema,videos=videos,pending=pending,project=project.name))
+                    atomic_json(folder/"source.json",dict(schema=schema,videos=videos,pending=pending,project=project.name,deletions=deletions))
                     mounts = [("volume",media,"/source/storage/videos",True),("bind",folder,"/output",False)]
                     if importer:
                         mounts.append(("volume",importer,"/source/telegram-importer/data",True))
                     project.helper_run(["payload"],mounts)
                     project.check_no_writers(media,importer)
                     require(project.query(r.SCHEMA)==schema and rows(project.query(r.CATALOG))==videos
-                            and rows(project.query(PENDING))==pending, "Catalog changed while writers were paused")
+                            and rows(project.query(PENDING))==pending
+                            and r.deletion_receipts(project.query,schema)==deletions, "Catalog changed while writers were paused")
                 exact_snapshot(folder)
                 encrypt_snapshot(folder,archives/(name+".gpg"),gpg,home,recipient)
                 target = root/name
@@ -545,7 +551,9 @@ def restore_verify(folder, *, test_user=False):
             pending = rows(r.query(PENDING,database))
             files = r.check_media(target,videos)
             files.update(pending_files(target/r.MEDIA,pending,files))
-            ready = r.check_state(target/r.STATE,videos,target/r.MEDIA)
+            schema = r.query(r.SCHEMA,database)
+            deletions = r.deletion_receipts(lambda sql: r.query(sql,database),schema)
+            ready = r.check_state(target/r.STATE,videos,target/r.MEDIA,deletions=deletions)
             actual = {p for p in (target/r.MEDIA).iterdir() if p.is_file()} if (target/r.MEDIA).exists() else set()
             require(actual == files,"Unexpected recovered media")
             manifest = json.loads((folder/"manifest.json").read_text(encoding="utf8"))

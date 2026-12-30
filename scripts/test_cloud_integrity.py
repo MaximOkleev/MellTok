@@ -104,6 +104,98 @@ class IntegrityTests(unittest.TestCase):
             self.assertEqual(("READY",),db.execute("select status from import_jobs").fetchone())
             self.assertEqual((101,v["name"]),db.execute("select message_id,file_name from imported_messages").fetchone())
 
+    def test_expired_lease_receipt_recovery_is_atomic_and_idempotent(self):
+        v=self.record()
+        b.empty_state(self.state)
+        with closing(sqlite3.connect(self.state)) as db:
+            db.executescript("ALTER TABLE import_lock ADD COLUMN owner_token TEXT;"
+                             "ALTER TABLE import_lock ADD COLUMN expires_at REAL;"
+                             "UPDATE import_lock SET locked=1,locked_at=1,owner_token='dead',expires_at=2")
+            db.execute("insert into import_jobs(message_id,status,file_name,file_hash,size_bytes) values(101,'PROCESSING',?,?,?)",
+                       (v["name"],v["hash"],v["size"]))
+            db.commit()
+        self.assertEqual(1,self.audit(v)["issues"]["expired_import_lock"])
+        first=self.audit(v,True)
+        self.assertEqual(1,first["receipts_repaired"])
+        self.assertEqual({},first["issues"])
+        self.assertEqual(0,self.audit(v,True)["receipts_repaired"])
+        self.assertEqual(1,r.check_state(self.state,[v],self.media))
+        with closing(sqlite3.connect(self.state)) as db:
+            self.assertEqual((0,None,None,None),db.execute("select locked,locked_at,owner_token,expires_at from import_lock").fetchone())
+
+    def test_live_lease_is_never_repaired(self):
+        import time
+        v=self.record()
+        b.empty_state(self.state)
+        with closing(sqlite3.connect(self.state)) as db:
+            db.executescript("ALTER TABLE import_lock ADD COLUMN owner_token TEXT;"
+                             "ALTER TABLE import_lock ADD COLUMN expires_at REAL;")
+            db.execute("update import_lock set locked=1,locked_at=?,owner_token='live',expires_at=?",(time.time(),time.time()+90))
+            db.execute("insert into import_jobs(message_id,status,file_name,file_hash,size_bytes) values(101,'PROCESSING',?,?,?)",
+                       (v["name"],v["hash"],v["size"]))
+            db.commit()
+        self.assertEqual(1,self.audit(v)["issues"]["import_lock_present"])
+        with self.assertRaisesRegex(ValueError,"Live import"):
+            self.audit(v,True)
+        with closing(sqlite3.connect(self.state)) as db:
+            self.assertEqual((1,"live"),db.execute("select locked,owner_token from import_lock").fetchone())
+            self.assertEqual(("PROCESSING",),db.execute("select status from import_jobs").fetchone())
+
+    def test_expired_lease_with_unverified_receipt_is_not_cleared(self):
+        v=self.record()
+        b.empty_state(self.state)
+        with closing(sqlite3.connect(self.state)) as db:
+            db.execute("update import_lock set locked=1,locked_at=1")
+            db.execute("insert into import_jobs(message_id,status,file_name,file_hash,size_bytes) values(101,'PROCESSING',?,?,?)",
+                       (v["name"],"0"*64,v["size"]))
+            db.commit()
+        report=self.audit(v,True)
+        self.assertEqual(1,report["issues"]["expired_import_lock"])
+        with closing(sqlite3.connect(self.state)) as db:
+            self.assertEqual((1,),db.execute("select locked from import_lock").fetchone())
+
+    def test_conflict_file_is_reported_and_blocks_backup(self):
+        v=self.record(message=None)
+        b.empty_state(self.state)
+        candidate=self.media/".conflict-test"
+        candidate.write_bytes(b"candidate")
+        self.assertEqual(1,self.audit(v)["issues"]["publication_conflict"])
+        with self.assertRaisesRegex(ValueError,"publication conflict"):
+            r.check_state(self.state,[v],self.media)
+        self.assertEqual(b"candidate",candidate.read_bytes())
+
+    def test_committed_delete_identity_allows_same_hash_under_new_name(self):
+        old=self.record(name="tg_101.mp4",message=101)
+        p=self.media/old["name"]
+        new=self.record(name="tg_102.mp4",message=102)
+        new["id"]=2
+        p.unlink()
+        b.empty_state(self.state)
+        with closing(sqlite3.connect(self.state)) as db:
+            for v in (old,new):
+                db.execute("insert into import_jobs(message_id,status,file_name,file_hash,size_bytes) values(?,'READY',?,?,?)",
+                           (v["message"],v["name"],v["hash"],v["size"]))
+                db.execute("insert into imported_messages(message_id,file_name) values(?,?)",(v["message"],v["name"]))
+            db.commit()
+        proof=dict(video_id=1,message=101,name=old["name"],hash=old["hash"],size=old["size"],
+                   source="synthetic",deleted_at="2026-12-30T00:00:00Z")
+        for missing in ([],[dict(proof,message=99)],[dict(proof,name="wrong.mp4")],
+                        [dict(proof,size=1)],[dict(proof,hash="0"*64)]):
+            self.assertEqual(1,i.audit(self.media,self.state,self.index,[new],[],deletions=missing)["issues"]["telegram_ready_without_verified_original"])
+            with self.assertRaisesRegex(ValueError,"does not match"):
+                r.check_state(self.state,[new],self.media,deletions=missing)
+        self.assertEqual({},i.audit(self.media,self.state,self.index,[new],[],deletions=[proof])["issues"])
+        self.assertEqual(2,r.check_state(self.state,[new],self.media,deletions=[proof]))
+        # No proof permits missing or reappeared current files.
+        (self.media/new["name"]).unlink()
+        self.assertTrue(i.audit(self.media,self.state,self.index,[new],[],deletions=[proof])["issues"])
+        with self.assertRaisesRegex(ValueError,"Missing or damaged file"):
+            root=self.root/"backup"; (root/r.MEDIA).mkdir(parents=True)
+            r.check_media(root,[new])
+        p.write_bytes(b"synthetic-video")
+        with self.assertRaisesRegex(ValueError,"does not match"):
+            r.check_state(self.state,[new],self.media,deletions=[proof])
+
     def test_import_conflict_not_repaired(self):
         v=self.record()
         b.empty_state(self.state)

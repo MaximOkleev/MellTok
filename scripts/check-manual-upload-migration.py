@@ -1,4 +1,4 @@
-"""Rehearse V23->V31 and exercise the real admin upload screen on synthetic media."""
+"""Rehearse V23->V32 and exercise the real admin upload screen on synthetic media."""
 import hashlib
 import os
 from pathlib import Path
@@ -34,7 +34,7 @@ def main():
             lab.env.update(CLOUD_BACKEND_IMAGE="mtq-backend:verified")
             lab.compose("up", "--no-build", "--pull", "never", "-d", "--wait", "--wait-timeout", "210", "backend")
             lab.ids["backend"] = lab.compose("ps", "-q", "backend").decode().strip()
-            assert lab.sql(b"select version from flyway_schema_history where success order by installed_rank desc limit 1") == b"31"
+            assert lab.sql(b"select version from flyway_schema_history where success order by installed_rank desc limit 1") == b"32"
             assert lab.sql(b"select count(*) from videos where stored_file_name='synthetic-legacy.mp4'") == b"1"
             restored = docker("exec", lab.ids["backend"], "sha256sum", "/videos/synthetic-legacy.mp4").decode().split()[0]
             assert restored == h

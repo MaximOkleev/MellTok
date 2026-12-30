@@ -22,6 +22,35 @@ import storage
 
 
 class SharedStorageTests(unittest.TestCase):
+    def test_publication_never_replaces_existing_bytes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = root / "tg_5.mp4"
+            with storage.reserve(root, 4, 0, 0) as first, storage.reserve(root, 4, 0, 0) as second:
+                first.path.write_bytes(b"AAAA")
+                second.path.write_bytes(b"BBBB")
+                self.assertTrue(first.publish(target))
+                with self.assertRaises(storage.PublicationConflict):
+                    second.publish(target)
+            self.assertEqual(b"AAAA", target.read_bytes())
+            self.assertEqual([b"BBBB"], [p.read_bytes() for p in root.glob(".conflict-*")])
+            with storage.reserve(root, 4, 0, 0) as repeat:
+                repeat.path.write_bytes(b"AAAA")
+                self.assertFalse(repeat.publish(target))
+            self.assertEqual(b"AAAA", target.read_bytes())
+            self.assertEqual(8, storage.status(root, 0, 0)["usedBytes"])
+
+    def test_occupied_empty_name_is_not_replaced(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = root / "tg_5.mp4"
+            target.touch()
+            with storage.reserve(root, 4, 0, 0) as lease:
+                lease.path.write_bytes(b"AAAA")
+                with self.assertRaises(storage.PublicationConflict):
+                    lease.publish(target)
+            self.assertEqual(b"", target.read_bytes())
+            self.assertEqual([b"AAAA"], [p.read_bytes() for p in root.glob(".conflict-*")])
     def test_partial_bytes_not_double_counted_and_stale_lease_reclaimed(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -332,6 +361,7 @@ class ImportFailureTests(unittest.IsolatedAsyncioTestCase):
         (self.root / 'thumbs_123.jpg').write_bytes(b'prior')
         def preview(*args):
             (self.root / 'preview_123.jpg').write_bytes(b'new')
+            args[-1].add("preview_123.jpg")
             return 'preview_123.jpg'
         with patch.object(importer, 'make_preview', side_effect=preview), \
              patch.object(importer, 'make_thumbnail_sheet', return_value='thumbs_123.jpg'), \
@@ -352,6 +382,17 @@ class ImportFailureTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(importer, 'send_to_backend', return_value={'saved': False, 'duplicateOfFile': 'other.mp4'}):
             await self.run_message()
         self.assertEqual((self.root / 'tg_123.mp4').read_bytes(), b'abc')
+
+    async def test_racing_same_bytes_are_not_owned_by_import_attempt(self):
+        async def download(file):
+            file.write(b"abc")
+            (self.root / "tg_123.mp4").write_bytes(b"abc")
+        self.message.download_media.side_effect = download
+        with patch.dict(os.environ, {"IMPORT_STRICT_MEDIA": "true"}), \
+                patch.object(importer, "send_to_backend", side_effect=importer.ImportRejected("INVALID_MEDIA")):
+            with self.assertRaises(importer.ImportRejected):
+                await self.run_message()
+        self.assertEqual(b"abc", (self.root / "tg_123.mp4").read_bytes())
 
     async def test_interrupted_download_cleans_part(self):
         async def download(file):

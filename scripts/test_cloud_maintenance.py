@@ -70,7 +70,7 @@ class BackupTests(unittest.TestCase):
     def test_snapshot_without_importer_only_allowed_for_no_telegram_records(self):
         source=self.root/"source";source.mkdir()
         folder=self.root/"snapshot";folder.mkdir()
-        (folder/"source.json").write_text(json.dumps({"videos":[{"message":123}],"pending":[]}))
+        (folder/"source.json").write_text(json.dumps({"schema":"32","videos":[{"message":123}],"pending":[],"deletions":[]}))
         with self.assertRaisesRegex(ValueError,"Missing Telegram journal"):
             b.payload(source,folder)
 

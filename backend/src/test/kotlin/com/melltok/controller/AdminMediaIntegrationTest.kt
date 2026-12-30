@@ -39,7 +39,9 @@ class AdminMediaIntegrationTest @Autowired constructor(
     private val users: UserRepository,
     private val videos: VideoRepository,
     private val reports: VideoReportRepository,
-    private val files: VideoFileService
+    private val files: VideoFileService,
+    private val management: com.melltok.service.VideoManagementService,
+    private val entityManager: jakarta.persistence.EntityManager
 ) {
     private val createdFiles = mutableListOf<Path>()
 
@@ -193,6 +195,29 @@ class AdminMediaIntegrationTest @Autowired constructor(
             jsonPath("$.publicationRights") { doesNotExist() }
             jsonPath("$.sourceAuthor") { doesNotExist() }
         }
+    }
+
+    @Test
+    fun `verified duplicate records exact source identity only once`() {
+        val content = "synthetic duplicate receipt".toByteArray()
+        val original = createFile("mp4", content)
+        val duplicate = createFile("mp4", content)
+        val hash = files.sha256(original)
+        val id = requireNotNull(videos.saveAndFlush(Video(telegramMessageId=49001,
+            storedFileName=original.fileName.toString(), sourceChatId="fixture", fileHash=hash,
+            sizeBytes=content.size.toLong())).id)
+        val request = com.melltok.dto.ImportVideoRequest(telegramMessageId=49002,
+            storedFileName=duplicate.fileName.toString(), sourceChatId="fixture",
+            fileHash=hash, sizeBytes=content.size.toLong())
+        repeat(2) { assertEquals(original.fileName.toString(),management.importVideo(request).duplicateOfFile) }
+        entityManager.flush()
+        val rows=entityManager.createQuery("select r from TelegramMediaReceipt r where r.videoId=:id",
+            com.melltok.model.TelegramMediaReceipt::class.java).setParameter("id",id).resultList
+        assertEquals(1,rows.size)
+        assertEquals(49002L,rows.single().messageId)
+        assertEquals(hash,rows.single().fileHash)
+        assertEquals(content.size.toLong(),rows.single().sizeBytes)
+        assertEquals(null,rows.single().deletedAt)
     }
 
     private fun adminToken(username: String): String {

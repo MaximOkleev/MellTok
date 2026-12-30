@@ -67,7 +67,7 @@ def cycle(now, at):
 
 def journal():
     with closing(recovery.readonly(recovery.ROOT / recovery.STATE)) as db:
-        if db.execute("SELECT 1 FROM import_lock WHERE locked=1").fetchone():
+        if recovery.import_lock_state(db) != "idle":
             raise ValueError("Import is busy")
         return ",".join(map(str, db.execute(
             "SELECT count(*),max(updated_at),sum(attempts),sum(status='READY') FROM import_jobs"

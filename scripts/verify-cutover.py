@@ -96,7 +96,7 @@ def main():
             moved = transfer/archive.name
             shutil.copyfile(archive.with_suffix(".gpg.json"), moved.with_suffix(".gpg.json"))
             moved.write_bytes(archive.read_bytes()[:-32])
-            common = ["--source", source.name, "--target", target.name, "--schema", "31",
+            common = ["--source", source.name, "--target", target.name, "--schema", "32",
                       "--sha256", digest, "--confirm-frozen", source.name, "--receipt", work/"receipt.json"]
             cli(target, "cloud_cutover.py", "target", "--archive", moved, *common, reject=True)
 
@@ -156,7 +156,7 @@ def main():
             b.require(api(target, "GET", "videos/search?q=synthetic").json()["items"][0]["id"] == vid,
                       "Search mismatch")
             target.finish()
-            result = dict(local=args.local, schema=31, badChecksum="NO-GO", oldRange=206, newRange=206, guest=denied,
+            result = dict(local=args.local, schema=32, badChecksum="NO-GO", oldRange=206, newRange=206, guest=denied,
                           seconds=round(time.monotonic()-start, 1), status="SYNTHETIC_ONLY")
             (out/"result.json").write_text(json.dumps(result))
             print(result, flush=True)

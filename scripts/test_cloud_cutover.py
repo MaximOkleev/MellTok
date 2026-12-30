@@ -40,6 +40,15 @@ class CutoverTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 gate.compare(source, dict(target, tables=incomplete))
 
+    def test_v32_inventory_requires_deletion_ledger(self):
+        tables = {name: "1|"+"b"*64 for name in gate.tables_for("32")}
+        source = dict(self.src,schema="32",tables=tables)
+        target = dict(self.dst,schema="32",tables=dict(tables))
+        gate.compare(source,target)
+        target["tables"].pop("telegram_media_receipts")
+        with self.assertRaisesRegex(ValueError,"Missing inventory table"):
+            gate.compare(source,target)
+
     def test_invalid_destination(self):
         for key, value in (("schema", "29"), ("archive", "c"*64), ("target", "old"), ("sessions", 1)):
             with self.subTest(key=key), self.assertRaises(ValueError):

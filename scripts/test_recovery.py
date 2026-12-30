@@ -141,6 +141,26 @@ class RecoveryTests(unittest.TestCase):
                 patch.object(audit, "postgres", return_value=videos), redirect_stdout(StringIO()):
             return audit.main()
 
+    def test_readonly_wal_fallback_preserves_freshness_and_refuses_sidecar(self):
+        state=self.journal()
+        with closing(sqlite3.connect(state)) as db:
+            db.execute("pragma journal_mode=WAL")
+        class ReadonlyFailure:
+            def execute(self,*args): raise sqlite3.OperationalError("unable to open database file")
+            def close(self): pass
+        with patch.object(r,"readonly",return_value=ReadonlyFailure()):
+            with r.stable_readonly(state) as db:
+                self.assertEqual(1,db.execute("select count(*) from import_jobs").fetchone()[0])
+            wal=Path(str(state)+"-wal")
+            wal.touch()
+            with self.assertRaisesRegex(ValueError,"sidecar present"):
+                with r.stable_readonly(state):
+                    self.fail("WAL must not be ignored")
+            wal.unlink()
+            with self.assertRaisesRegex(ValueError,"SQLite changed during"):
+                with r.stable_readonly(state):
+                    os.utime(state,(1,1))
+
     def test_paused_queue_consistency_and_legacy_journal(self):
         state = self.journal()
         media = self.root / r.MEDIA

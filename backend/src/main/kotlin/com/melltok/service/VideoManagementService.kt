@@ -150,7 +150,14 @@ class VideoManagementService(
                 if (files.sha256(original) != actualHash) throw ConflictException("Registered media has changed")
             }
         }
-        videos.findByFileHash(actualHash)?.let { existing ->
+        videos.findByFileHash(actualHash)?.let { found ->
+            // Serialize receipt creation with permanent deletion of the canonical video.
+            val existing = if (entityManager != null) {
+                val locked = videos.lockAllByIdIn(listOf(requireNotNull(found.id))).singleOrNull()
+                    ?: throw ConflictException("Registered media was removed")
+                if (locked.fileHash != actualHash) throw ConflictException("Registered media has changed")
+                locked
+            } else found
             // A retry or a stale DB hash alone must never authorize cleanup.
             val incoming = listOfNotNull(request.storedFileName, request.previewFileName, request.thumbnailSheetFileName)
             val original = files.resolveOptional(existing.storedFileName)
@@ -158,6 +165,26 @@ class VideoManagementService(
                 throw ConflictException("Registered media is missing or has changed")
             val verified = original != null && !Files.isSameFile(path, original) &&
                 videos.countMediaReferences(incoming) == 0L && files.sha256(original) == actualHash
+            val messageId = request.telegramMessageId
+            val size = existing.sizeBytes
+            if (verified && entityManager != null && messageId != null) {
+                if (size == null || size <= 0 || Files.size(requireNotNull(original)) != size || Files.size(path) != size)
+                    throw ConflictException("Cannot verify duplicate receipt size")
+                val vid = requireNotNull(existing.id)
+                val receipts = entityManager.createQuery(
+                    "select r from TelegramMediaReceipt r where r.videoId = :video and r.messageId = :message",
+                    TelegramMediaReceipt::class.java
+                ).setParameter("video", vid).setParameter("message", messageId).resultList
+                val prior = receipts.singleOrNull()
+                if (prior == null) {
+                    entityManager.persist(TelegramMediaReceipt(videoId = vid, messageId = messageId,
+                        sourceChatId = request.sourceChatId, fileName = existing.storedFileName,
+                        fileHash = actualHash, sizeBytes = size))
+                } else if (prior.fileName != existing.storedFileName || prior.fileHash != actualHash ||
+                    prior.sizeBytes != size || prior.deletedAt != null || prior.sourceChatId != request.sourceChatId) {
+                    throw ConflictException("Telegram duplicate receipt conflicts with previous identity")
+                }
+            }
             return ImportVideoResponse(false, mapper.toDto(existing, null), existing.storedFileName.takeIf { verified })
         }
 

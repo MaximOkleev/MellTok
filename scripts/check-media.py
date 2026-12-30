@@ -6,7 +6,7 @@ import subprocess
 from collections import Counter
 from contextlib import closing
 from pathlib import Path
-from recovery import CHILD_FLAGS, check_paused, historical_job
+from recovery import CHILD_FLAGS, check_paused, historical_job, import_lock_state, deletion_keys
 
 ROOT = Path(__file__).resolve().parents[1]
 MEDIA = ROOT / "storage/videos"
@@ -31,6 +31,17 @@ def postgres():
       SELECT id, telegram_message_id, stored_file_name, file_hash, size_bytes,
              preview_file_name, thumbnail_sheet_file_name FROM videos WHERE status <> 'DELETED'
     ) v;
+    SELECT (SELECT version::int >= 32 FROM flyway_schema_history WHERE success ORDER BY installed_rank DESC LIMIT 1) AS has_deletion_receipts
+    \\gset
+    \\if :has_deletion_receipts
+      SELECT json_build_object('deletion_schema',true);
+      SELECT json_build_object('deletion',row_to_json(d)) FROM (
+        SELECT video_id,message_id AS message,source_chat_id AS source,
+               file_name AS name,file_hash AS hash,size_bytes AS size,deleted_at
+        FROM telegram_media_receipts WHERE deleted_at IS NOT NULL
+        ORDER BY video_id,message_id
+      ) d;
+    \\endif
     COMMIT;
     """
     data = subprocess.check_output([
@@ -45,7 +56,7 @@ def main(issues=None):
         db.row_factory = sqlite3.Row
         if db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
             raise SystemExit("SQLite integrity check failed")
-        if db.execute("SELECT 1 FROM import_lock WHERE locked=1").fetchone():
+        if import_lock_state(db) != "idle":
             raise SystemExit("Import locked. Check again when idle.")
         jobs = db.execute("SELECT * FROM import_jobs").fetchall()
         messages = dict(db.execute("SELECT message_id, file_name FROM imported_messages"))
@@ -57,8 +68,11 @@ def main(issues=None):
     records = postgres()
     videos = [r for r in records if "id" in r]
     checks = [r for r in records if "fk" in r]
+    proofs = deletion_keys([r["deletion"] for r in records if "deletion" in r]
+                           if any(r.get("deletion_schema") for r in records) else None)
     errors = Counter()
     errors["foreign_key_violations"] = sum(r["violations"] for r in checks)
+    errors["publication_conflicts"] = sum(1 for _ in MEDIA.glob(".conflict-*"))
     files = {p.name: p for p in MEDIA.iterdir() if p.is_file() and not p.is_symlink()}
     originals = {v["stored_file_name"] for v in videos}
     live_ids = {v["telegram_message_id"] for v in videos}
@@ -100,7 +114,7 @@ def main(issues=None):
     historical = 0
     for mid, job in ready.items():
         if historical_job(MEDIA, mid, job["file_name"], job["file_hash"], job["size_bytes"],
-                          messages, live_ids, originals, live_hashes):
+                          messages, live_ids, originals, live_hashes, proofs):
             historical += 1
             continue
         verify(job["file_name"], job, "importer")

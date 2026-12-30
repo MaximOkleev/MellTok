@@ -204,9 +204,9 @@ def inspect_pending(media,pending,refs,add):
             add("pending_invalid",ident)
     return referenced
 
-def check_imports(state,media,videos,known,repair,add):
+def check_imports(state,media,videos,known,repair,add,deletions=None):
     if not present(state):
-        if any(v["message"] is not None for v in videos):
+        if deletions or any(v["message"] is not None for v in videos):
             add("missing_import_journal")
         return 0
     if state.is_symlink() or not state.is_file():
@@ -216,19 +216,22 @@ def check_imports(state,media,videos,known,repair,add):
     live_names={v["name"] for v in videos}
     live_hashes={v["hash"] for v in videos}
     repaired=0
+    proofs=r.deletion_keys(deletions)
     try:
-        # Keep the transaction stable. Offline repair never modifies owner/lease
-        # fields: import lease recovery is a separate Y2 responsibility.
-        with closing(sqlite3.connect(state.resolve().as_uri()+("?mode=rw" if repair else "?mode=ro"),uri=True,timeout=5)) as db:
+        # Serialize recovery and stale lease retirement with the importer's takeover protocol.
+        context=closing(sqlite3.connect(state.resolve().as_uri()+"?mode=rw",uri=True,timeout=5)) if repair else r.stable_readonly(state)
+        with context as db:
             db.row_factory=sqlite3.Row
             db.execute("BEGIN IMMEDIATE" if repair else "BEGIN")
             if db.execute("pragma integrity_check").fetchone()[0]!="ok":
                 add("damaged_import_journal")
                 return 0
-            if db.execute("select 1 from import_lock where locked=1").fetchone():
+            lease = r.import_lock_state(db)
+            if lease == "active":
                 add("import_lock_present")
-                if not repair:
-                    return 0
+                return 0
+            if lease == "expired" and not repair:
+                add("expired_import_lock")
             jobs={j["message_id"]:dict(j) for j in db.execute("select * from import_jobs")}
             messages=dict(db.execute("select message_id,file_name from imported_messages"))
             for mid,v in by_id.items():
@@ -253,7 +256,7 @@ def check_imports(state,media,videos,known,repair,add):
                 if messages.get(mid)!=j["file_name"]:
                     add("telegram_receipt_mismatch",str(mid))
                 elif r.historical_job(media,mid,j["file_name"],j["file_hash"],j["size_bytes"],
-                                      messages, set(by_id),live_names,live_hashes):
+                                      messages, set(by_id),live_names,live_hashes,proofs):
                     continue
                 elif known.get(j["file_name"])!=(j["file_hash"],j["size_bytes"]):
                     add("telegram_ready_without_verified_original",str(mid))
@@ -262,10 +265,19 @@ def check_imports(state,media,videos,known,repair,add):
             for mid,j in jobs.items():
                 if j["status"] in ("DOWNLOADING","PROCESSING","FAILED"):
                     add("unfinished_import",str(mid))
+            pause_valid=True
             try:
                 r.check_paused(db)
             except ValueError:
+                pause_valid=False
                 add("paused_import_mismatch")
+            if repair and lease == "expired":
+                # Never retire a lease while an unverified interrupted operation
+                # is still in flight. All journal changes commit together.
+                if not pause_valid or any(j["status"] in ("DOWNLOADING", "PROCESSING") for j in jobs.values()):
+                    add("expired_import_lock")
+                else:
+                    r.clear_expired_import_lock(db)
             db.commit()
     except (sqlite3.Error,ValueError,OSError,KeyError,TypeError):
         add("import_journal_check_failed")
@@ -292,18 +304,22 @@ def check_index(index,known,add):
     except (sqlite3.Error,OSError):
         add("index_invalid")
 
-def audit(media,state,index,videos,pending,repair=False):
+def audit(media,state,index,videos,pending,repair=False,*,deletions=None):
     issues=Counter()
     details=defaultdict(list)
     def add(key,detail=None):
         issues[key]+=1
         if detail is not None and len(details[key])<100:
             details[key].append(detail)
+    if repair and state.is_file() and not state.is_symlink():
+        with r.stable_readonly(state) as db:
+            if r.import_lock_state(db) == "active":
+                raise ValueError("Live import lease; refuse all offline repair")
     refs=evidence(videos)
     restored=trash_restore(media,refs,repair,add)
     good,bad,known,images=validate_media(media,videos,add)
     pending_refs=inspect_pending(media,pending,refs,add)
-    receipts=check_imports(state,media,videos,known,repair,add)
+    receipts=check_imports(state,media,videos,known,repair,add,deletions)
     for path in media.iterdir():
         name=path.name
         if path.is_symlink():
@@ -311,7 +327,9 @@ def audit(media,state,index,videos,pending,repair=False):
             continue
         if not path.is_file() or name in refs or name in pending_refs:
             continue
-        if PENDING_NAME.fullmatch(name):
+        if name.startswith(".conflict-"):
+            add("publication_conflict",name)
+        elif PENDING_NAME.fullmatch(name):
             add("orphan_manual_original",name)
         elif path.suffix.lower() in EXTENSIONS:
             add("orphan_video_original",name)
@@ -326,7 +344,8 @@ def audit(media,state,index,videos,pending,repair=False):
 
 def helper(folder,repair=False):
     inputs=json.loads((folder/"catalog.json").read_text(encoding="utf8"))
-    result=audit(MEDIA,STATE,INDEX,inputs["videos"],inputs["pending"],repair)
+    result=audit(MEDIA,STATE,INDEX,inputs["videos"],inputs["pending"],repair,
+                 deletions=r.metadata_deletions(inputs))
     b.atomic_json(folder/"result.json",result)
     if "MELLTOK_SNAPSHOT_UID" in os.environ:
         os.chown(folder/"result.json",int(os.environ["MELLTOK_SNAPSHOT_UID"]),int(os.environ["MELLTOK_SNAPSHOT_GID"]))
@@ -393,13 +412,15 @@ def run_check(project,state,repair=False,daily=False):
             importer=project.volume("importer_data",optional=True)
             index=project.volume("search_index",optional=True)
             try:
-                context=project.paused(state) if repair else nullcontext()
+                context=project.paused(state, repair_import=True) if repair else nullcontext()
                 with context:
                     if repair:
                         project.check_no_writers(media,importer)
+                    schema=project.query(r.SCHEMA)
                     videos=b.rows(project.query(r.CATALOG))
                     pending=b.rows(project.query(b.PENDING))
-                    b.atomic_json(folder/"catalog.json",dict(videos=videos,pending=pending))
+                    deletions=r.deletion_receipts(project.query,schema)
+                    b.atomic_json(folder/"catalog.json",dict(schema=schema,videos=videos,pending=pending,deletions=deletions))
                     mounts=[("volume",media,"/source/storage/videos",not repair),
                             ("bind",folder,"/output",False)]
                     if importer:
@@ -410,7 +431,8 @@ def run_check(project,state,repair=False,daily=False):
                     result=json.loads((folder/"result.json").read_text(encoding="utf8"))
                     if not repair:
                         b.require(not result["issues"].get("import_lock_present"),"Import busy; retry when idle")
-                    b.require(videos==b.rows(project.query(r.CATALOG)) and pending==b.rows(project.query(b.PENDING)),
+                    b.require(videos==b.rows(project.query(r.CATALOG)) and pending==b.rows(project.query(b.PENDING))
+                              and schema==project.query(r.SCHEMA) and deletions==r.deletion_receipts(project.query,schema),
                               "Catalog changed during audit; retry when idle")
                     violations=foreign_key_violations(project)
                     if violations:

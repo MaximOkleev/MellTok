@@ -148,7 +148,9 @@ def import_crash(lab,project,raw):
     code="""
 import asyncio,os,sys
 from types import SimpleNamespace
-import common,importer
+import common,importer,import_lease
+acquire=import_lease.acquire
+import_lease.acquire=lambda conn: acquire(conn,ttl=3)
 data=sys.stdin.buffer.read()
 assert common.CHAT_ID=='melltok_synthetic' and not common.API_ID and not common.API_HASH
 async def download(file):file.write(data)
@@ -243,6 +245,7 @@ def main():
                           "Verified repaired row not restored")
                 # Importer's HTTP succeeds; process exits before its SQLite commit.
                 tgvid=import_crash(lab,project,raw+struct.pack(">I4sI",12,b"free",5501))
+                time.sleep(4)  # Test lease expires after actual importer process death.
                 pending=i.run_check(project,state)
                 b.require(pending["issues"].get("telegram_catalog_mismatch",0)==1,"Lost receipt not detected")
                 recovered=i.run_check(project,state,True)

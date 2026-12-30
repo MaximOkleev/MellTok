@@ -58,32 +58,97 @@ def cleanup(lab):
     for p in lab.monitors:
         p.wait(timeout=20)
 
-def fixture(project):
+def fixture(project, message=101, raw=None):
     code="""
 from pathlib import Path
-import subprocess,hashlib,sqlite3
+import subprocess,hashlib,sqlite3,sys
 from contextlib import closing
 from cloud_backup import empty_state
 media=Path('/videos')
-video=media/'tg_101.mp4'
-subprocess.run(['ffmpeg','-v','error','-f','lavfi','-i','testsrc2=size=160x240:rate=12:duration=2','-an','-c:v','libx264','-threads','1',str(video)],check=True)
-data=video.read_bytes()
+mid=int(sys.argv[1])
+video=media/f'tg_{mid}.mp4'
+data=sys.stdin.buffer.read()
+if data:
+    with video.open('xb') as f: f.write(data)
+else:
+    subprocess.run(['ffmpeg','-v','error','-f','lavfi','-i','testsrc2=size=160x240:rate=12:duration=2','-an','-c:v','libx264','-threads','1',str(video)],check=True)
+    data=video.read_bytes()
 digest=hashlib.sha256(data).hexdigest()
-subprocess.run(['ffmpeg','-v','error','-i',str(video),'-frames:v','1',str(media/'preview101.jpg')],check=True)
+preview=f'preview{mid}.jpg'
+subprocess.run(['ffmpeg','-v','error','-i',str(video),'-frames:v','1',str(media/preview)],check=True)
 state=Path('/state/import_state.sqlite3')
-empty_state(state)
+if not state.exists(): empty_state(state)
 with closing(sqlite3.connect(state)) as db:
-    db.execute('INSERT INTO imported_messages(message_id,file_name) VALUES(101,?)',(video.name,))
-    db.execute("INSERT INTO import_jobs(message_id,status,file_name,file_hash,size_bytes) VALUES(101,'READY',?,?,?)",(video.name,digest,len(data)))
+    db.execute('INSERT INTO imported_messages(message_id,file_name) VALUES(?,?)',(mid,video.name))
+    db.execute("INSERT INTO import_jobs(message_id,status,file_name,file_hash,size_bytes) VALUES(?,'READY',?,?,?)",(mid,video.name,digest,len(data)))
     db.commit()
-print(f"INSERT INTO videos(stored_file_name,original_file_name,size_bytes,file_hash,duration_sec,caption,category,tags,publication_rights,telegram_message_id,preview_file_name) VALUES ('{video.name}','{video.name}',{len(data)},'{digest}',2,'Synthetic recovery clip','Demo','synthetic','AUTHORIZED',101,'preview101.jpg');")
+print(f"INSERT INTO videos(stored_file_name,original_file_name,size_bytes,file_hash,duration_sec,caption,category,tags,publication_rights,telegram_message_id,source_chat_id,preview_file_name) VALUES ('{video.name}','{video.name}',{len(data)},'{digest}',2,'Synthetic recovery clip','Demo','synthetic','AUTHORIZED',{mid},'fixture','{preview}');")
 """
-    data=docker("run","--rm","--network","none","--pull","never","--entrypoint","python",
+    data=docker("run","--rm","-i","--network","none","--pull","never","--entrypoint","python",
                 "--mount",f"type=bind,src={ROOT/'scripts'},dst=/scripts,readonly",
                 "--mount",f"type=volume,src={project.volume('media_data')},dst=/videos",
                 "--mount",f"type=volume,src={project.volume('importer_data')},dst=/state",
-                "-e","PYTHONPATH=/scripts",project.helper,"-B","-c",code)
+                "-e","PYTHONPATH=/scripts",project.helper,"-B","-c",code,str(message),input=raw or b"")
     project.query(data.decode())
+
+
+def deletion_fixture(project,lab,state):
+    import cloud_integrity as integrity
+    fixture(project,message=100)
+    old_id=int(project.query("select id from videos where telegram_message_id=100"))
+    raw=docker("exec",project.cid("backend"),"cat","/videos/tg_100.mp4")
+    digest=hashlib.sha256(raw).hexdigest()
+    admin=requests.Session()
+    admin.trust_env=False
+    admin.headers["X-MellTok-Request"]="1"
+    call(admin,lab.origin,"POST","auth/login",json={"username":"budget-admin","password":lab.password})
+    call(admin,lab.origin,"DELETE",f"admin/videos/{old_id}")
+    b.require(project.query(f"select count(*) from telegram_media_receipts where message_id=100 and video_id={old_id} and file_name='tg_100.mp4' and file_hash='{digest}' and size_bytes={len(raw)} and deleted_at is not null")=="1",
+              "Missing committed deletion evidence")
+    code="""
+import asyncio,sys
+from types import SimpleNamespace
+import common,importer
+data=sys.stdin.buffer.read()
+assert common.CHAT_ID=='fixture' and not common.API_ID and not common.API_HASH
+downloads=[]
+def message(mid):
+    async def download(file):
+        downloads.append(mid)
+        file.write(data)
+    return SimpleNamespace(id=mid,media=True,video=True,post_author='Synthetic source',fwd_from=None,
+        message='Synthetic recovery clip',file=SimpleNamespace(name='fixture.mp4',size=len(data),duration=2),download_media=download)
+async def run():
+    conn=common.db()
+    counters=dict(downloaded=0,registered=0,skipped=0,previewed=0)
+    try:
+        assert await importer.process_message(conn,message(100),counters)
+        assert await importer.process_message(conn,message(101),counters)
+        assert downloads==[101] and counters['registered']==1 and counters['skipped']==1,counters
+    finally:
+        conn.close()
+asyncio.run(run())
+"""
+    docker("run","--rm","-i","--pull","never","--network",lab.name+"_media",
+        "--mount",f"type=volume,src={project.volume('media_data')},dst=/videos",
+        "--mount",f"type=volume,src={project.volume('importer_data')},dst=/app/data",
+        "-e","VIDEO_DIR=/videos","-e","DATA_DIR=/app/data","-e","SESSION_DIR=/tmp",
+        "-e","BACKEND_URL=http://backend:8080","-e","TELEGRAM_CHAT=fixture",
+        "-e","TELEGRAM_API_ID=","-e","TELEGRAM_API_HASH=","-e","IMPORT_TOKEN",
+        "-e","IMPORT_STRICT_MEDIA=true","-e","IMPORT_AI_ENABLED=false","-e","MIN_FREE_STORAGE_BYTES=0",
+        "--entrypoint","python",project.helper,"-B","-c",code,input=raw,
+        env={**lab.env,"IMPORT_TOKEN":lab.env["IMPORT_TOKEN"]})
+    new_id=int(project.query("select id from videos where telegram_message_id=101"))
+    call(admin,lab.origin,"POST",f"admin/videos/{new_id}/upload-approval",
+         json=dict(reviewed=True,acceptWarnings=True,publicationAuthorized=True))
+    b.require(project.query("select count(*) from videos where telegram_message_id=100")=="0","Deleted video reappeared")
+    b.require(call(admin,lab.origin,"GET",f"videos/{new_id}/file",headers={"Range":"bytes=0-63"}).status_code==206,
+              "New original unavailable")
+    report=integrity.run_check(project,state)
+    b.require(not report["issues"],"Historical receipt blocks audit: "+str(report["issues"]))
+    print("PASS D04: deleted A, exact same bytes as B, audit clean",flush=True)
+    return old_id
+
 
 def status(project):
     return project.query("select count(*) from videos; select count(*) from video_likes; select count(*) from video_favorites; select count(*) from collection_items; select count(*) from video_progress; select count(*) from users;")
@@ -116,7 +181,7 @@ def main():
             source.compose("--profile","importer","create","--no-build","telegram-importer")
             with patch.dict(os.environ,source.env,clear=True):
                 project=project_for(source,args)
-                fixture(project)
+                deleted_id=deletion_fixture(project,source,state)
                 client=requests.Session()
                 client.trust_env=False
                 client.headers["X-MellTok-Request"]="1"
@@ -156,7 +221,7 @@ print(len(data),hashlib.sha256(data).hexdigest())
                 require(output_status(project)=="true","Source backend did not restart")
                 require(project.query("select count(*) from user_sessions")!="0","Source session changed")
                 restored_manifest=json.loads((snapshot/"manifest.json").read_text(encoding="utf8"))
-                require(restored_manifest["pending"]==1 and restored_manifest["jobs"]==1,"Pending or Telegram fixture missing")
+                require(restored_manifest["pending"]==1 and restored_manifest["jobs"]==2,"Pending or Telegram fixture missing")
                 # Snapshot directory no longer needed: subsequent checks use encrypted archive alone.
                 for name in b.FILES:
                     (snapshot/name).unlink()
@@ -180,6 +245,8 @@ print(len(data),hashlib.sha256(data).hexdigest())
                 destination=project_for(target,args)
                 b.restore_to_empty(destination,recovered)
                 require(status(destination)==expected,"Existing account/catalog state mismatch")
+                require(destination.query(f"select count(*) from videos where id={deleted_id}")=="0","Deleted video restored")
+                require(destination.query("select count(*) from telegram_media_receipts where message_id=100 and deleted_at is not null")=="1","Deletion receipt lost")
                 require(destination.query("select count(*) from user_sessions")=="0","Session restored")
                 require(destination.query("select count(*) from manual_uploads where id='"+ticket+"'")=="1","Queue row missing")
                 try:
@@ -217,7 +284,7 @@ print(len(data),hashlib.sha256(data).hexdigest())
         stats=dict(schema=restored_manifest["schema"],videos=restored_manifest["videos"],
                    ready=restored_manifest["jobs"],pending=restored_manifest["pending"],
                    encryptedBytes=archive.stat().st_size,restoreSeconds=round(time.monotonic()-restore_start,2),
-                   totalSeconds=round(time.monotonic()-start,2),sourceRemoved=True,bootedRestoredSite=True,monitorChecks=True)
+                   totalSeconds=round(time.monotonic()-start,2),sourceRemoved=True,bootedRestoredSite=True,monitorChecks=True,deletionReceiptRoundtrip=True)
         (out/"result.json").write_text(json.dumps(stats,indent=2),encoding="utf8")
         print("PASS",json.dumps(stats),flush=True)
 

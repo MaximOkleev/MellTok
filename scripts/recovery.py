@@ -91,6 +91,45 @@ def catalog(container=None):
     return [json.loads(row) for row in query(CATALOG, container).splitlines()]
 
 
+DELETION_RECEIPTS = """
+    SELECT row_to_json(d) FROM (
+        SELECT video_id, message_id AS message, source_chat_id AS source,
+               file_name AS name, file_hash AS hash, size_bytes AS size, deleted_at
+        FROM telegram_media_receipts WHERE deleted_at IS NOT NULL
+        ORDER BY video_id, message_id
+    ) d
+"""
+
+
+def deletion_receipts(run_query, schema):
+    require(str(schema).isdigit(), "Invalid schema")
+    return [json.loads(row) for row in run_query(DELETION_RECEIPTS).splitlines()] if int(schema) >= 32 else None
+
+
+def deletion_keys(receipts):
+    if receipts is None:
+        return None  # Only legacy schemas without the ledger may use legacy rules.
+    require(isinstance(receipts, list), "Missing deletion evidence")
+    keys = set()
+    for row in receipts:
+        require(type(row["video_id"]) is int and row["video_id"] > 0
+                and type(row["message"]) is int and row["message"] > 0
+                and isinstance(row["deleted_at"], str) and row["deleted_at"]
+                and type(row["size"]) is int and row["size"] > 0
+                and isinstance(row["hash"], str) and re.fullmatch("[a-f0-9]{64}", row["hash"]),
+                "Invalid deletion evidence")
+        keys.add((row["message"], media_name(row["name"]), row["hash"], row["size"]))
+    return keys
+
+
+def metadata_deletions(meta):
+    if int(meta["schema"]) >= 32:
+        require(isinstance(meta.get("deletions"), list), "Missing deletion evidence in V32 snapshot")
+        return meta["deletions"]
+    require(meta.get("deletions") is None, "Unexpected legacy deletion evidence")
+    return None
+
+
 def media_name(name):
     require(isinstance(name, str) and re.fullmatch(r"[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,253}", name)
             and not name.endswith(".") and not re.fullmatch(r"(?i)(con|aux|prn|nul|com\d|lpt\d)(\..*)?", name),
@@ -100,6 +139,75 @@ def media_name(name):
 
 def readonly(path):
     return sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
+
+
+@contextmanager
+def stable_readonly(path):
+    """Read a stable SQLite snapshot even on a truly read-only Docker mount.
+
+    SQLite in WAL mode may need to create -wal/-shm even after clean
+    shutdown. Only use immutable access when no sidecar exists, and reject
+    any change to the main database or sidecars during this read.
+    """
+    def fingerprint():
+        require(not path.is_symlink() and path.is_file(), "Unsafe SQLite journal")
+        require(not any(os.path.lexists(str(path)+suffix) for suffix in ("-wal","-shm","-journal")),
+                "SQLite sidecar present; use offline repair rather than ignoring WAL")
+        st=path.stat()
+        return (st.st_dev,st.st_ino,st.st_size,st.st_mtime_ns,st.st_ctime_ns)
+    db=readonly(path)
+    try:
+        try:
+            db.execute("PRAGMA schema_version").fetchone()
+        except sqlite3.OperationalError:
+            db.close()
+            before=fingerprint()
+            db=sqlite3.connect(path.resolve().as_uri()+"?mode=ro&immutable=1",uri=True,timeout=5)
+            require(fingerprint()==before,"SQLite changed before immutable read")
+            yield db
+            require(fingerprint()==before,"SQLite changed during immutable read")
+        else:
+            before=tuple(db.execute("PRAGMA data_version").fetchone())
+            yield db
+            require(tuple(db.execute("PRAGMA data_version").fetchone())==before,"SQLite changed during read")
+    finally:
+        db.close()
+
+
+def import_lock_state(db, now=None):
+    """Classify old and renewable leases without changing the journal."""
+    now = time.time() if now is None else now
+    columns = {row[1] for row in db.execute("PRAGMA table_info(import_lock)")}
+    row = db.execute("SELECT locked" +
+                     (", locked_at" if "locked_at" in columns else ", NULL") +
+                     (", expires_at" if "expires_at" in columns else ", NULL") +
+                     (", owner_token" if "owner_token" in columns else ", NULL") +
+                     " FROM import_lock").fetchall()
+    if not row:
+        # Legacy archival journals can have no lock row. New schemas cannot.
+        if "id" in columns:
+            raise ValueError("Missing import lock row")
+        return "idle"
+    if len(row) != 1 or row[0][0] not in (0, 1):
+        raise ValueError("Invalid import lock")
+    locked, started, expires, owner = row[0]
+    if not locked:
+        return "idle"
+    if owner is not None and expires is None:
+        return "active"
+    deadline = expires if expires is not None else (started + 7200 if type(started) in (int, float) else None)
+    if type(deadline) in (int, float) and 0 <= deadline <= now:
+        return "expired"
+    return "active"  # Unknown, corrupt or unexpired timestamps fail closed.
+
+
+def clear_expired_import_lock(db):
+    """Caller owns BEGIN IMMEDIATE and has reconciled the frozen journal."""
+    if import_lock_state(db) != "expired":
+        raise ValueError("No expired import lease to clear")
+    columns = {row[1] for row in db.execute("PRAGMA table_info(import_lock)")}
+    fields = ["locked=0"] + [f"{name}=NULL" for name in ("locked_at","owner_token","expires_at") if name in columns]
+    db.execute("UPDATE import_lock SET " + ",".join(fields) + " WHERE locked=1")
 
 
 def check_paused(db):
@@ -115,12 +223,18 @@ def check_paused(db):
     return len(paused)
 
 
-def historical_job(media, mid, name, digest, size, messages, live_ids, live_names, live_hashes):
+def historical_job(media, mid, name, digest, size, messages, live_ids, live_names, live_hashes, deletions=None):
     # Permanent deletion removes PostgreSQL media but deliberately keeps the
     # Telegram receipt to avoid importing the same message again.
-    if (messages.get(mid) != name or mid in live_ids or name in live_names or digest in live_hashes
+    if (messages.get(mid) != name or mid in live_ids or name in live_names
             or type(size) is not int or size <= 0 or not isinstance(digest, str)
             or not re.fullmatch("[0-9a-f]{64}", digest)):
+        return False
+    if deletions is None:
+        # Legacy archive compatibility; a shared live digest is not proof.
+        if digest in live_hashes:
+            return False
+    elif (mid, name, digest, size) not in deletions:
         return False
     path = media / media_name(name)
     try:
@@ -130,10 +244,11 @@ def historical_job(media, mid, name, digest, size, messages, live_ids, live_name
     return False
 
 
-def check_state(path, videos, media, *, legacy=False):
-    with closing(readonly(path)) as db:
+def check_state(path, videos, media, *, legacy=False, deletions=None):
+    require(not any(media.glob(".conflict-*")), "Unresolved publication conflict; preserve candidates for review")
+    with stable_readonly(path) as db:
         require(db.execute("PRAGMA integrity_check").fetchone()[0] == "ok", "Damaged SQLite")
-        require(not db.execute("SELECT 1 FROM import_lock WHERE locked=1").fetchone(), "Import is busy")
+        require(import_lock_state(db) == "idle", "Import is busy or expired; run offline integrity repair")
         require(not db.execute("SELECT 1 FROM import_jobs WHERE status IN ('DOWNLOADING','PROCESSING')").fetchone(),
                 "Unfinished import. Retry after the import finishes.")
         paused = check_paused(db)
@@ -145,12 +260,13 @@ def check_state(path, videos, media, *, legacy=False):
     live_ids = {v["message"] for v in videos}
     live_names = {v["name"] for v in videos}
     live_hashes = {v["hash"] for v in videos}
+    proofs = deletion_keys(deletions)
     duplicates = historical = 0
     for mid, row in ready.items():
         name, digest, size = row
         require(messages.get(mid) == name, "Inconsistent message and job filenames")
         if row not in known:
-            if historical_job(media, mid, name, digest, size, messages, live_ids, live_names, live_hashes):
+            if historical_job(media, mid, name, digest, size, messages, live_ids, live_names, live_hashes, proofs):
                 historical += 1
                 continue
             # V11 archives can contain a separate file for a duplicate message.
@@ -190,13 +306,14 @@ def check_media(root, videos):
 def snapshot(folder):
     videos = catalog()
     schema = query(SCHEMA)
-    with closing(readonly(ROOT / STATE)) as source:
+    deletions = deletion_receipts(query, schema)
+    with stable_readonly(ROOT / STATE) as source:
         version = source.execute("PRAGMA data_version").fetchone()
         state = folder / STATE.name
         with closing(sqlite3.connect(state)) as dest:
             source.backup(dest)
             dest.execute("PRAGMA journal_mode=DELETE")
-        ready = check_state(state, videos, ROOT / MEDIA)
+        ready = check_state(state, videos, ROOT / MEDIA, deletions=deletions)
         with (folder / DUMP).open("xb") as f:
             live("pg_dump -Fc --no-acl --exclude-table-data=public.user_sessions", stdout=f)
         files = check_media(ROOT, videos)
@@ -209,7 +326,8 @@ def snapshot(folder):
         # A concurrent import, deletion or preview change invalidates this snapshot.
         # Ordinary playback and preference changes are covered by pg_dump's MVCC snapshot.
         require(source.execute("PRAGMA data_version").fetchone() == version and catalog() == videos
-                and query(SCHEMA) == schema, "Catalog changed during backup. Retry when idle.")
+                and query(SCHEMA) == schema and deletion_receipts(query, schema) == deletions,
+                "Catalog changed during backup. Retry when idle.")
         state.unlink()
     manifest = dict(format="melltok-1", utc=datetime.now(timezone.utc).isoformat(),
                     schema=schema, videos=len(videos), jobs=ready,
@@ -475,7 +593,8 @@ def restore(folder, destination=None, override=None, digest=None, verify_only=Fa
             version = query(SCHEMA, container)
             videos = catalog(container)
             files = check_media(staging, videos)
-            ready = check_state(staging / STATE, videos, staging / MEDIA, legacy=dump.suffix == ".sql")
+            deletions = deletion_receipts(lambda sql: query(sql,container),version)
+            ready = check_state(staging / STATE, videos, staging / MEDIA, legacy=dump.suffix == ".sql", deletions=deletions)
             print(f"Restored V{version}: {len(videos)} video hashes, {len(files)-len(videos)} images, "
                   f"{ready} import jobs in {time.monotonic()-start:.1f}s", flush=True)
             if destination:

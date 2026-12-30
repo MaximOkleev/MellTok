@@ -98,9 +98,9 @@ def probe_duration(path: Path) -> int | None:
         FFMPEG_SECONDS.labels("probe_duration").observe(time.monotonic() - started)
 
 
-def _make_jpeg(name, args, identity, operation, timeout, owner):
+def _make_jpeg(name, args, identity, operation, timeout, owner, created):
     target = VIDEO_DIR / name
-    if target.is_file() and target.stat().st_size > 0:
+    if not target.is_symlink() and target.is_file() and target.stat().st_size > 0:
         return name
     started = time.monotonic()
     try:
@@ -115,7 +115,8 @@ def _make_jpeg(name, args, identity, operation, timeout, owner):
             with lease.path.open("xb") as stream:
                 stream.write(result.stdout)
             with owner.writing() if owner else nullcontext():
-                lease.publish(target)
+                if lease.publish(target) and created is not None:
+                    created.add(name)
         return name
     except (OSError, subprocess.SubprocessError):
         logger.exception("image generation failed", extra={"operation": operation, "message_id": identity})
@@ -124,19 +125,19 @@ def _make_jpeg(name, args, identity, operation, timeout, owner):
         FFMPEG_SECONDS.labels(operation).observe(time.monotonic() - started)
 
 
-def make_preview(video_path: Path, identity: int | str, owner=None) -> str | None:
+def make_preview(video_path: Path, identity: int | str, owner=None, created=None) -> str | None:
     return _make_jpeg(f"preview_{identity}.jpg", [
         "-ss", "00:00:01", "-i", str(video_path),
         "-vf", "scale='min(iw,1920)':'min(ih,1920)':force_original_aspect_ratio=decrease"
-    ], identity, "preview", 45, owner)
+    ], identity, "preview", 45, owner, created)
 
 
-def make_thumbnail_sheet(video_path: Path, identity: int | str, duration: int | None = None, owner=None) -> str | None:
+def make_thumbnail_sheet(video_path: Path, identity: int | str, duration: int | None = None, owner=None, created=None) -> str | None:
     interval = max(1, (duration or probe_duration(video_path) or 30) / 10)
     return _make_jpeg(f"thumbs_{identity}.jpg", [
         "-i", str(video_path),
         "-vf", f"fps=1/{interval},scale=160:90:force_original_aspect_ratio=increase,crop=160:90,tile=10x1"
-    ], identity, "thumbnail_sheet", 60, owner)
+    ], identity, "thumbnail_sheet", 60, owner, created)
 
 
 def _rollback_partial(names, error):
@@ -263,7 +264,7 @@ async def process_message(conn, message, counters: dict, owner=None):
         begin_job(conn, message.id, stored_name)
     if file_path.is_symlink():
         raise ValueError("unexpected link in video storage")
-    new_file = not file_path.exists()
+    new_file = False
     needs_download = not file_path.is_file() or file_path.stat().st_size == 0
     strict = strict_media()
     if meta["size"] and meta["size"] > MAX_VIDEO_SIZE_BYTES:
@@ -281,7 +282,7 @@ async def process_message(conn, message, counters: dict, owner=None):
             if strict and meta["size"] and actual != meta["size"]:
                 raise ValueError("Telegram download length differs from declared size")
             with owner.writing():
-                lease.publish(file_path)
+                new_file = lease.publish(file_path)
         counters["downloaded"] += 1
     size = file_path.stat().st_size
     if size > MAX_VIDEO_SIZE_BYTES:
@@ -293,19 +294,18 @@ async def process_message(conn, message, counters: dict, owner=None):
         raise ValueError("Stored media differs from previous import receipt")
     with owner.writing():
         update_job(conn, message.id, "PROCESSING", file_hash=file_hash, size_bytes=size)
-    generated_names = (f"preview_{message.id}.jpg", f"thumbs_{message.id}.jpg")
-    new_images = {name for name in generated_names if not (VIDEO_DIR / name).exists()}
+    new_images = set()
     if strict:
         # The networkless scanner on the server is the first component to decode new media.
         preview_name = thumbnail_sheet_name = None
         metadata = dict(title=meta.get("caption") or f"Видео #{message.id}", category=None, tags=None, confidence=None)
     else:
         try:
-            preview_name = make_preview(file_path, message.id, owner)
+            preview_name = make_preview(file_path, message.id, owner, new_images)
             if preview_name:
                 counters["previewed"] += 1
             meta["duration"] = meta.get("duration") or probe_duration(file_path)
-            thumbnail_sheet_name = make_thumbnail_sheet(file_path, message.id, meta.get("duration"), owner)
+            thumbnail_sheet_name = make_thumbnail_sheet(file_path, message.id, meta.get("duration"), owner, new_images)
         except StoragePaused as exc:
             with owner.writing():
                 _rollback_partial(new_images | ({stored_name} if new_file else set()), exc)
@@ -330,16 +330,16 @@ async def process_message(conn, message, counters: dict, owner=None):
         counters["previewed"] += 1
     # Older backends and repeat registrations only return saved=false. Keep their files.
     original = backend.get("duplicateOfFile")
-    cleanup = (backend.get("saved") is False and (new_file or strict) and isinstance(original, str)
+    cleanup = (backend.get("saved") is False and isinstance(original, str)
                and Path(original).name == original and original != stored_name
                and not (VIDEO_DIR / original).is_symlink() and (VIDEO_DIR / original).is_file()
-               and (not strict or sha256(VIDEO_DIR / original) == file_hash))
+               and sha256(VIDEO_DIR / original) == file_hash)
     with owner.writing():
         update_job(conn, message.id, "READY", file_name=original if cleanup else stored_name,
                file_hash=file_hash, size_bytes=size)
     if cleanup:
         # Delete only names created locally in this attempt, never paths from the response.
-        for name in [stored_name, *new_images.intersection({preview_name, thumbnail_sheet_name})]:
+        for name in ([stored_name] if new_file else []) + list(new_images.intersection({preview_name, thumbnail_sheet_name})):
             try:
                 with owner.writing():
                     (VIDEO_DIR / name).unlink(missing_ok=True)
