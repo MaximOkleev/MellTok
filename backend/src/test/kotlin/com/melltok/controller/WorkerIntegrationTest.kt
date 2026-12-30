@@ -89,7 +89,7 @@ class WorkerIntegrationTest @Autowired constructor(
         val skipped = take()
         assertEquals(204, skipped.status)
         assertEquals("1", skipped.getHeader("X-Worker-Skipped"))
-        assertNull(take().getHeader("X-Worker-Skipped"))
+        org.junit.jupiter.api.Assertions.assertNull(take().getHeader("X-Worker-Skipped"))
     }
 
     @Test
@@ -195,7 +195,7 @@ class WorkerIntegrationTest @Autowired constructor(
         val video = videos.findById(videoId).get()
         assertEquals("VIOLENCE", video.uploadReview)
         assertEquals(VideoStatus.QUARANTINED, video.status)
-        assertNull(video.uploadApprovedAt)
+        org.junit.jupiter.api.Assertions.assertNull(video.uploadApprovedAt)
     }
 
     @Test
