@@ -19,7 +19,7 @@ import requests
 import cloud_backup as b
 import cloud_integrity as i
 import recovery as r
-from budget_lab import Lab,ROOT,docker
+from budget_lab import Lab,ROOT,docker,assert_clean_project
 
 def wait_for(predicate, seconds=100):
     deadline=time.monotonic()+seconds
@@ -262,12 +262,14 @@ def main():
                 stats=dict(schema=project.query(r.SCHEMA),manualCrash=True,deleteRollback=True,
                     deleteCommitted=True,corruptDenied=True,receiptRepaired=True,idempotent=True,
                     seconds=round(time.monotonic()-start,2))
-                (out/"result.json").write_text(json.dumps(stats,indent=2),encoding="utf8")
-                print("PASS",json.dumps(stats),flush=True)
         finally:
             lab.compose("--profile","importer","down","-v","--timeout","8")
             for p in lab.monitors:
                 p.wait(timeout=20)
+            assert_clean_project(lab)
+        stats.update(cleanupVerified=True)
+        (out/"result.json").write_text(json.dumps(stats,indent=2),encoding="utf8")
+        print("PASS",json.dumps(stats),flush=True)
 
 if __name__=="__main__":
     main()

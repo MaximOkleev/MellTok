@@ -5,7 +5,7 @@ permissions:
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "main", "feat/cloud-backup-monitoring" ]
   pull_request:
     branches: [ "main" ]
 
@@ -184,3 +184,28 @@ jobs:
           if [ -f backend-openapi.pid ]; then
             kill "$(cat backend-openapi.pid)" || true
           fi
+
+  cloud-rehearsal:
+    uses: ./.github/workflows/cloud-rehearsal.yml
+
+  release-gate:
+    name: MellTok release gate
+    if: always()
+    needs: [cloud-checks, worker, worker-windows, services, web, openapi-client, cloud-rehearsal]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Reject failed, skipped or cancelled prerequisites
+        env:
+          GATE_CLOUD_CHECKS: ${{ needs.cloud-checks.result }}
+          GATE_WORKER: ${{ needs.worker.result }}
+          GATE_WORKER_WINDOWS: ${{ needs.worker-windows.result }}
+          GATE_SERVICES: ${{ needs.services.result }}
+          GATE_WEB: ${{ needs.web.result }}
+          GATE_OPENAPI_CLIENT: ${{ needs.openapi-client.result }}
+          GATE_CLOUD_REHEARSAL: ${{ needs.cloud-rehearsal.result }}
+          GATE_CLOUD_EVIDENCE: ${{ needs.cloud-rehearsal.outputs.passed }}
+        run: python3 -B scripts/cloud_rehearsal.py gate

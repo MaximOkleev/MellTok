@@ -18,7 +18,7 @@ import requests
 import cloud_backup as b
 import cloud_monitor as m
 import recovery as r
-from budget_lab import Lab, ROOT, docker
+from budget_lab import Lab, ROOT, docker, assert_clean_project
 
 def call(client, origin, method, path, **kwargs):
     response=client.request(method,origin+"/api/"+path,timeout=60,**kwargs)
@@ -57,6 +57,7 @@ def cleanup(lab):
     lab.compose("--profile","importer","down","-v","--timeout","8")
     for p in lab.monitors:
         p.wait(timeout=20)
+    assert_clean_project(lab)
 
 def fixture(project, message=101, raw=None):
     code="""
@@ -284,7 +285,8 @@ print(len(data),hashlib.sha256(data).hexdigest())
         stats=dict(schema=restored_manifest["schema"],videos=restored_manifest["videos"],
                    ready=restored_manifest["jobs"],pending=restored_manifest["pending"],
                    encryptedBytes=archive.stat().st_size,restoreSeconds=round(time.monotonic()-restore_start,2),
-                   totalSeconds=round(time.monotonic()-start,2),sourceRemoved=True,bootedRestoredSite=True,monitorChecks=True,deletionReceiptRoundtrip=True)
+                   totalSeconds=round(time.monotonic()-start,2),sourceRemoved=True,bootedRestoredSite=True,monitorChecks=True,deletionReceiptRoundtrip=True,
+                   nonemptyTargetRejected=True,damagedArchiveRejected=True,cleanupVerified=True)
         (out/"result.json").write_text(json.dumps(stats,indent=2),encoding="utf8")
         print("PASS",json.dumps(stats),flush=True)
 

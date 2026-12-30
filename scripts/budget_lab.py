@@ -23,6 +23,17 @@ def docker(*args, **kwargs):
     return subprocess.check_output(["docker", *args], timeout=300, **kwargs)
 
 
+def assert_clean_project(lab):
+    # Check only the freshly generated Compose project; never prune the host.
+    import re
+    if not re.fullmatch(r"mt39_[0-9a-f]{14}",lab.name):
+        raise ValueError("Not a disposable rehearsal project")
+    label="label=com.docker.compose.project="+lab.name
+    for args in (("ps","-aq"),("volume","ls","-q"),("network","ls","-q")):
+        if docker(*args,"--filter",label).strip():
+            raise RuntimeError("Disposable project resources remain")
+
+
 class Lab:
     def __init__(self, base, av, out, reserve_host=False):
         self.base, self.out = base, out
