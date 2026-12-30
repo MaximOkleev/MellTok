@@ -33,15 +33,24 @@ class MediaReadTest {
         val full = factory.file(media.file(1))
         val image = factory.image(media.preview(1))
         val checked = media.adminFile(1)
-        Files.move(Files.writeString(root.resolve("new.mp4"), "12345678"), original, ATOMIC_MOVE, REPLACE_EXISTING)
+        val replacement = Files.writeString(root.resolve("new.mp4"), "12345678")
+        val replacedWhileOpen = try {
+            Files.move(replacement, original, ATOMIC_MOVE, REPLACE_EXISTING)
+            true
+        } catch (e: java.nio.file.AccessDeniedException) {
+            // Windows can deny replacing an open file. Linux must exercise the replacement race.
+            if (!System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) throw e
+            false
+        }
         Files.move(Files.writeString(root.resolve("new.jpg"), "ABCDE"), preview, ATOMIC_MOVE, REPLACE_EXISTING)
         val range = factory.fileRange(checked, "bytes=2-4", true)
         assertAll(
             { assertEquals("abcdefgh", full.body!!.inputStream.use { it.readBytes().decodeToString() }) },
             { assertEquals("cde", range.body!!.inputStream.use { it.readBytes().decodeToString() }) },
-            { assertArrayEquals(jpeg, image.body!!.inputStream.use { it.readBytes() }) },
-            { assertThrows(NotFoundException::class.java) { factory.file(media.file(1)) } }
+            { assertArrayEquals(jpeg, image.body!!.inputStream.use { it.readBytes() }) }
         )
+        if (!replacedWhileOpen) Files.move(replacement, original, ATOMIC_MOVE, REPLACE_EXISTING)
+        assertThrows(NotFoundException::class.java) { factory.file(media.file(1)) }
     }
 
     @Test
