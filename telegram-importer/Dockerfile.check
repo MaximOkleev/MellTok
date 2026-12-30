@@ -7,5 +7,5 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
 WORKDIR /app
 COPY upload_check.py .
 ENTRYPOINT []
-HEALTHCHECK --interval=15s --timeout=5s --start-period=10s --retries=3 CMD ["python", "-B", "-c", "from pathlib import Path; import sys; sys.exit(0 if all(any((Path('/var/lib/clamav') / (name + suffix)).is_file() for suffix in ('.cvd', '.cld')) for name in ('main', 'daily')) else 1)"]
+HEALTHCHECK --interval=60s --timeout=210s --start-period=10s --retries=1 CMD ["python", "-B", "upload_check.py", "--health"]
 CMD ["python", "-B", "upload_check.py"]

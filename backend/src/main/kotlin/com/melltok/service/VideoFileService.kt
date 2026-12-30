@@ -96,7 +96,7 @@ class VideoFileService(
             }
             val deadline = System.nanoTime() + 330_000_000_000L
             while (!Files.isRegularFile(verdict, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
-                if (System.nanoTime() >= deadline) throw UploadRejected("SCAN_FAILED")
+                if (System.nanoTime() >= deadline) throw UploadRejected("AV_UNAVAILABLE")
                 Thread.sleep(150)
             }
             if (Files.size(verdict) !in 1..256) throw UploadRejected("SCAN_FAILED")
