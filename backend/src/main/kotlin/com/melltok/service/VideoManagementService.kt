@@ -65,7 +65,10 @@ class VideoManagementService(
         val video = videos.lockAllByIdIn(listOf(videoId)).singleOrNull() ?: throw NotFoundException("Video not found")
         val status = parseStatus(statusName)
         if (status == VideoStatus.DELETED) throw ValidationException("Use the delete endpoint for permanent deletion")
-        if (status == VideoStatus.ACTIVE) video.requireUploadApproval()
+        if (status == VideoStatus.ACTIVE) {
+            video.requireUploadApproval()
+            files.requirePublicationIntegrity(video)
+        }
         video.status = status
         record(user.id, video, AccountAction.valueOf("VIDEO_" + status.name))
         video.updatedAt = Instant.now()
@@ -106,7 +109,10 @@ class VideoManagementService(
                 video.tags = tags.take(8).joinToString(", ").ifBlank { null }
                 video.tagsSource = MetadataSource.MANUAL
             }
-            if (nextStatus == VideoStatus.ACTIVE) video.requireUploadApproval()
+            if (nextStatus == VideoStatus.ACTIVE) {
+                video.requireUploadApproval()
+                files.requirePublicationIntegrity(video)
+            }
             if (nextStatus != null) video.status = nextStatus
             if (actor != null) record(actor, video, nextStatus?.let { AccountAction.valueOf("VIDEO_" + it.name) }
                 ?: AccountAction.VIDEO_EDIT)
@@ -287,6 +293,7 @@ class VideoManagementService(
             throw ConflictException("Confirm that this video may be published")
         val path = files.resolveExisting(video.storedFileName)
         if (files.sha256(path) != video.fileHash) throw UploadRejected("SCAN_FAILED")
+        files.requirePublicationIntegrity(video)
         if (video.publicationRights != null) video.publicationRights = "AUTHORIZED"
         request.sourceAuthor?.trim()?.take(255)?.ifBlank { null }?.let { video.sourceAuthor = it }
         if (video.uploadReview == "PENDING") video.uploadReview = "UNCERTAIN"
@@ -299,9 +306,11 @@ class VideoManagementService(
 
     @Transactional
     fun deleteVideo(videoId: Long, actor: Long? = null) {
-        val video = videos.requireVideo(videoId)
+        val video = videos.lockAllByIdIn(listOf(videoId)).singleOrNull() ?: throw NotFoundException("Video not found")
         val id = requireNotNull(video.id)
-        val staged = files.stageDelete(listOf(video.storedFileName, video.previewFileName, video.thumbnailSheetFileName))
+        val names = listOfNotNull(video.storedFileName, video.previewFileName, video.thumbnailSheetFileName).distinct()
+            .filter { videos.countOtherMediaReferences(id, it) == 0L }
+        val staged = files.stageDelete(names)
         registerFileFinalization(staged)
         video.status = VideoStatus.DELETED
         if (actor != null) record(actor, video, AccountAction.VIDEO_DELETE)
@@ -356,7 +365,12 @@ class VideoManagementService(
         }
         TransactionSynchronizationManager.registerSynchronization(object : TransactionSynchronization {
             override fun afterCompletion(status: Int) {
-                if (status == TransactionSynchronization.STATUS_COMMITTED) files.commit(staged) else files.restore(staged)
+                when (status) {
+                    TransactionSynchronization.STATUS_COMMITTED -> files.commit(staged)
+                    TransactionSynchronization.STATUS_ROLLED_BACK -> files.restore(staged)
+                    // An uncertain commit leaves the durable trash journal for reconciliation.
+                    else -> Unit
+                }
             }
         })
     }

@@ -17,7 +17,7 @@ def main():
     parser.add_argument("--build", action="store_true", help="Build :verify images from source first")
     args = parser.parse_args()
     os.chdir(ROOT)
-    for test in ("test_label_catalog.py", "test_recovery.py", "test_cloud_maintenance.py"):
+    for test in ("test_label_catalog.py", "test_recovery.py", "test_cloud_maintenance.py", "test_cloud_integrity.py"):
         subprocess.run([sys.executable, "-B", "scripts/" + test], check=True)
     if args.hardened and (args.av_database is None or not args.av_database.is_dir()):
         raise SystemExit("Hardened verification requires --av-database")

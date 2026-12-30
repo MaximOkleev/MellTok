@@ -2,6 +2,7 @@ import argparse
 import asyncio
 import hashlib
 import os
+import re
 import subprocess
 import time
 import uuid
@@ -340,10 +341,15 @@ def report_run(result: dict):
 def cleanup_temporary_files(max_age_seconds: int = 86400) -> int:
     cutoff = time.time() - max_age_seconds
     deleted = 0
-    for path in VIDEO_DIR.iterdir():
-        if (path.name.endswith((".part", ".tmp")) or ".tmp." in path.name) and path.stat().st_mtime < cutoff:
-            path.unlink(missing_ok=True)
-            deleted += 1
+    # Only the shared reservation protocol creates these disposable partials.
+    # Unknown files and a partial with any reservation remain for manual review.
+    with locked(VIDEO_DIR):
+        for path in VIDEO_DIR.iterdir():
+            if (re.fullmatch(r"\.[a-f0-9]{32}\.part", path.name)
+                    and path.is_file() and not path.is_symlink() and path.stat().st_mtime < cutoff
+                    and not any(VIDEO_DIR.glob(path.name + ".reserve-*"))):
+                path.unlink(missing_ok=True)
+                deleted += 1
     return deleted
 
 

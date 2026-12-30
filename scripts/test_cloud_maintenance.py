@@ -170,6 +170,16 @@ class MonitorTests(unittest.TestCase):
                 self.assertIn("service:backend",unknown)
                 self.assertIn("disk:backend",unknown)
 
+    def test_integrity_report_triggers_alert_only_when_required_or_bad(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder=Path(tmp)
+            self.assertIsNone(m.integrity_alarm(folder))
+            self.assertEqual("warning",m.integrity_alarm(folder,True)["level"])
+            (folder/"integrity.json").write_text(json.dumps({"success":m.now().isoformat(),"error":"corrupt"}))
+            self.assertEqual("warning",m.integrity_alarm(folder)["level"])
+            (folder/"integrity.json").write_text(json.dumps({"success":m.now().isoformat(),"error":""}))
+            self.assertIsNone(m.integrity_alarm(folder))
+
     def test_queue_requires_both_age_and_count(self):
         self.assertIsNone(m.queue_alarm(50,1,10,24,"AI"))
         self.assertIsNone(m.queue_alarm(1,48,10,24,"AI"))

@@ -14,7 +14,8 @@ import java.time.Instant
 @Service
 class ReportModerationService(
     private val reports: VideoReportRepository,
-    private val videos: VideoRepository
+    private val videos: VideoRepository,
+    private val files: VideoFileService
 ) {
     @Transactional
     fun restoreVideo(reportId: Long, resolution: String?): Map<String, Any> {
@@ -24,6 +25,7 @@ class ReportModerationService(
         if (video.processingStatus != VideoProcessingStatus.READY) throw ConflictException("Video is not ready for the feed")
 
         video.requireUploadApproval()
+        files.requirePublicationIntegrity(video)
         val now = Instant.now()
         val message = resolution?.trim()?.takeIf { it.isNotBlank() } ?: "Видео возвращено в ленту"
         val openReports = reports.findAllByVideoIdAndStatus(report.videoId, VideoReportStatus.OPEN)

@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily MellTok media integrity check and retry
+
+[Timer]
+OnCalendar=*-*-* 04:15:00 UTC
+OnUnitInactiveSec=30min
+Persistent=true
+Unit=melltok-cloud-integrity.service
+
+[Install]
+WantedBy=timers.target

@@ -68,6 +68,10 @@ interface VideoRepository : JpaRepository<Video, Long>, JpaSpecificationExecutor
     @Query("""select count(v) from Video v where v.storedFileName in :names
         or v.previewFileName in :names or v.thumbnailSheetFileName in :names""")
     fun countMediaReferences(@Param("names") names: Collection<String>): Long
+
+    @Query("""select count(v) from Video v where v.id <> :id and
+        (v.storedFileName = :name or v.previewFileName = :name or v.thumbnailSheetFileName = :name)""")
+    fun countOtherMediaReferences(@Param("id") id: Long, @Param("name") name: String): Long
     fun findAllByStatus(status: VideoStatus, pageable: Pageable): Page<Video>
     fun countByStatus(status: VideoStatus): Long
 

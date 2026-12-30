@@ -107,7 +107,7 @@ class Project:
         require(config["name"] == project and {"postgres", "backend"} <= config["services"].keys(),
                 "Wrong Compose project")
         self.volumes = {}
-        for role in ("media_data", "importer_data", "maintenance_data"):
+        for role in ("media_data", "importer_data", "maintenance_data", "search_index"):
             name = config["volumes"][role]["name"]
             require(name == f"{project}_{role}", "Refusing external or shared volume")
             self.volumes[role] = name
@@ -158,7 +158,8 @@ class Project:
     def query(self, sql):
         return self.pg("psql -XqAt -v ON_ERROR_STOP=1", input=sql.encode(), stdout=subprocess.PIPE).stdout.decode("utf8").strip()
 
-    def helper_run(self, args, mounts, *, stdout=None):
+    def helper_run(self, args, mounts, *, stdout=None, script="cloud_backup.py"):
+        require(script in ("cloud_backup.py","cloud_integrity.py"),"Unexpected helper script")
         cmd = ["run", "--rm", "--pull=never", "--network", "none", "--read-only",
                "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
                "--memory", "256m", "--memory-swap", "256m", "--cpus", "0.5",
@@ -174,7 +175,7 @@ class Project:
         for kind, source, target, read_only in mounts:
             require("," not in str(source), "Unsupported mount path")
             cmd += ["--mount", f"type={kind},src={source},dst={target}" + (",readonly" if read_only else "")]
-        return docker(*cmd, "--entrypoint", "python", self.helper, "-B", "/scripts/cloud_backup.py",
+        return docker(*cmd, "--entrypoint", "python", self.helper, "-B", "/scripts/" + script,
                       *args, stdout=stdout)
 
     def resume(self, state):

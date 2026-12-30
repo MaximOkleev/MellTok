@@ -45,6 +45,21 @@ def backup_alarm(folder,max_age=26):
     except (OSError,ValueError,TypeError,KeyError):
         return alarm("warning","No verified local backup status")
 
+def integrity_alarm(folder,required=False,max_age=26):
+    path=folder/"integrity.json"
+    if not path.is_file():
+        return alarm("warning","No integrity check report") if required else None
+    try:
+        data=json.loads(path.read_text(encoding="utf8"))
+        if data.get("error"):
+            return alarm("warning","Media consistency check requires attention")
+        stamp=datetime.fromisoformat(data["success"])
+        if (now()-stamp).total_seconds()/3600>=max_age:
+            return alarm("warning","Media consistency report is stale")
+    except (OSError,ValueError,TypeError,KeyError):
+        return alarm("warning","Invalid integrity check report")
+    return None
+
 def maintenance(project,folder):
     marker=folder/"paused.json"
     if not marker.is_file():
@@ -74,7 +89,7 @@ def queue_alarm(count,age,limit,hours,label):
     return None
 
 def collect(project,previous,backup_state,reserve,archive_dirs=(),expected=(),
-            queue_limit=10,queue_hours=24):
+            queue_limit=10,queue_hours=24,require_integrity=False):
     issues={}
     unknown=set()
     counters={}
@@ -84,6 +99,8 @@ def collect(project,previous,backup_state,reserve,archive_dirs=(),expected=(),
         issues["maintenance"]=alarm("critical","Maintenance pause marker is stale; check writer recovery")
     if (item:=backup_alarm(backup_state)):
         issues["backup"]=item
+    if (item:=integrity_alarm(backup_state,require_integrity)):
+        issues["integrity"]=item
     for i,where in enumerate(archive_dirs):
         key=f"backup-disk-{i}"
         try:
@@ -256,7 +273,7 @@ def tick(args):
             project=b.Project(args.project,args.env_file,args.compose_file or
                               [b.ROOT/"docker-compose.cloud.yml",b.ROOT/"docker-compose.cloud-budget.yml"])
             issues,unknown,counters,metrics=collect(project,previous,backup_state,args.reserve_bytes,
-                   args.archive_dir,args.expect_service,args.queue_limit,args.queue_hours)
+                   args.archive_dir,args.expect_service,args.queue_limit,args.queue_hours,args.require_integrity)
         except (OSError,ValueError,KeyError,subprocess.SubprocessError):
             issues={"collector":alarm("critical","Docker monitor cannot access expected project")}
             unknown=set(previous.get("active",{}))-{"collector"}
@@ -281,6 +298,7 @@ def main():
     parser.add_argument("--reserve-bytes",type=int,default=5*GIB)
     parser.add_argument("--queue-limit",type=int,default=10)
     parser.add_argument("--queue-hours",type=float,default=24)
+    parser.add_argument("--require-integrity",action="store_true")
     parser.add_argument("--telegram-token-file",type=Path)
     parser.add_argument("--telegram-chat-id")
     args=parser.parse_args()

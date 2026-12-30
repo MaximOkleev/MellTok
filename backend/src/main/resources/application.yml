@@ -76,6 +76,7 @@ app:
   closed-access: ${APP_CLOSED_ACCESS:false}
   base-url: ${APP_BASE_URL:http://localhost:8080}
   video-dir: ${VIDEO_DIR:/videos}
+  verify-media-integrity: ${APP_VERIFY_MEDIA_INTEGRITY:false}
   frontend-origin: ${FRONTEND_ORIGIN:http://localhost:5173}
   quarantine-report-threshold: ${QUARANTINE_REPORT_THRESHOLD:5}
   max-storage-bytes: ${MAX_STORAGE_BYTES:0}

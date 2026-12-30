@@ -17,7 +17,6 @@ import org.springframework.transaction.support.TransactionTemplate
 import org.springframework.web.multipart.MultipartFile
 import java.nio.channels.FileChannel
 import java.nio.file.*
-import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -168,15 +167,8 @@ class ManualUploadQueue(
             val id = r["id"] as UUID
             cleanupFailed(id, "upload_$id." + r["extension"])
         }
-        val cutoff = Instant.now().minusSeconds(86400)
-        Files.newDirectoryStream(files.baseDir, ".manual-*.pending").use { paths ->
-            for (file in paths) {
-                val id = runCatching { UUID.fromString(file.fileName.toString().removePrefix(".manual-").removeSuffix(".pending")) }
-                    .getOrNull() ?: continue
-                if (Files.getLastModifiedTime(file, LinkOption.NOFOLLOW_LINKS).toInstant().isBefore(cutoff) &&
-                    db.query("select *,status as display_status from manual_uploads where id=?", row, id).isEmpty()) Files.deleteIfExists(file)
-            }
-        }
+        // A pending file without a row may be the only original after a crash.
+        // Leave it for the integrity report and explicit operator review.
         db.update("delete from manual_uploads where not ($active) and updated_at < now() - interval '7 days'")
     }
 

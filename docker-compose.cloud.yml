@@ -41,6 +41,7 @@ services:
     environment:
       APP_CLOSED_ACCESS: "${APP_CLOSED_ACCESS:-false}"
       APP_ISOLATED_DECODE: "true"
+      APP_VERIFY_MEDIA_INTEGRITY: "true"
       APP_QUARANTINE_UPLOADS: "true"
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-melltok}
       SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-melltok}
