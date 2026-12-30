@@ -159,7 +159,7 @@ services:
   prometheus:
     <<: *secure
     profiles: [monitoring]
-    image: prom/prometheus:v3.13.7
+    image: prom/prometheus:v3.17.0
     networks: [monitoring]
     command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=7d"]
     volumes:
