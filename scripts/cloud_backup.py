@@ -592,4 +592,3 @@ if __name__=="__main__":
     except (OSError,ValueError,KeyError,sqlite3.Error,tarfile.TarError,subprocess.SubprocessError) as error:
         print("Cloud backup stopped: "+type(error).__name__,file=sys.stderr)
         sys.exit(1)
-

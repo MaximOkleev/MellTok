@@ -15,4 +15,3 @@ ExecStart=/usr/bin/python3 -B /opt/melltok/scripts/cloud_backup.py backup --proj
 ExecStopPost=/usr/bin/python3 -B /opt/melltok/scripts/cloud_backup.py resume --project melltok-cloud --env-file /etc/melltok/cloud.env --state-dir /var/lib/melltok-backup
 TimeoutStartSec=2h
 TimeoutStopSec=5min
-
