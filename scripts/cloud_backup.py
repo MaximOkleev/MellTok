@@ -182,22 +182,38 @@ class Project:
         marker = state / "paused.json"
         if not marker.exists():
             return
+        try:
+            self._resume(marker)
+        except BaseException:
+            atomic_json(state/"recovery.json", {"project": self.name, "error": "Writer recovery failed",
+                                                 "checked": datetime.now(timezone.utc).isoformat()})
+            raise
+        (state/"recovery.json").unlink(missing_ok=True)
+        marker.unlink()
+
+    def _resume(self, marker):
+        require(not marker.is_symlink(), "Invalid pause marker")
         data = json.loads(marker.read_text(encoding="utf8"))
         require(data["project"] == self.name, "Pause marker belongs to another project")
-        for service, cid in reversed(data["containers"]):
-            require(service in WRITERS, "Invalid writer marker")
+        rows = data["containers"]
+        require([name for name, _ in rows] in (["backend"], list(WRITERS)), "Invalid writer marker")
+        # Validate the complete set before starting even one service.
+        for service, cid in rows:
+            require(re.fullmatch(r"[a-f0-9]{64}", cid) and self.cid(service) == cid,
+                    "Paused container changed; operator review required")
             self.check(cid, service)
+        for service, cid in reversed(rows):
             if output("inspect", "-f", "{{.State.Running}}", cid) != "true":
                 docker("start", cid, stdout=subprocess.DEVNULL)
             if service == "backend":
                 for _ in range(90):
                     status = output("inspect", "-f", "{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}", cid)
-                    if status in ("healthy", "running"):
+                    if status == "healthy":
                         break
                     time.sleep(2)
                 else:
                     raise ValueError("Backend did not recover; pause marker retained")
-        marker.unlink()
+            require(output("inspect", "-f", "{{.State.Running}}", cid) == "true", "Writer did not start")
 
     @contextmanager
     def paused(self, state):
@@ -395,7 +411,8 @@ def decrypt_snapshot(archive, target, gpg, home):
 def rotate(root, archives, days):
     candidates = sorted((p for p in root.iterdir() if re.fullmatch(r"auto-\d{8}-\d{6}-[0-9a-f]{8}",p.name)
                          and p.is_dir() and p.resolve()==p), reverse=True)
-    if len(candidates) <= 2:
+    if len(candidates) < 2:
+        require(not any(root.glob(".rotating-auto-*")), "Insufficient protected snapshots for cleanup")
         return
     for p in candidates[:2]:
         exact_snapshot(p)
@@ -404,22 +421,80 @@ def rotate(root, archives, days):
         r.check_hash(archive, meta["sha256"])
     # Encrypted independent archives are NEVER pruned automatically; only
     # local plaintext copies, after verifying the two newest and their ciphertext.
+    # Only resume a partially deleted directory after verifying both newer copies.
+    # An interrupted unlink must not turn a partial folder into a backup candidate.
     for p in candidates[2:]:
         if (p/"manifest.json").stat().st_mtime < time.time()-days*86400:
             exact_snapshot(p)
-            for name in FILES:
-                (p/name).unlink()
-            p.rmdir()
+            pending = root/(".rotating-"+p.name)
+            require(not pending.exists() and not pending.is_symlink(), "Rotation conflict")
+            p.rename(pending)
+    for p in root.glob(".rotating-auto-*"):
+        name = p.name.removeprefix(".rotating-")
+        require(re.fullmatch(r"auto-\d{8}-\d{6}-[0-9a-f]{8}", name) and name < candidates[1].name
+                and p.resolve()==p and p.is_dir(), "Unexpected rotation target")
+        files = list(p.iterdir())
+        require(all(f.name in FILES and f.is_file() and not f.is_symlink() for f in files),
+                "Unexpected partial snapshot content")
+        for f in files:
+            f.unlink()
+        p.rmdir()
+
+def read_report(path):
+    return json.loads(path.read_text(encoding="utf8")) if path.exists() else {}
+
+
+def daily_action(state, now):
+    """UTC 03:15–04:14. A failed/interrupted run can retry at most every 15 minutes."""
+    now = now.astimezone(timezone.utc)
+    if not 3*60+15 <= now.hour*60 + now.minute < 4*60+15:
+        return None
+    status = read_report(state/"status.json")
+    today = now.date().isoformat()
+    done = status.get("success", "")[:10] == today
+    if done and not (state/"rotation.json").exists():
+        return None
+    previous = read_report(state/"daily.json")
+    if previous:
+        elapsed = (now-datetime.fromisoformat(previous["started"])).total_seconds()
+        if elapsed < 900:
+            return None
+    return "rotate" if done else "backup"
+
+
+def rotate_checked(state, root, archives, retention):
+    # A lingering marker also catches process death between successful backup and cleanup.
+    path = state/"rotation.json"
+    atomic_json(path, {"started": datetime.now(timezone.utc).isoformat(), "pending": True})
+    try:
+        rotate(root, archives, retention)
+    except BaseException:
+        atomic_json(path, {"error": "Snapshot rotation failed", "checked": datetime.now(timezone.utc).isoformat()})
+        raise
+    path.unlink()
+
 
 def backup(project, state, root, archives, gpg, home, recipient, *, retention=14, daily=False):
-    require(root != archives and not root.is_relative_to(archives) and not archives.is_relative_to(root),
-            "Use separate snapshot and encrypted archive directories")
     with lock(state):
         project.resume(state)
-        if daily and (state/"status.json").exists():
-            last = json.loads((state/"status.json").read_text(encoding="utf8"))
-            if not last.get("error") and last.get("success","")[:10] == datetime.now(timezone.utc).date().isoformat():
-                return None
+        now = datetime.now(timezone.utc)
+        action = daily_action(state, now) if daily else "backup"
+        if not action:
+            return None
+        if daily:
+            atomic_json(state/"daily.json", {"started": now.isoformat()})
+        try:
+            root = marker_directory(root, project.name)
+            archives = marker_directory(archives, project.name)
+            require(root != archives and not root.is_relative_to(archives) and not archives.is_relative_to(root),
+                    "Use separate snapshot and encrypted archive directories")
+        except BaseException:
+            if action == "backup":
+                project.report(state, False, "Backup storage unavailable")
+            raise
+        if action == "rotate":
+            rotate_checked(state, root, archives, retention)
+            return None
         name = "auto-" + time.strftime("%Y%m%d-%H%M%S-",time.gmtime()) + secrets.token_hex(4)
         start = time.monotonic()
         try:
@@ -448,13 +523,15 @@ def backup(project, state, root, archives, gpg, home, recipient, *, retention=14
                 encrypt_snapshot(folder,archives/(name+".gpg"),gpg,home,recipient)
                 target = root/name
                 folder.rename(target)
-            rotate(root,archives,retention)
-            project.report(state,True,f"V{schema}, {len(videos)} videos, {len(pending)} queued uploads; encrypted copy created")
-            print(f"Backup complete in {time.monotonic()-start:.1f}s",flush=True)
-            return target
+            r.check_hash(archives/(name+".gpg"), read_report(archives/(name+".gpg.json"))["sha256"])
         except BaseException:
             project.report(state,False,"Retry after checking storage, journal and encryption")
             raise
+        atomic_json(state/"rotation.json", {"started": datetime.now(timezone.utc).isoformat(), "pending": True})
+        project.report(state,True,f"V{schema}, {len(videos)} videos, {len(pending)} queued uploads; encrypted checksum verified")
+        rotate_checked(state, root, archives, retention)
+        print(f"Backup complete in {time.monotonic()-start:.1f}s",flush=True)
+        return target
 
 def restore_verify(folder, *, test_user=False):
     exact_snapshot(folder)
@@ -521,20 +598,21 @@ def restore_volumes(source, target):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     sub=parser.add_subparsers(dest="action",required=True)
-    for action in ("backup","resume","restore-empty"):
+    for action in ("backup","resume","restore-empty","rotate-only"):
         p=sub.add_parser(action)
         p.add_argument("--project",required=True)
         p.add_argument("--env-file",required=True,type=Path)
         p.add_argument("--compose-file",type=Path,action="append")
         p.add_argument("--state-dir",required=True,type=Path)
         p.add_argument("--helper-image",default=HELPER)
-        if action=="backup":
+        if action in ("backup","rotate-only"):
             p.add_argument("--snapshot-dir",required=True,type=Path)
             p.add_argument("--archive-dir",required=True,type=Path)
+            p.add_argument("--retention",type=int,choices=range(1,3651),default=14)
+        if action=="backup":
             p.add_argument("--gpg-home",required=True,type=Path)
             p.add_argument("--recipient",required=True)
             p.add_argument("--gpg",default="gpg")
-            p.add_argument("--retention",type=int,choices=range(1,3651),default=14)
             p.add_argument("--daily",action="store_true")
         if action=="restore-empty":
             p.add_argument("archive",type=Path)
@@ -568,8 +646,23 @@ def main():
             restore_verify(target,test_user=args.test_account)
     else:
         state=private_dir(args.state_dir,create=True)
-        project=Project(args.project,args.env_file,args.compose_file or
-                        [ROOT/"docker-compose.cloud.yml",ROOT/"docker-compose.cloud-budget.yml"],args.helper_image)
+        if args.action=="rotate-only":
+            with lock(state):
+                require((state/"rotation.json").is_file(), "No pending rotation")
+                root=marker_directory(args.snapshot_dir,args.project)
+                archives=marker_directory(args.archive_dir,args.project)
+                require(not root.is_relative_to(archives) and not archives.is_relative_to(root),
+                        "Use separate snapshot and encrypted archive directories")
+                rotate_checked(state,root,archives,args.retention)
+            return
+        try:
+            project=Project(args.project,args.env_file,args.compose_file or
+                            [ROOT/"docker-compose.cloud.yml",ROOT/"docker-compose.cloud-budget.yml"],args.helper_image)
+        except Exception:
+            if args.action=="resume" and (state/"paused.json").exists():
+                atomic_json(state/"recovery.json", {"project":args.project,"error":"Recovery preflight failed",
+                                                    "checked":datetime.now(timezone.utc).isoformat()})
+            raise
         if args.action=="resume":
             with lock(state):
                 project.resume(state)
@@ -580,9 +673,7 @@ def main():
                 restore_verify(target)
                 restore_to_empty(project,target)
         else:
-            root=marker_directory(args.snapshot_dir,args.project)
-            archives=marker_directory(args.archive_dir,args.project)
-            backup(project,state,root,archives,args.gpg,args.gpg_home,args.recipient,retention=args.retention,daily=args.daily)
+            backup(project,state,args.snapshot_dir,args.archive_dir,args.gpg,args.gpg_home,args.recipient,retention=args.retention,daily=args.daily)
 
 if __name__=="__main__":
     def stop(signum, frame):
