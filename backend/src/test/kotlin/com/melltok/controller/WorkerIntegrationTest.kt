@@ -133,6 +133,26 @@ class WorkerIntegrationTest @Autowired constructor(
     }
 
     @Test
+    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named = "MELLTOK_DISPOSABLE_POSTGRES", matches = "true")
+    fun competingWorkersHaveOnlyOneLease() {
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(2)
+        val barrier = java.util.concurrent.CyclicBarrier(2)
+        try {
+            val attempts = listOf(auth, "Worker $other.$key").map { identity ->
+                pool.submit<Int> {
+                    barrier.await(10, java.util.concurrent.TimeUnit.SECONDS)
+                    mvc.perform(post("/internal/worker/v1/claim").contentType("application/json")
+                        .header("Authorization", identity).content("{}")).andReturn().response.status
+                }
+            }
+            assertEquals(listOf(200, 204), attempts.map { it.get(15, java.util.concurrent.TimeUnit.SECONDS) }.sorted())
+            assertEquals(1, jobs.findById(job).get().attempts)
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
     fun bindingAndExpiry() {
         val ticket = claim()
         assertEquals(ticket, claim())

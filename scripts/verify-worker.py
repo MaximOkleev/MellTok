@@ -113,9 +113,14 @@ pause("false")
         worker("check")
         assert sql("select sum(attempts) from video_ai_jobs") == "0"
         calls = root / "client/calls"
-        command = "echo $$ >/private/pid; exec " + " ".join(cli) + " run --config /private/config.json"
+        command = "echo $$ >/private/pid; exec " + " ".join(cli) + " run --config /private/config.json >/private/attempt.log 2>&1"
         docker("exec", "-d", box, "sh", "-c", command)
-        wait(calls.exists)
+        try:
+            wait(calls.exists)
+        except TimeoutError:
+            print((root / "client/attempt.log").read_text(encoding="utf-8")[-900:])
+            print(sql("select status,attempts from video_ai_jobs"))
+            raise
         docker("exec", box, "sh", "-c", "kill -9 $(cat /private/pid)")
         wait(lambda: sql("select count(*) from video_ai_jobs where status='QUEUED'") == "1")
         docker("exec", "-d", box, "sh", "-c", command)

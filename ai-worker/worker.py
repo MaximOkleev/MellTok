@@ -50,10 +50,10 @@ class Lease:
         self.check()
 
 
-def process(client, model, job, path):
+def process(client, model, job, path, *, anonymous=False, volume=None):
     validate(job)
     ticket = job["ticket"]
-    if shutil.disk_usage(path.parent).free < job["sizeBytes"] + 256 * 1024**2:
+    if shutil.disk_usage(volume or path.parent).free < job["sizeBytes"] + 256 * 1024**2:
         raise WorkerError("Недостаточно места для временного видео")
     try:
         with Lease(client, job) as lease:
@@ -71,12 +71,18 @@ def process(client, model, job, path):
         print("Результат:", payload.get("result") or payload["error"], flush=True)
         return "invalid" if payload.get("error") == "MEDIA_INVALID" else operation
     finally:
-        path.unlink(missing_ok=True)
+        if not anonymous:
+            path.unlink(missing_ok=True)
 
 
 def attempt(client, model, job, directory):
     with tempfile.TemporaryDirectory(prefix="attempt-", dir=directory) as work:
         try:
+            # On Linux the kernel also releases the bytes after SIGKILL.
+            if sys.platform == "linux" and Path("/proc/self/fd").is_dir():
+                with tempfile.TemporaryFile() as temporary:
+                    path = Path(f"/proc/{os.getpid()}/fd/{temporary.fileno()}")
+                    return process(client, model, job, path, anonymous=True, volume=tempfile.gettempdir())
             return process(client, model, job, Path(work) / "current.part")
         except InvalidMedia as error:
             ticket = job["ticket"]
