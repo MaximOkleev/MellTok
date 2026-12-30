@@ -311,7 +311,9 @@ def audit(media,state,index,videos,pending,repair=False,*,deletions=None):
         issues[key]+=1
         if detail is not None and len(details[key])<100:
             details[key].append(detail)
-    if repair and state.is_file() and not state.is_symlink():
+    if repair and (state.is_symlink() or (state.exists() and not state.is_file())):
+        raise ValueError("Unsafe import journal; refuse offline repair")
+    if repair and state.is_file():
         with r.stable_readonly(state) as db:
             if r.import_lock_state(db) == "active":
                 raise ValueError("Live import lease; refuse all offline repair")

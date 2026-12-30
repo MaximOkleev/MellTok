@@ -155,6 +155,7 @@ def stable_readonly(path):
                 "SQLite sidecar present; use offline repair rather than ignoring WAL")
         st=path.stat()
         return (st.st_dev,st.st_ino,st.st_size,st.st_mtime_ns,st.st_ctime_ns)
+    require(not path.is_symlink() and path.is_file(), "Unsafe SQLite journal")
     db=readonly(path)
     try:
         try:
