@@ -1,4 +1,4 @@
-const CACHE = 'melltok-offline-v7'
+const CACHE = 'melltok-offline-v8'
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(['/offline.html','/mell-192.png','/offline.js'])))
 })

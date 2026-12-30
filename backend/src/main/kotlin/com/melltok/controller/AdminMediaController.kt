@@ -20,26 +20,31 @@ import org.springframework.web.bind.annotation.RestController
 class AdminMediaController(
     private val videoMedia: VideoMediaService,
     private val grants: AdminMediaGrantService,
-    private val responses: MediaResponseFactory
+    private val responses: MediaResponseFactory,
+    private val auth: com.melltok.service.AuthService,
+    private val accessPolicy: com.melltok.config.AccessPolicy
 ) {
     @Operation(summary = "Получить административное превью видео", operationId = "getAdminVideoPreview")
     @GetMapping("/{id}/preview")
-    fun preview(@PathVariable id: Long, @RequestParam(required = false) grant: String?): ResponseEntity<Resource> {
-        grants.requireValid(grant, id)
+    fun preview(@PathVariable id: Long, @RequestParam(required = false) grant: String?,
+                @RequestHeader("Authorization", required = false) authorization: String?): ResponseEntity<Resource> {
+        grants.requireValid(grant, id, if (accessPolicy.closed) auth.requireAdminSession(authorization).id else null)
         return responses.image(videoMedia.adminPreview(id), privateContent = true)
     }
 
     @Operation(summary = "Получить административный лист миниатюр", operationId = "getAdminVideoThumbnailSheet")
     @GetMapping("/{id}/thumbnail-sheet")
-    fun thumbnailSheet(@PathVariable id: Long, @RequestParam(required = false) grant: String?): ResponseEntity<Resource> {
-        grants.requireValid(grant, id)
+    fun thumbnailSheet(@PathVariable id: Long, @RequestParam(required = false) grant: String?,
+                @RequestHeader("Authorization", required = false) authorization: String?): ResponseEntity<Resource> {
+        grants.requireValid(grant, id, if (accessPolicy.closed) auth.requireAdminSession(authorization).id else null)
         return responses.image(videoMedia.adminThumbnailSheet(id), privateContent = true)
     }
 
     @Operation(summary = "Получить административный видеофайл", operationId = "getAdminVideoFile")
     @GetMapping("/{id}/file", headers = ["!Range"])
-    fun file(@PathVariable id: Long, @RequestParam(required = false) grant: String?): ResponseEntity<Resource> {
-        grants.requireValid(grant, id)
+    fun file(@PathVariable id: Long, @RequestParam(required = false) grant: String?,
+                @RequestHeader("Authorization", required = false) authorization: String?): ResponseEntity<Resource> {
+        grants.requireValid(grant, id, if (accessPolicy.closed) auth.requireAdminSession(authorization).id else null)
         return responses.file(videoMedia.adminFile(id), privateContent = true)
     }
 
@@ -48,9 +53,10 @@ class AdminMediaController(
     fun fileRange(
         @PathVariable id: Long,
         @RequestParam(required = false) grant: String?,
-        @RequestHeader(HttpHeaders.RANGE) rangeHeader: String
+        @RequestHeader(HttpHeaders.RANGE) rangeHeader: String,
+        @RequestHeader("Authorization", required = false) authorization: String?
     ): ResponseEntity<Resource> {
-        grants.requireValid(grant, id)
+        grants.requireValid(grant, id, if (accessPolicy.closed) auth.requireAdminSession(authorization).id else null)
         return responses.fileRange(videoMedia.adminFile(id), rangeHeader, privateContent = true)
     }
 }

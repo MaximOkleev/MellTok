@@ -51,6 +51,7 @@ services:
       IMPORTER_URL: http://telegram-importer:8090
       SEARCH_VISION_URL: http://video-search:8091
       VIDEO_DIR: /videos
+      APP_CLOSED_ACCESS: "${APP_CLOSED_ACCESS:-false}"
       APP_COOKIE_SECURE: "${COOKIE_SECURE:-false}"
       FRONTEND_ORIGIN: "${FRONTEND_ORIGIN:-http://localhost:5173,http://127.0.0.1:5173}"
       ADMIN_USERNAME: ${ADMIN_USERNAME:-}

@@ -18,6 +18,7 @@ private const val SESSION = "melltok_session"
 @Component
 class SessionCookies(
     @Value("\${app.cookie-secure:true}") private val secure: Boolean,
+    private val accessPolicy: AccessPolicy,
     @Value("\${app.frontend-origin:http://localhost:5173}") frontendOrigin: String
 ) : OncePerRequestFilter() {
     private val origins = frontendOrigin.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
@@ -38,7 +39,8 @@ class SessionCookies(
         val origin = request.getHeader(HttpHeaders.ORIGIN)
         val authRoute = request.requestURI.startsWith("/api/auth/")
         val explicit = request.getHeader(HttpHeaders.AUTHORIZATION)
-        if (authRoute || jwt != null || explicit != null || request.requestURI.startsWith("/api/admin/")) {
+        if (authRoute || jwt != null || explicit != null || request.requestURI.startsWith("/api/admin/") ||
+            (accessPolicy.closed && request.requestURI.startsWith("/api/"))) {
             response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store")
         }
         // A non-simple header requires CORS preflight. Also protect sign-in before a cookie exists.

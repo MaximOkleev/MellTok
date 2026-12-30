@@ -43,6 +43,8 @@ data class ActiveSession(val user: User, val id: UUID)
 @Service
 class AuthService(
     private val factors: AccountFactors,
+    private val accessPolicy: com.melltok.config.AccessPolicy,
+    private val invitations: InvitationService,
     private val userRepository: UserRepository,
     private val sessions: UserSessionRepository,
     private val userDataService: UserDataService,
@@ -86,9 +88,10 @@ class AuthService(
     }
 
     @Transactional
-    fun register(username: String, password: String): AuthResponse {
+    fun register(username: String, password: String, invitation: String? = null): AuthResponse {
         validatePasswordBytes(password)
         val cleanUsername = username.trim()
+        if (accessPolicy.closed) invitations.consume(invitation)
         if (userRepository.existsByUsername(cleanUsername)) throw ConflictException("Username already exists")
 
         val user = userRepository.save(

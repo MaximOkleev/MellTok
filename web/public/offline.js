@@ -5,6 +5,7 @@ const statusText = get('status')
 const id = Number(new URLSearchParams(location.search).get('save'))
 const mb = bytes => (bytes / 1048576).toFixed(1) + ' МБ'
 let db, playing, controller
+let policyAllowed = false
 const limit = 500 * 1048576
 const publicFetch = (url, options) => fetch(url, {credentials:'omit', cache:'no-store', redirect:'error', ...options})
 const keep = get('keep')
@@ -73,6 +74,7 @@ function stop() {
 }
 
 async function playFile(file, row) {
+  if (!policyAllowed) return
   stop()
   player.src = URL.createObjectURL(file)
   playing = row
@@ -124,6 +126,7 @@ get('sync').onclick = async () => {
 }
 
 async function show() {
+  if (!policyAllowed || !db) return false
   const rows = await transaction(['titles'], 'readonly', store => store('titles').getAll())
   get('clear').hidden = !rows.length
   get('info').textContent = rows.length ? 'Занято ' + mb(rows.reduce((n,r) => n + r.size, 0)) + ' из 500 МБ · Доступно всем в этом браузере'
@@ -252,7 +255,8 @@ async function compress(file, signal) {
 }
 
 async function download(title) {
-  if (controller) return
+  if (controller || !policyAllowed) return
+  if (!await permitOffline()) { excludeOffline(); return }
   const persist = keep.checked
   controller = new AbortController()
   const signal = controller.signal
@@ -328,7 +332,39 @@ async function download(title) {
   }
 }
 
+async function permitOffline() {
+  let last = null
+  try { last = localStorage.getItem('melltok_access_mode') } catch { /* Storage blocked */ }
+  try {
+    const response = await publicFetch('/api/auth/access-mode')
+    if (!response.ok) throw Error()
+    const mode = await response.json()
+    const allowed = mode.closedAccess === false && mode.offlineAllowed === true
+    try { localStorage.setItem('melltok_access_mode', allowed ? 'open' : 'closed') } catch { /* Storage blocked */ }
+    return allowed
+  } catch { return last === 'open' && !navigator.onLine }
+}
+
+function excludeOffline() {
+  policyAllowed = false
+  lock()
+  get('offer').hidden = get('clear').hidden = true
+  get('list').replaceChildren()
+  get('info').textContent = ''
+  statusText.textContent = 'Сохранение и просмотр без сети в закрытом режиме отключены.'
+}
+
+window.addEventListener('storage', e => {
+  if (e.key === 'melltok_access_mode' && e.newValue === 'closed') excludeOffline()
+})
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState === 'visible' && navigator.onLine && policyAllowed && !await permitOffline()) excludeOffline()
+})
+
 async function init() {
+  policyAllowed = await permitOffline()
+  if (!policyAllowed) { excludeOffline(); return }
+
   if (!navigator.onLine || location.pathname !== '/offline.html') {
     document.querySelector('h1').textContent = 'Нет соединения с MellTok'
     get('back').textContent = 'Повторить'

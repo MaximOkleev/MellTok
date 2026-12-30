@@ -29,7 +29,7 @@ class AdminMediaGrantService(private val sessions: UserSessionRepository) {
         return token
     }
 
-    fun requireValid(token: String?, videoId: Long) {
+    fun requireValid(token: String?, videoId: Long, expectedSession: UUID? = null) {
         val grant = token?.takeIf { it.length in 40..64 }?.let(grants::get)
         val now = Instant.now()
         if (grant == null || grant.videoId != videoId || !grant.expiresAt.isAfter(now) ||
@@ -37,6 +37,7 @@ class AdminMediaGrantService(private val sessions: UserSessionRepository) {
             if (token != null) grants.remove(token)
             throw UnauthorizedException("Admin media access expired")
         }
+        if (expectedSession != null && grant.sessionId != expectedSession) throw UnauthorizedException("Admin media access expired")
     }
 
     @Scheduled(fixedDelay = 3_600_000L)

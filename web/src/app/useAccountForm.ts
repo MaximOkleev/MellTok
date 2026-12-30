@@ -48,7 +48,7 @@ export function useAccountForm({
 
     try {
       const nextAuth = mode === 'register'
-          ? await registerUser(username, password)
+          ? await registerUser(username, password, String(new FormData(event.currentTarget).get('invitation') || '').trim() || undefined)
           : await loginUser(username, password, String(new FormData(event.currentTarget).get('factor') || '').trim() || undefined)
       await onSignedIn(nextAuth, loginIntent.current, loginPath.current, mode === 'register')
       setPassword('')

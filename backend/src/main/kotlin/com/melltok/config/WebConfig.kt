@@ -15,7 +15,8 @@ import org.springframework.web.servlet.config.annotation.InterceptorRegistry
 class WebConfig(
     @Value("\${app.frontend-origin:http://localhost:5173}") private val frontendOrigin: String,
     private val rateLimitInterceptor: RateLimitInterceptor,
-    private val auth: AuthService
+    private val auth: AuthService,
+    private val accessPolicy: AccessPolicy
 ) : WebMvcConfigurer {
     override fun addCorsMappings(registry: CorsRegistry) {
         registry.addMapping("/api/**")
@@ -30,6 +31,18 @@ class WebConfig(
 
     override fun addInterceptors(registry: InterceptorRegistry) {
         registry.addInterceptor(rateLimitInterceptor).addPathPatterns("/api/**", "/internal/**")
+        if (accessPolicy.closed) {
+            registry.addInterceptor(object : HandlerInterceptor {
+                override fun preHandle(request: HttpServletRequest, response: HttpServletResponse, handler: Any): Boolean {
+                    response.setHeader(HttpHeaders.CACHE_CONTROL, "private, no-store")
+                    if (request.method == "OPTIONS") return true
+                    if (request.requestURI.startsWith("/api/admin/")) auth.requireAdmin(request.getHeader(HttpHeaders.AUTHORIZATION))
+                    else auth.requireUser(request.getHeader(HttpHeaders.AUTHORIZATION))
+                    return true
+                }
+            }).addPathPatterns("/api/**").excludePathPatterns("/api/auth/access-mode", "/api/auth/login",
+                "/api/auth/register", "/api/auth/logout")
+        }
         // Lazy multipart resolution lets us check the role before reading file parts.
         // The controller checks again after the upload, since roles can change meanwhile.
         val transfers = java.util.concurrent.Semaphore(5)

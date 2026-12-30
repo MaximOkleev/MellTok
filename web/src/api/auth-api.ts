@@ -47,9 +47,9 @@ export function logoutUser(sessionKey: string): Promise<void> {
   return apiClient.request<void>('POST', '/api/auth/logout', { sessionKey })
 }
 
-export function registerUser(username: string, password: string): Promise<AuthResponse> {
+export function registerUser(username: string, password: string, invitation?: string): Promise<AuthResponse> {
   return apiClient.request<Profile>('POST', '/api/auth/register', {
-    body: { username, password }
+    body: { username, password, invitation }
   }).then(account)
 }
 

@@ -39,6 +39,7 @@ services:
       upload-check:
         condition: service_started
     environment:
+      APP_CLOSED_ACCESS: "${APP_CLOSED_ACCESS:-false}"
       APP_ISOLATED_DECODE: "true"
       APP_QUARANTINE_UPLOADS: "true"
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-melltok}

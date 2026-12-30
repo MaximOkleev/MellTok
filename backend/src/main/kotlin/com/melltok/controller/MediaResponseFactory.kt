@@ -18,7 +18,7 @@ import java.nio.file.Path
 import java.time.Duration
 
 @Component
-class MediaResponseFactory(private val registry: MeterRegistry) {
+class MediaResponseFactory(private val registry: MeterRegistry, private val accessPolicy: com.melltok.config.AccessPolicy) {
     fun image(path: Path, privateContent: Boolean = false): ResponseEntity<Resource> {
         val resource = FileSystemResource(path)
         val builder = ResponseEntity.ok()
@@ -28,7 +28,7 @@ class MediaResponseFactory(private val registry: MeterRegistry) {
             .lastModified(Files.getLastModifiedTime(path).toMillis())
             .contentType(MediaType.IMAGE_JPEG)
             .contentLength(resource.contentLength())
-        if (privateContent) builder.cacheControl(CacheControl.noStore().cachePrivate())
+        if (privateContent || accessPolicy.closed) builder.cacheControl(CacheControl.noStore().cachePrivate())
         else builder.cacheControl(CacheControl.maxAge(Duration.ofDays(7)).cachePublic().immutable())
         return builder.body(resource)
     }
@@ -89,7 +89,7 @@ class MediaResponseFactory(private val registry: MeterRegistry) {
             .eTag("\"${Files.size(path)}-${Files.getLastModifiedTime(path).toMillis()}\"")
             .header("Referrer-Policy", "no-referrer")
             .contentType(videoMediaType(path.fileName.toString()))
-        if (privateContent) builder.cacheControl(CacheControl.noStore().cachePrivate())
+        if (privateContent || accessPolicy.closed) builder.cacheControl(CacheControl.noStore().cachePrivate())
         return builder
     }
 
@@ -103,7 +103,7 @@ class MediaResponseFactory(private val registry: MeterRegistry) {
             .header(HttpHeaders.CONTENT_RANGE, "bytes */$contentLength")
             .header("Referrer-Policy", "no-referrer")
             .contentType(mediaType)
-        if (privateContent) builder.cacheControl(CacheControl.noStore().cachePrivate())
+        if (privateContent || accessPolicy.closed) builder.cacheControl(CacheControl.noStore().cachePrivate())
         return builder.build()
     }
 

@@ -125,6 +125,7 @@ export interface CollectionMoveInput {
 export interface RegisterRequest {
   "username": string
   "password": string
+  "invitation"?: string | null
 }
 
 export interface AuthResponse {
@@ -200,6 +201,28 @@ export interface AiAnalyzeVideosRequest {
 
 export interface ResolveReportRequest {
   "resolution"?: string | null
+}
+
+export interface CreateInvitationRequest {
+  "validHours"?: number
+  "maxUses"?: number
+}
+
+export interface CreatedInvitationDto {
+  "invitation": InvitationDto
+  "code": string
+}
+
+export interface InvitationDto {
+  "id": number
+  "createdBy": number
+  "createdAt": string
+  "expiresAt": string
+  "maxUses": number
+  "usedCount": number
+  "revokedAt"?: string | null
+  "revokedBy"?: number | null
+  "active": boolean
 }
 
 export interface TelegramImportRequest {
@@ -286,6 +309,11 @@ export interface CurrentUserDto {
   "username": string
   "role": "USER" | "ADMIN"
   "createdAt": string
+}
+
+export interface AccessModeDto {
+  "closedAccess": boolean
+  "offlineAllowed": boolean
 }
 
 export interface AdminStatItemDto {
@@ -800,6 +828,18 @@ export class ApiClient {
     return this.request<Record<string, unknown>>("POST", buildUrl("/api/admin/reports/{id}/restore", args), { ...options, body: args.body })
   }
 
+  async list(args: Record<string, never> = {} as Record<string, never>, options: RequestOptions = {}): Promise<Array<InvitationDto>> {
+    return this.request<Array<InvitationDto>>("GET", buildUrl("/api/admin/invitations", {}), { ...options })
+  }
+
+  async create(args: { body: CreateInvitationRequest } = {} as { body: CreateInvitationRequest }, options: RequestOptions = {}): Promise<CreatedInvitationDto> {
+    return this.request<CreatedInvitationDto>("POST", buildUrl("/api/admin/invitations", {}), { ...options, body: args.body })
+  }
+
+  async revoke(args: { path: { "id": number } } = {} as { path: { "id": number } }, options: RequestOptions = {}): Promise<InvitationDto> {
+    return this.request<InvitationDto>("POST", buildUrl("/api/admin/invitations/{id}/revoke", args), { ...options })
+  }
+
   async runTelegramImport(args: { body: TelegramImportRequest } = {} as { body: TelegramImportRequest }, options: RequestOptions = {}): Promise<Record<string, unknown>> {
     return this.request<Record<string, unknown>>("POST", buildUrl("/api/admin/import/telegram", {}), { ...options, body: args.body })
   }
@@ -910,6 +950,10 @@ export class ApiClient {
 
   async factorStatus(args: Record<string, never> = {} as Record<string, never>, options: RequestOptions = {}): Promise<Record<string, boolean>> {
     return this.request<Record<string, boolean>>("GET", buildUrl("/api/auth/factor", {}), { ...options })
+  }
+
+  async accessMode(args: Record<string, never> = {} as Record<string, never>, options: RequestOptions = {}): Promise<AccessModeDto> {
+    return this.request<AccessModeDto>("GET", buildUrl("/api/auth/access-mode", {}), { ...options })
   }
 
   async getAdminVideos(args: { query?: { "status"?: string; "issue"?: string; "page"?: number; "size"?: number } } = {} as { query?: { "status"?: string; "issue"?: string; "page"?: number; "size"?: number } }, options: RequestOptions = {}): Promise<VideoPageDto> {

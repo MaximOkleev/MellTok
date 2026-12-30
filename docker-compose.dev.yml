@@ -35,6 +35,7 @@ services:
       ADMIN_USERNAME: dev-admin
       ADMIN_PASSWORD: ${DEV_ADMIN_PASSWORD:?Set a local development password}
       VIDEO_DIR: /videos
+      APP_CLOSED_ACCESS: "${APP_CLOSED_ACCESS:-false}"
       APP_COOKIE_SECURE: "${DEV_HTTPS:-false}"
       FRONTEND_ORIGIN: "${DEV_ORIGIN:?Run scripts/dev.py}"
       SEARCH_VISION_URL: "${DEV_VISION_URL:-}"

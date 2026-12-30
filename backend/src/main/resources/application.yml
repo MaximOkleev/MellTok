@@ -72,6 +72,7 @@ ollama:
   url: ${OLLAMA_URL:http://host.docker.internal:11434}
 
 app:
+  closed-access: ${APP_CLOSED_ACCESS:false}
   base-url: ${APP_BASE_URL:http://localhost:8080}
   video-dir: ${VIDEO_DIR:/videos}
   frontend-origin: ${FRONTEND_ORIGIN:http://localhost:5173}

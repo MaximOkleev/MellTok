@@ -3,6 +3,9 @@ import React, { useEffect, useState } from 'react'
 import { apiClient } from '../api/client'
 import { readAuth } from '../api/session'
 
+import { InvitationPanel } from './InvitationPanel'
+import { isClosedAccess } from '../api/access-mode'
+
 const labels = {
   VIDEO_UPLOAD:'Загрузка видео', VIDEO_EDIT:'Правка видео', VIDEO_ACTIVE:'Публикация видео',
   VIDEO_QUARANTINED:'Карантин видео', VIDEO_HIDDEN:'Скрытие видео', VIDEO_DELETE:'Удаление видео',
@@ -41,6 +44,7 @@ export function UsersTab({ userSearch, setUserSearch, filteredUsers, updateUserR
     <div className="content-tab-panel">
       <h2>Пользователи</h2>
       <AuditLog/>
+      {isClosedAccess() && <InvitationPanel/>}
       <input
           className="users-search"
           value={userSearch}

@@ -1,4 +1,5 @@
 import { Dialog } from './Dialog'
+import { isClosedAccess } from '../api/access-mode'
 import { Sessions } from './Sessions'
 import { FactorSettings } from './FactorSettings'
 import { AppearancePicker, AppleButton } from '../ui/Appearance'
@@ -31,7 +32,7 @@ export function AccountDialogs({
 
   return (
     <>
-      {dialog==='login' && <Dialog title={mode==='login'?'Вход в MellTok':'Регистрация'} close={closeDialog}>
+      {dialog==='login' && <Dialog title={mode==='login'?'Вход в MellTok':'Регистрация'} close={closeDialog} dismissible={!isClosedAccess() || !!auth}>
         <form className="login-form" onSubmit={submitAuth}>
           <div className="auth-switch" ref={authTabs}>
             <button type="button" aria-pressed={mode==='login'} className={mode==='login'?'active':''} onClick={()=>{setMode('login');setError('')}}>Вход</button>
@@ -39,12 +40,13 @@ export function AccountDialogs({
           </div>
           <label>Логин<input autoFocus required value={username} onChange={e=>setUsername(e.target.value)} placeholder="Ваш логин" autoComplete="username"/></label>
           <label>Пароль<input required value={password} onChange={e=>setPassword(e.target.value)} type="password" placeholder="Пароль" autoComplete={mode==='login'?'current-password':'new-password'}/></label>
+          {mode==='register' && isClosedAccess() && <label>Код приглашения<input name="invitation" required maxLength={64} autoComplete="off" autoCapitalize="none" spellCheck={false} placeholder="Код от администратора"/></label>}
           {mode==='login' && <label>Код, если подключён второй фактор
             <input name="factor" autoComplete="one-time-code" maxLength={64} autoCapitalize="none" spellCheck={false} placeholder="Из приложения или резервный"/>
           </label>}
           {error && <p role="alert">{error}</p>}
           <AppleButton className="hot" disabled={busy}>{busy?'Подождите…':mode==='login'?'Войти':'Зарегистрироваться'}</AppleButton>
-          <button type="button" className="subtle" onClick={closeDialog}>Смотреть без входа</button>
+          {!isClosedAccess() && <button type="button" className="subtle" onClick={closeDialog}>Смотреть без входа</button>}
         </form>
       </Dialog>}
       {dialog==='appearance' && <Dialog title="Оформление" close={closeDialog}><AppearancePicker standalone/></Dialog>}
