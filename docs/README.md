@@ -1,6 +1,7 @@
 # Документация MellTok
 
 - [Актуальный план Yandex Cloud и закрытие проблем](yandex-cloud-roadmap.md).
+- [Дорожная карта после покупки сервера и запуска](post-launch-roadmap.md).
 - [Закрытая группа и приглашения](closed-access.md).
 - [Linux-бэкапы и восстановление](cloud-backup.md) · [Лёгкий мониторинг](cloud-monitor.md).
 - [Сверка файлов и аварийное восстановление](cloud-integrity.md).
