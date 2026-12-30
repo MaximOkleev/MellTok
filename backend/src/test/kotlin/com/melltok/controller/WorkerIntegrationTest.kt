@@ -59,12 +59,14 @@ class WorkerIntegrationTest @Autowired constructor(
         Files.deleteIfExists(registry)
     }
 
-    private fun call(path: String, body: String = "{}", expected: Int = 200, header: String? = auth, public: Boolean = false): ByteArray {
+    private fun call(path: String, body: String = "{}", expected: Int = 200, header: String? = auth,
+                     public: Boolean = false, mediaError: Boolean = false): ByteArray {
         val req = post("/internal/worker/v1/$path").contentType("application/json").content(body)
         if (header != null) req.header("Authorization", header)
         if (public) req.header("X-MellTok-Public", "1")
         val response = mvc.perform(req).andReturn().response
         assertEquals(expected, response.status, path)
+        assertEquals(if (mediaError) "MEDIA_INVALID" else null, response.getHeader("X-Worker-Error"))
         return response.contentAsByteArray
     }
 
@@ -163,8 +165,8 @@ class WorkerIntegrationTest @Autowired constructor(
             dto.replace("\"ticket\"", "\"previewFileName\":\"test\",\"ticket\""),
             dto.replace("\"attempt\"", "\"attempt\":1,\"attempt\""))) call("complete", invalid, 400)
         Files.write(file, ByteArray(data.size))
-        call("download", ticket, 409)
-        call("complete", dto, 409)
+        call("download", ticket, 409, mediaError = true)
+        call("complete", dto, 409, mediaError = true)
         Files.write(file, data)
         repeat(2) { assertArrayEquals(data, call("download", ticket)) }
         assertEquals("APPLIED", json.readTree(call("complete", dto))["status"].asText())
