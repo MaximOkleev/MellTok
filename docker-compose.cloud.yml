@@ -10,6 +10,7 @@ services:
     image: postgres:16.16-alpine
     networks: [database]
     environment:
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C.UTF-8"
       POSTGRES_DB: ${POSTGRES_DB:-melltok}
       POSTGRES_USER: ${POSTGRES_USER:-melltok}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
