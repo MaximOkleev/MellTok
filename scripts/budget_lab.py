@@ -47,13 +47,19 @@ class Lab:
                         CLOUD_UPLOAD_CHECK_IMAGE="mt39-scan:test", UPLOAD_AV_DATABASE_DIR=str(av.resolve()))
         override = {}
         for name, (cpu, mem) in self.limits.items():
-            override[name] = dict(cpus=cpu, mem_limit=f"{mem}m", memswap_limit=f"{mem}m", restart="no")
+            # With the host reserve, test the same checked-in overlay intended for deployment.
+            # Only the disposable lab's restart policy belongs in this generated override.
+            override[name] = dict(restart="no") if reserve_host else dict(
+                cpus=cpu, mem_limit=f"{mem}m", memswap_limit=f"{mem}m", restart="no")
         override["backend"].update(environment={"AI_WORKER_REGISTRY": "/access/workers"},
                                    volumes=[dict(type="bind", source=str(base / "access"), target="/access", read_only=True)])
         (base / "limits.json").write_text(json.dumps({"services": override}), encoding="utf-8")
         (base / "empty.env").touch()
         self.command = ["compose", "--env-file", str(base / "empty.env"), "-p", self.name,
-                        "-f", str(ROOT / "docker-compose.cloud.yml"), "-f", str(base / "limits.json")]
+                        "-f", str(ROOT / "docker-compose.cloud.yml")]
+        if reserve_host:
+            self.command += ["-f", str(ROOT / "docker-compose.cloud-budget.yml")]
+        self.command += ["-f", str(base / "limits.json")]
         self.monitors = []
         self.ids = {}
         self.box = None
