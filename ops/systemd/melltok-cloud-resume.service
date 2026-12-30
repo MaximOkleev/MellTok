@@ -1,0 +1,18 @@
+[Unit]
+Description=Recover only previously paused MellTok writers after boot
+Requires=docker.service
+After=docker.service
+Before=melltok-cloud-backup.service
+ConditionPathExists=/var/lib/melltok-backup/paused.json
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/opt/melltok
+UMask=0077
+NoNewPrivileges=true
+ExecStart=/usr/bin/python3 -B /opt/melltok/scripts/cloud_backup.py resume --project melltok-cloud --env-file /etc/melltok/cloud.env --state-dir /var/lib/melltok-backup
+TimeoutStartSec=5min
+
+[Install]
+WantedBy=multi-user.target
