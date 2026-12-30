@@ -129,7 +129,8 @@ def reserve(root, size, quota, floor):
 
 class DownloadSink:
     """Block oversized Telethon writes before data reaches the shared volume."""
-    def __init__(self, lease, stream):
+    def __init__(self, lease, stream, check_owner=None):
+        self.check_owner = check_owner
         self.lease = lease
         self.stream = stream
         self.touched = time.monotonic()
@@ -138,6 +139,8 @@ class DownloadSink:
         return os.fspath(self.lease.path)
 
     def write(self, data):
+        if self.check_owner:
+            self.check_owner()
         if self.stream.tell() + len(data) > self.lease.size:
             raise ValueError("download exceeds declared size")
         if time.monotonic() - self.touched >= 60:

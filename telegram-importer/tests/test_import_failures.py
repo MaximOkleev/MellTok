@@ -396,6 +396,46 @@ class ImportFailureTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(common.is_imported(self.conn, 123))
         self.assertEqual(self.counters['registered'], 1)
 
+    async def test_stale_download_cannot_publish(self):
+        import import_lease
+        async def download(file):
+            file.write(b'abc')
+            with self.conn:
+                self.conn.execute("UPDATE import_lock SET owner_token='successor'")
+        self.message.download_media.side_effect = download
+        try:
+            with self.assertRaises(import_lease.LeaseLost):
+                await self.run_message()
+            self.assertEqual(list(self.root.iterdir()), [])
+            importer.send_to_backend.assert_not_called()
+            self.assertEqual('DOWNLOADING', self.conn.execute(
+                "SELECT status FROM import_jobs WHERE message_id=123").fetchone()[0])
+            self.assertIsNone(import_lease.acquire(self.conn))
+        finally:
+            with self.conn:
+                self.conn.execute("UPDATE import_lock SET locked=0, owner_token=NULL, expires_at=NULL")
+
+    async def test_recover_after_lost_registration_response(self):
+        async def download(file):
+            file.write(b'abc')
+        self.message.download_media.side_effect = download
+        common.begin_job(self.conn, 123, "tg_123.mp4")
+        (self.root / "tg_123.mp4").write_bytes(b"abc")
+        import hashlib
+        common.update_job(self.conn, 123, "PROCESSING", file_hash=hashlib.sha256(b"abc").hexdigest(), size_bytes=3)
+        telegram = MagicMock()
+        telegram.__aenter__.return_value = telegram
+        telegram.get_entity = AsyncMock(return_value=1)
+        telegram.get_messages = AsyncMock(return_value=[self.message])
+        with patch.object(importer, "client", return_value=telegram), patch.object(importer, "chat_ref", return_value=1), \
+                patch.object(importer, "send_to_backend", return_value={"saved": False}) as post:
+            self.assertEqual(1, (await importer.run_import(limit=1))["recovered"])
+            await self.run_message()
+            post.assert_called_once()
+            self.message.download_media.assert_not_called()
+            self.assertTrue(common.is_imported(self.conn, 123))
+            self.assertEqual(b"abc", (self.root / "tg_123.mp4").read_bytes())
+
     async def test_success_publishes_file_and_marks_job_ready(self):
         async def download(file):
             Path(file).write_bytes(b'123')
