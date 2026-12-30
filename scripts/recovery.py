@@ -316,7 +316,7 @@ def verify(folder, override=None, digest=None):
     return dump, archive
 
 
-def unpack(archive, target):
+def unpack(archive, target, *, allow_pending=False):
     """Only materialize regular media and importer state. Never extract session credentials."""
     left = shutil.disk_usage(target).free - 5 * 1024**3
     with tarfile.open(archive, "r|gz") as tar:
@@ -330,7 +330,8 @@ def unpack(archive, target):
             if path.parent == Path("telegram-importer/sessions") or path.name == ".gitkeep":
                 continue
             if path.parent == MEDIA:
-                media_name(path.name)
+                if not (allow_pending and re.fullmatch(r"\.manual-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\.pending", path.name)):
+                    media_name(path.name)
             else:
                 require(path in (STATE, STATE.with_name(STATE.name + "-wal")), "Unexpected archive member")
             left -= item.size

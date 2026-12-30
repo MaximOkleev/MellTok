@@ -1,0 +1,12 @@
+[Unit]
+Description=Daily MellTok backup and retry
+
+[Timer]
+OnCalendar=*-*-* 03:15:00 UTC
+OnUnitInactiveSec=15min
+Persistent=true
+Unit=melltok-cloud-backup.service
+
+[Install]
+WantedBy=timers.target
+

@@ -1,0 +1,18 @@
+[Unit]
+Description=MellTok daily cloud backup (maintenance window)
+Requires=docker.service
+After=docker.service
+RequiresMountsFor=/mnt/melltok-snapshots /mnt/melltok-archives
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/opt/melltok
+EnvironmentFile=/etc/melltok/backup.env
+UMask=0077
+NoNewPrivileges=true
+ExecStart=/usr/bin/python3 -B /opt/melltok/scripts/cloud_backup.py backup --project melltok-cloud --env-file /etc/melltok/cloud.env --state-dir /var/lib/melltok-backup --snapshot-dir /mnt/melltok-snapshots --archive-dir /mnt/melltok-archives --gpg-home /var/lib/melltok-backup/gpg-public --recipient ${MELLTOK_BACKUP_RECIPIENT} --daily
+ExecStopPost=/usr/bin/python3 -B /opt/melltok/scripts/cloud_backup.py resume --project melltok-cloud --env-file /etc/melltok/cloud.env --state-dir /var/lib/melltok-backup
+TimeoutStartSec=2h
+TimeoutStopSec=5min
+
