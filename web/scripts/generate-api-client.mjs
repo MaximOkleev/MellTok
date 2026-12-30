@@ -1,4 +1,5 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { pathToFileURL } from 'node:url'
 
 const openApiUrl = process.env.OPENAPI_URL ?? 'http://localhost:8080/api-docs'
 const outputUrl = new URL('../src/generated/api-client.ts', import.meta.url)
@@ -26,13 +27,18 @@ function refName(ref) {
   return safeName(ref.split('/').pop())
 }
 
-function tsType(schema) {
+export function tsType(schema) {
   if (!schema) return 'unknown'
   if (schema.$ref) return refName(schema.$ref)
   if (schema.oneOf) return schema.oneOf.map(tsType).join(' | ') || 'unknown'
   if (schema.anyOf) return schema.anyOf.map(tsType).join(' | ') || 'unknown'
   if (schema.allOf) return schema.allOf.map(tsType).join(' & ') || 'unknown'
   if (schema.enum) return schema.enum.map(literal).join(' | ') || 'string'
+
+  if (Array.isArray(schema.type)) {
+    return [...new Set(schema.type.map(type => tsType({ ...schema, type, nullable: false })))].join(' | ')
+  }
+  if (schema.type === 'null') return 'null'
 
   const nullable = schema.nullable ? ' | null' : ''
   if (schema.type === 'array') return `Array<${tsType(schema.items)}>${nullable}`
@@ -164,7 +170,9 @@ async function main() {
   console.log(`Generated ${outputUrl.pathname} from ${openApiUrl}`)
 }
 
-main().catch((error) => {
-  console.error(error)
-  process.exit(1)
-})
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch((error) => {
+    console.error(error)
+    process.exit(1)
+  })
+}

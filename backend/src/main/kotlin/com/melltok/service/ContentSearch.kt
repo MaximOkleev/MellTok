@@ -1,6 +1,6 @@
 package com.melltok.service
 
-import com.fasterxml.jackson.databind.JsonNode
+import tools.jackson.databind.JsonNode
 import com.melltok.model.Video
 import com.melltok.dto.SearchCoverage
 import io.micrometer.core.instrument.MeterRegistry
@@ -11,6 +11,8 @@ import org.springframework.stereotype.Service
 import org.springframework.web.client.RestClientException
 import org.springframework.web.client.RestTemplate
 import java.time.Instant
+
+private fun JsonNode.textOrNull(): String? = if (isTextual) stringValue() else null
 
 data class SearchMoment(val timeSec: Double, val source: String)
 data class SearchMatches(val moments: Map<String, SearchMoment?>, val coverage: SearchCoverage,
@@ -50,10 +52,10 @@ class ContentSearch(
             var rejected = false
             val matches = buildMap<String, SearchMoment?> {
                 for (row in rows) {
-                    val name = row.textValue() ?: row.path("name").textValue() ?: continue
+                    val name = row.textOrNull() ?: row.path("name").textOrNull() ?: continue
                     if (name.isBlank() || name.length > 255 || name.any { it == '/' || it == '\\' || it.isISOControl() }) continue
                     if (containsKey(name)) continue
-                    val digest = row.path("sha256").textValue()
+                    val digest = row.path("sha256").textOrNull()
                     if (digest != null && !digest.matches(Regex("[a-f0-9]{64}")) || mode.equals("extended", true) && digest == null) {
                         rejected = true
                         continue
@@ -62,7 +64,7 @@ class ContentSearch(
                         put(name, null)
                     } else {
                         val at = row.path("atSec").takeIf { it.isNumber }?.doubleValue() ?: continue
-                        val source = row.path("source").textValue()
+                        val source = row.path("source").textOrNull()
                         if (!at.isFinite() || at < 0 || at >= 86400) continue
                         if (source != "frame" && source != "speech" && source != "both") continue
                         put(name, SearchMoment(at, source))

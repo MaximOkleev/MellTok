@@ -1,6 +1,6 @@
 package com.melltok.controller
 
-import com.fasterxml.jackson.databind.ObjectMapper
+import tools.jackson.databind.ObjectMapper
 import com.melltok.model.*
 import com.melltok.repository.*
 import com.melltok.service.*
@@ -8,8 +8,8 @@ import com.melltok.worker.digest
 import org.junit.jupiter.api.*
 import org.junit.jupiter.api.Assertions.*
 import org.springframework.beans.factory.annotation.Autowired
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc
-import org.springframework.boot.test.autoconfigure.web.servlet.MockMvcPrint
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
+import org.springframework.boot.webmvc.test.autoconfigure.MockMvcPrint
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
@@ -136,7 +136,7 @@ class WorkerIntegrationTest @Autowired constructor(
         assertEquals(ticket, claim())
         call("heartbeat", ticket)
         call("status", ticket)
-        val wrong = json.readTree(ticket).deepCopy<com.fasterxml.jackson.databind.node.ObjectNode>()
+        val wrong = json.readTree(ticket).deepCopy() as tools.jackson.databind.node.ObjectNode
         for (route in listOf("download", "heartbeat", "status")) {
             call(route, ticket, 409, "Worker $other.$key")
             call(route, wrong.put("videoId", videoId + 1).toString(), 409)
