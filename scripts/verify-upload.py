@@ -20,6 +20,7 @@ def clip(name, size, duration, rate=8, crf=23):
     return path
 
 original = clip("clean.mp4", "160x240", 2)
+assert scanner.ready(), "AV readiness probe failed"
 good = scanner.inspect(original)
 assert good.startswith("CLEAN "), good
 print("Real ClamAV and full decode:", good.split()[2:5], flush=True)

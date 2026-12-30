@@ -9,7 +9,8 @@ root = Path(__file__).resolve().parents[1]
 password = secrets.token_hex(32)
 name = "melltok-tests-" + secrets.token_hex(8)
 subprocess.run(["docker", "run", "-d", "--rm", "--name", name, "-p", "127.0.0.1::5432",
-                "-e", "POSTGRES_PASSWORD", "postgres:16.16-alpine"], check=True,
+                "-e", "POSTGRES_PASSWORD", "-e", "POSTGRES_INITDB_ARGS=--encoding=UTF8 --locale=C.UTF-8",
+                "postgres:16.16-alpine"], check=True,
                env={**os.environ, "POSTGRES_PASSWORD": password}, stdout=subprocess.DEVNULL)
 try:
     port = subprocess.check_output(["docker", "port", name, "5432/tcp"], text=True).strip().split(":")[-1]

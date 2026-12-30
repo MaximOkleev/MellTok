@@ -6,14 +6,31 @@ import com.melltok.repository.*
 import org.springframework.data.domain.PageRequest
 import org.springframework.data.domain.Sort
 import org.springframework.stereotype.Service
+import io.micrometer.core.instrument.MeterRegistry
+import java.util.UUID
+import java.util.concurrent.TimeUnit
 
 @Service
 class VideoQueryService(
     private val videos: VideoRepository,
     private val searchEvents: SearchQueryEventRepository,
     private val contentSearch: ContentSearch,
-    private val mapper: VideoMapperService
+    private val mapper: VideoMapperService,
+    private val metrics: MeterRegistry? = null
 ) {
+    // One id per user action, reused only by transport retries. No search text in the cache.
+    private val recent = LinkedHashMap<Pair<Long?, UUID>, Long>()
+    private val retryWindow = TimeUnit.MINUTES.toNanos(10)
+
+    private fun reserve(key: Pair<Long?, UUID>): Boolean = synchronized(recent) {
+        val now = System.nanoTime()
+        while (recent.isNotEmpty() && now - recent.values.first() >= retryWindow) recent.remove(recent.keys.first())
+        if (key in recent) return@synchronized false
+        if (recent.size >= 4096) recent.remove(recent.keys.first())
+        recent[key] = now
+        true
+    }
+
     fun search(
         query: String,
         category: String?,
@@ -23,11 +40,13 @@ class VideoQueryService(
         size: Int,
         user: User?,
         strict: Boolean = false,
-        metadataOnly: Boolean = false
+        metadataOnly: Boolean = false,
+        searchId: UUID? = null
     ): VideoPageDto {
         val cleanQuery = query.trim().lowercase().replace(Regex("\\s+"), " ")
         val safePage = page.coerceAtLeast(0)
         val safeSize = size.coerceIn(1, 50)
+        require(safePage.toLong() * safeSize <= Int.MAX_VALUE) { "Pagination offset exceeds the JPA limit" }
         val relevance = cleanQuery.isNotEmpty() && sort.equals("relevance", true)
         val filtered = publicSpecification(category, tag).and(searchVisibilityAndRating(user, sort))
         val content = cleanQuery.takeIf { it.isNotEmpty() }?.let { contentSearch.matches(it, strict, metadataOnly) }
@@ -50,15 +69,23 @@ class VideoQueryService(
             }
             dto.copy(matchTimeSec = moment.timeSec, matchSource = moment.source)
         }
-        searchEvents.save(
-            SearchQueryEvent(
-                userId = user?.id,
-                query = cleanQuery.take(255),
-                category = category?.trim()?.take(50),
-                tag = tag?.trim()?.take(50),
-                resultCount = dtos.size
-            )
-        )
+        // A page is a delivery, not a new search. Count returned cards separately from matches.
+        metrics?.counter("search_cards_returned")?.increment(dtos.size.toDouble())
+        val key = searchId?.let { user?.id to it }
+        if (safePage == 0 && (key == null || reserve(key))) {
+            try {
+                searchEvents.save(SearchQueryEvent(
+                    userId = user?.id,
+                    query = cleanQuery.take(255),
+                    category = category?.trim()?.take(50),
+                    tag = tag?.trim()?.take(50),
+                    resultCount = result.totalElements.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                ))
+            } catch (e: Exception) {
+                if (key != null) synchronized(recent) { recent.remove(key) }
+                throw e
+            }
+        }
         return VideoPageDto(dtos, safePage, safeSize, result.totalElements, result.hasNext(), searchCoverage = content?.coverage)
     }
 

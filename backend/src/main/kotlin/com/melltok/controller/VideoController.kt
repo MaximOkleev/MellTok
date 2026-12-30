@@ -157,10 +157,11 @@ class VideoController(
         @RequestParam(defaultValue = "relevance") sort: String,
         @RequestParam(defaultValue = "false") strict: Boolean,
         @RequestParam(defaultValue = "false") metadataOnly: Boolean,
+        @RequestParam(required = false) searchId: UUID?,
         @RequestParam(defaultValue = "0") @Min(0) page: Int,
         @RequestParam(defaultValue = "20") @Min(1) @Max(50) size: Int,
         @RequestHeader("Authorization", required = false) authorization: String?
-    ): VideoPageDto = videoQuery.search(q, category, tag, sort, page, size, authService.optionalUser(authorization), strict, metadataOnly)
+    ): VideoPageDto = videoQuery.search(q, category, tag, sort, page, size, authService.optionalUser(authorization), strict, metadataOnly, searchId)
 
     @Operation(summary = "Получить видео по категории", operationId = "getVideosByCategory")
     @GetMapping("/category")

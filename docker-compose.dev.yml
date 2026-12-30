@@ -9,6 +9,7 @@ services:
     networks: [database]
     image: postgres:16.16-alpine
     environment:
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C.UTF-8"
       POSTGRES_DB: melltok
       POSTGRES_USER: melltok
       POSTGRES_PASSWORD: ${DEV_DB_PASSWORD:?Run scripts/dev.py}

@@ -4,6 +4,7 @@ services:
   postgres:
     image: postgres:16.16-alpine
     environment:
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C.UTF-8"
       POSTGRES_DB: melltok
       POSTGRES_USER: melltok
       POSTGRES_PASSWORD: ${SMOKE_POSTGRES_PASSWORD:?Set SMOKE_POSTGRES_PASSWORD}

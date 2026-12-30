@@ -38,6 +38,13 @@ class VideoFileService(
     private val guard = CatalogMediaGuard(this)
     private val journalMapper = jacksonObjectMapper()
 
+    fun openCatalog(video: Video): MediaRead = guard.open(video, verifyMediaIntegrity)
+
+    fun readCatalogImage(video: Video, name: String?): ByteArray {
+        if (verifyMediaIntegrity) guard.original(video)
+        return guard.snapshot(resolveExisting(name ?: throw NotFoundException("Image not found")), verifyMediaIntegrity)
+    }
+
     fun resolveCatalog(video: Video): Path =
         if (verifyMediaIntegrity) guard.original(video) else resolveExisting(video.storedFileName)
 
@@ -96,7 +103,7 @@ class VideoFileService(
             }
             val deadline = System.nanoTime() + 330_000_000_000L
             while (!Files.isRegularFile(verdict, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
-                if (System.nanoTime() >= deadline) throw UploadRejected("SCAN_FAILED")
+                if (System.nanoTime() >= deadline) throw UploadRejected("AV_UNAVAILABLE")
                 Thread.sleep(150)
             }
             if (Files.size(verdict) !in 1..256) throw UploadRejected("SCAN_FAILED")
