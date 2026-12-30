@@ -91,6 +91,13 @@ internal fun contentMatches(text: String, names: Collection<String>, relevance: 
         val file = root.get<String>("storedFileName")
         fun contains(field: String) = cb.gt(cb.locate(cb.lower(cb.coalesce(root.get<String>(field), "")), text), 0)
         val literal = cb.or(contains("caption"), contains("category"), contains("tags"))
+        // All metadata hits have equal relevance. Keep the recent index usable for LIMIT.
+        if (names.isEmpty()) {
+            if (relevance && query != null && query.resultType == Video::class.java) {
+                query.orderBy(cb.desc(root.get<Instant>("createdAt")), cb.desc(root.get<Long>("id")))
+            }
+            return@Specification literal
+        }
         val legacy = names.filterNot(hashes::containsKey)
         val bound = names.mapNotNull { name -> hashes[name]?.let { hash ->
             cb.and(cb.equal(file, name), cb.equal(root.get<String>("fileHash"), hash))

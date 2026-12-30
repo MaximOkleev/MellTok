@@ -39,6 +39,20 @@ class SearchIntegrationTest @Autowired constructor(
     ))
 
     @Test
+    fun `metadata relevance keeps date and id order across pages with tied timestamps`() {
+        val viewer = user("metadata-viewer")
+        val tied = (1..4).map { video().id }
+        hidden.save(HiddenVideo(userId = viewer.id, videoId = tied.last()!!))
+        val older = video().also { it.createdAt = Instant.parse("2025-01-01T00:00:00Z") }
+        val pages = (0..1).map {
+            videoQuery.search("search-regression", null, null, "relevance", it, 2, viewer, metadataOnly = true)
+        }
+        assertEquals(tied.dropLast(1).reversed() + older.id, pages.flatMap { it.items }.map { it.id })
+        assertTrue(pages.all { it.total == 4L })
+        assertEquals(listOf(true, false), pages.map { it.hasMore })
+    }
+
+    @Test
     fun `admin catalog pages have a stable order for videos imported together`() {
         val admin = users.save(User(username = "catalog-admin", passwordHash = "unused", role = UserRole.ADMIN))
         val ids = (1..5).map { video().id }
