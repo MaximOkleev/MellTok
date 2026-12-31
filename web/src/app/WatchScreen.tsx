@@ -86,7 +86,7 @@ export function WatchScreen({
       <AmbientLight poster={selectedVideo?.previewUrl ? mediaUrl(selectedVideo.previewUrl) : undefined}/>
       <Shell auth={auth} mode={feedMode} filters={filters} setFilters={editSearch}
         shorts={shortsMode} canSwitch={!!selectedVideo} toggleShorts={switchMode} navigate={navigate}
-        install={()=>setDialog('install')} login={()=>askLogin()} logout={logout} shortcuts={()=>setDialog('shortcuts')} appearance={()=>setDialog('appearance')}>
+        install={()=>setDialog('install')} login={()=>askLogin()} logout={logout} shortcuts={()=>setDialog('shortcuts')} appearance={()=>setDialog('appearance')} about={()=>setDialog('about')}>
         <main className={'watch-area'+(cinema&&!shortsMode?' theater':'')+(shortsMode?' is-shorts':'')}>
           <div className="now">
             <div className="section-head">
