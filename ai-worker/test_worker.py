@@ -16,7 +16,7 @@ import uuid
 import worker
 from local_model import Ollama
 from runtime_limits import execution_slot
-from transport import Client, Lost, Offline, SKIPPED, WorkerError, endpoint, validate
+from transport import Client, Lost, Offline, SKIPPED, WorkerError, download_budget_seconds, endpoint, validate
 
 
 def assignment(data=b"video"):
@@ -93,6 +93,42 @@ class WorkerTests(unittest.TestCase):
         with self.assertRaises(Offline):
             self.client.send("claim", {})
         self.assertEqual([1, 2, 4, 8], self.delays)
+
+    def test_download_size_budget(self):
+        mib = 1024**2
+        self.assertEqual(135, download_budget_seconds(1))
+        self.assertEqual(173, download_budget_seconds(64 * mib))
+        self.assertEqual(1045, download_budget_seconds(500 * mib))
+        for size in (0, -1, 500 * mib + 1):
+            with self.assertRaises(WorkerError):
+                download_budget_seconds(size)
+
+    def test_large_download_exceeds_old_deadline(self):
+        # Synthetic 64 MiB response; advance the fake clock without sleeping.
+        block = bytes(65536)
+        count = 1024
+        size = len(block) * count
+        digest = hashlib.sha256()
+        for _ in range(count):
+            digest.update(block)
+        wire = Mock()
+        wire.getheader.side_effect = {
+            "Content-Length": str(size),
+            "Content-Type": "application/octet-stream",
+            "X-Media-SHA256": digest.hexdigest(),
+        }.get
+        wire.read.side_effect = lambda amount: block[:amount]
+        timestamps = iter([0.0] + [i * 0.14 for i in range(1, count + 1)])
+        with patch("transport.time.monotonic", side_effect=lambda: next(timestamps)):
+            self.client.download(wire, self.path, size, digest.hexdigest())
+        self.assertEqual(size, self.path.stat().st_size)
+        self.assertEqual(count, wire.read.call_count)
+
+    def test_download_remains_time_bounded(self):
+        wire = response(b"video", self.job)
+        with patch("transport.time.monotonic", side_effect=[0.0, 136.0]):
+            with self.assertRaises(ConnectionError):
+                self.client.download(wire, self.path, 5, self.job["ticket"]["sha256"])
 
     @patch("transport.connect")
     def test_restart_partial_transfer(self, connection):
