@@ -1,4 +1,5 @@
 import { Dialog } from './Dialog'
+import { ProjectLinks, ProjectHelpLink } from './ProjectLinks'
 import { isClosedAccess } from '../api/access-mode'
 import { Sessions } from './Sessions'
 import { FactorSettings } from './FactorSettings'
@@ -48,7 +49,9 @@ export function AccountDialogs({
           <AppleButton className="hot" disabled={busy}>{busy?'Подождите…':mode==='login'?'Войти':'Зарегистрироваться'}</AppleButton>
           {!isClosedAccess() && <button type="button" className="subtle" onClick={closeDialog}>Смотреть без входа</button>}
         </form>
+        <ProjectHelpLink/>
       </Dialog>}
+      {dialog==='about' && <Dialog title="О MellTok" close={closeDialog}><ProjectLinks/></Dialog>}
       {dialog==='appearance' && <Dialog title="Оформление" close={closeDialog}><AppearancePicker standalone/></Dialog>}
       {dialog==='settings' && auth && <Dialog title="Настройки" close={closeDialog}>
         <strong>{auth.username}</strong>

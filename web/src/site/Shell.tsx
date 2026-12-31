@@ -1,7 +1,7 @@
 import { offlineAllowed } from '../api/access-mode'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ListVideo, Download, Bookmark, Car, ChevronDown, ChevronUp, CircleUserRound, Clapperboard, Clock3, CookingPot,
-  FileText, Flame, Gamepad2, History, Home, Keyboard, LayoutGrid, LogOut, MapPin, Menu, MonitorPlay, Music2, Palette, PawPrint,
+  FileText, Flame, Gamepad2, History, Home, Info, Keyboard, LayoutGrid, LogOut, MapPin, Menu, MonitorPlay, Music2, Palette, PawPrint,
   Search, Settings, Shield, SlidersHorizontal, Smile, Sofa, Sparkles, Trophy, Users, X } from 'lucide-react'
 import { emptyFilters, searchPath, titles, type FeedMode, type Filters } from './navigation'
 import { AppleButton } from '../ui/Appearance'
@@ -31,10 +31,11 @@ type ShellProps = {
   shortcuts: () => void
   install: () => void
   appearance: () => void
+  about: () => void
   children: ReactNode
 }
 
-export function Shell({ auth,mode,filters,setFilters,shorts,canSwitch,navigate,toggleShorts,login,logout,shortcuts,appearance,install,children }:ShellProps) {
+export function Shell({ auth,mode,filters,setFilters,shorts,canSwitch,navigate,toggleShorts,login,logout,shortcuts,appearance,about,install,children }:ShellProps) {
   const [drawer,setDrawer] = useState(false)
   const [expanded,setExpanded] = useState(false)
   const [filtersOpen,setFiltersOpen] = useState(false)
@@ -146,6 +147,7 @@ export function Shell({ auth,mode,filters,setFilters,shorts,canSwitch,navigate,t
             <strong>{auth.username}</strong>
             <button onClick={()=>go('/interests')}><SlidersHorizontal/>Мои интересы</button>
             <button onClick={()=>go('/settings')}><Settings/>Настройки</button>
+            <button onClick={()=>{setDrawer(false);about()}}><Info/>О MellTok</button>
             {auth.role==='ADMIN' && <button onClick={()=>go('/admin')}><Shield/>Контент-центр</button>}
             <button onClick={logout}><LogOut/>Выйти</button>
           </GlassMenu>}
@@ -174,6 +176,7 @@ export function Shell({ auth,mode,filters,setFilters,shorts,canSwitch,navigate,t
           <button title="Установить MellTok" className="install-link" onClick={()=>{setDrawer(false);install()}}><Download/><span>Установить MellTok</span></button>
           <button title="Оформление" aria-label="Оформление" onClick={()=>{setDrawer(false);appearance()}}><Palette/><span>Оформление</span></button>
           <button title="Горячие клавиши" onClick={()=>{setDrawer(false);shortcuts()}}><Keyboard/><span>Горячие клавиши</span></button>
+          <button title="О MellTok" onClick={()=>{setDrawer(false);about()}}><Info/><span>О MellTok</span></button>
           <a title="Лицензии" aria-label="Лицензии" href="/licenses/notices.html" target="_blank" rel="noopener noreferrer"><FileText/><span>Лицензии</span></a>
         </div>
        </div>

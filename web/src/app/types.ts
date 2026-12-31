@@ -7,7 +7,7 @@ import { type AuthResponse as Auth } from '../api/auth-api'
 export type Role = Auth['role']
 export type Setter<T> = Dispatch<SetStateAction<T>>
 
-export type DialogMode = 'login' | 'shortcuts' | 'share' | 'edit' | 'settings' | 'appearance' | 'collections' | 'collect' | 'organize' | 'interests' | 'install'
+export type DialogMode = 'login' | 'shortcuts' | 'share' | 'edit' | 'settings' | 'appearance' | 'collections' | 'collect' | 'organize' | 'interests' | 'install' | 'about'
 export type LoginIntent = 'like' | 'favorite' | 'report' | 'hide' | 'profile' | 'section' | 'collect' | 'watchLater'
 export type SavedPage = {
   videos: Video[]; id: number; mode: FeedMode; filters: Filters; cursor: FeedCursor | null; searchCoverage?: SearchCoverage | null
