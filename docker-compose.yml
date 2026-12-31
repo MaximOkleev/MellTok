@@ -152,7 +152,7 @@ services:
     <<: *restricted
     networks: [monitoring]
     profiles: [monitoring]
-    image: prom/prometheus:v3.13.7
+    image: prom/prometheus:v3.17.0
     container_name: melltok-prometheus
     restart: unless-stopped
     depends_on:
