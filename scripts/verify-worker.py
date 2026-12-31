@@ -60,7 +60,11 @@ def verify(root, backend, importer):
               "-e", "AI_LOCAL_WORKER_ENABLED=false", "-e", "AI_REMOTE_LEASE_SECONDS=5",
               "-e", "AI_JOB_REAP_DELAY_MS=1000", "-e", "AI_JOB_REAP_INITIAL_DELAY_MS=1000",
               backend)
-        box = start(*net, *mount(root / "client", "/private", True),
+        # On Linux the bind-mounted fixture belongs to the CI runner. Run the
+        # worker as that same UID/GID, so even interrupted writes remain removable
+        # by the host. Docker Desktop on Windows does not expose POSIX UID/GID.
+        owner = ["--user", f"{os.getuid()}:{os.getgid()}"] if os.name == "posix" else []
+        box = start(*net, *owner, *mount(root / "client", "/private", True),
                     *sum([mount(root / d, "/project/" + d) for d in ("ai-worker", "telegram-importer", "docs")], []),
                     "-e", "LOCALAPPDATA=/private", "--entrypoint", "python", importer, "/private/model.py")
         wait(lambda: "UP" in docker("exec", db, "sh", "-c",

@@ -349,9 +349,7 @@ def helper(folder,repair=False):
     result=audit(MEDIA,STATE,INDEX,inputs["videos"],inputs["pending"],repair,
                  deletions=r.metadata_deletions(inputs))
     b.atomic_json(folder/"result.json",result)
-    if "MELLTOK_SNAPSHOT_UID" in os.environ:
-        os.chown(folder/"result.json",int(os.environ["MELLTOK_SNAPSHOT_UID"]),int(os.environ["MELLTOK_SNAPSHOT_GID"]))
-        (folder/"result.json").chmod(0o600)
+    b.handoff_private_output(folder/"result.json")
 
 def foreign_key_violations(project):
     sql = r"""

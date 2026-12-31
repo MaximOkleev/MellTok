@@ -1,6 +1,8 @@
 from contextlib import contextmanager
 from datetime import timedelta
 import json
+import os
+import stat
 from pathlib import Path
 import tempfile
 import time
@@ -8,6 +10,7 @@ import unittest
 from unittest.mock import patch, Mock
 
 import cloud_backup as b
+import cloud_integrity as i
 import cloud_monitor as m
 import recovery as r
 
@@ -73,6 +76,34 @@ class BackupTests(unittest.TestCase):
         (folder/"source.json").write_text(json.dumps({"schema":"32","videos":[{"message":123}],"pending":[],"deletions":[]}))
         with self.assertRaisesRegex(ValueError,"Missing Telegram journal"):
             b.payload(source,folder)
+
+    @unittest.skipUnless(hasattr(os, "chown"), "POSIX ownership required")
+    def test_integrity_and_backup_handoff_mode_before_owner(self):
+        # Emulate the isolated helper's capability limit: CHOWN transfers the
+        # file, but chmod after surrendering ownership fails without FOWNER.
+        handed = set()
+        original_chmod = Path.chmod
+        def chmod(path, mode, *args, **kwargs):
+            if path in handed:
+                raise PermissionError("chmod after ownership transfer")
+            return original_chmod(path, mode, *args, **kwargs)
+        def chown(path, uid, gid):
+            self.assertEqual((1234, 5678), (uid, gid))
+            self.assertEqual(0o600, stat.S_IMODE(path.stat().st_mode))
+            handed.add(path)
+        source=self.root/"source";source.mkdir()
+        folder=self.root/"snapshot";folder.mkdir()
+        (folder/r.DUMP).write_bytes(b"PGDMP")
+        (folder/"source.json").write_text(json.dumps({"schema":"32","project":"test","videos":[],"pending":[],"deletions":[]}))
+        audit=self.root/"audit";audit.mkdir()
+        (audit/"catalog.json").write_text(json.dumps({"schema":"32","videos":[],"pending":[],"deletions":[]}))
+        with patch.dict(os.environ,{"MELLTOK_SNAPSHOT_UID":"1234","MELLTOK_SNAPSHOT_GID":"5678"}), \
+             patch.object(Path,"chmod",chmod), patch.object(os,"chown",chown), patch.object(i,"audit",return_value={"issues":{}}):
+            i.helper(audit)
+            b.payload(source,folder,reserve=0)
+        self.assertEqual({audit/"result.json",folder/r.ARCHIVE,folder/"manifest.json"},handed)
+        self.assertEqual({"issues":{}},json.loads((audit/"result.json").read_text()))
+        r.verify(folder)
 
     def test_rotation_retains_two_and_never_removes_encrypted_archives(self):
         root=self.root/"raw";root.mkdir()

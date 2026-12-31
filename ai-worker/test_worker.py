@@ -3,6 +3,9 @@ from datetime import datetime, timedelta, timezone
 import hashlib
 import io
 import json
+import subprocess
+import sys
+import select
 from pathlib import Path
 import tempfile
 import threading
@@ -163,6 +166,47 @@ class WorkerTests(unittest.TestCase):
                          json.loads(connect.return_value.request.call_args_list[7].args[2]))
         self.assertFalse(list(self.root.iterdir()))
         model.health.assert_not_called()
+
+    @unittest.skipUnless(sys.platform == "linux" and Path("/proc/self/fd").is_dir(), "Linux /proc required")
+    def test_killed_linux_attempt_leaves_no_named_directory(self):
+        # Exercise the actual attempt entry point in a child, not a cleanup mock.
+        # The child deliberately dies while its anonymous media bytes are open.
+        code = """
+import sys, time
+from pathlib import Path
+import worker
+
+def process(client, model, job, path, *, anonymous=False, volume=None):
+    assert anonymous
+    path.write_bytes(b"synthetic")
+    print("ready", flush=True)
+    time.sleep(60)
+
+worker.process = process
+worker.attempt(None, None, {}, Path(sys.argv[1]))
+"""
+        child = subprocess.Popen([sys.executable, "-B", "-c", code, str(self.root)],
+                                 cwd=Path(worker.__file__).parent, stdout=subprocess.PIPE,
+                                 stderr=subprocess.PIPE, text=True)
+        try:
+            self.assertTrue(select.select([child.stdout], [], [], 10)[0], "Child never entered attempt")
+            self.assertEqual("ready", child.stdout.readline().strip())
+            child.kill()
+            child.communicate(timeout=10)
+            self.assertEqual([], list(self.root.iterdir()))
+        finally:
+            if child.poll() is None:
+                child.kill()
+            child.communicate(timeout=10)
+
+    def test_named_fallback_is_cleaned(self):
+        def process(client, model, job, path):
+            self.assertTrue(path.parent.name.startswith("attempt-"))
+            path.write_bytes(b"synthetic")
+            return "complete"
+        with patch.object(worker.sys, "platform", "win32"), patch.object(worker, "process", side_effect=process):
+            self.assertEqual("complete", worker.attempt(None, None, {}, self.root))
+        self.assertEqual([], list(self.root.iterdir()))
 
     def test_single_process(self):
         with execution_slot(self.root):

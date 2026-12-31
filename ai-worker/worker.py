@@ -76,22 +76,23 @@ def process(client, model, job, path, *, anonymous=False, volume=None):
 
 
 def attempt(client, model, job, directory):
-    with tempfile.TemporaryDirectory(prefix="attempt-", dir=directory) as work:
-        try:
-            # On Linux the kernel also releases the bytes after SIGKILL.
-            if sys.platform == "linux" and Path("/proc/self/fd").is_dir():
-                with tempfile.TemporaryFile() as temporary:
-                    path = Path(f"/proc/{os.getpid()}/fd/{temporary.fileno()}")
-                    return process(client, model, job, path, anonymous=True, volume=tempfile.gettempdir())
+    try:
+        # Linux uses an anonymous file; do not create an unused named directory
+        # that would survive SIGKILL and could be owned by a different UID.
+        if sys.platform == "linux" and Path("/proc/self/fd").is_dir():
+            with tempfile.TemporaryFile() as temporary:
+                path = Path(f"/proc/{os.getpid()}/fd/{temporary.fileno()}")
+                return process(client, model, job, path, anonymous=True, volume=tempfile.gettempdir())
+        with tempfile.TemporaryDirectory(prefix="attempt-", dir=directory) as work:
             return process(client, model, job, Path(work) / "current.part")
-        except InvalidMedia as error:
-            ticket = job["ticket"]
-            validate(client.send("status", ticket), job)
-            receipt = client.send("fail", {"ticket": ticket, "error": "MEDIA_INVALID"})
-            if receipt.get("status") not in ("APPLIED", "ALREADY_APPLIED"):
-                raise WorkerError("Сервер не подтвердил ошибку видео")
-            print(error, flush=True)
-            return "invalid"
+    except InvalidMedia as error:
+        ticket = job["ticket"]
+        validate(client.send("status", ticket), job)
+        receipt = client.send("fail", {"ticket": ticket, "error": "MEDIA_INVALID"})
+        if receipt.get("status") not in ("APPLIED", "ALREADY_APPLIED"):
+            raise WorkerError("Сервер не подтвердил ошибку видео")
+        print(error, flush=True)
+        return "invalid"
 
 
 def drain(client, model, directory, stopping):

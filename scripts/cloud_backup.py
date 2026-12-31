@@ -65,6 +65,16 @@ def atomic_json(path, value):
         finally:
             os.close(fd)
 
+def handoff_private_output(path):
+    if "MELLTOK_SNAPSHOT_UID" not in os.environ:
+        return
+    uid = int(os.environ["MELLTOK_SNAPSHOT_UID"])
+    gid = int(os.environ["MELLTOK_SNAPSHOT_GID"])
+    # The helper deliberately has CHOWN/DAC_OVERRIDE, not FOWNER. Set the
+    # private mode while it still owns the file, then hand over ownership.
+    path.chmod(0o600)
+    os.chown(path, uid, gid)
+
 def private_dir(path, create=False):
     path = path.absolute()
     if create:
@@ -325,12 +335,8 @@ def payload(source, folder, *, reserve=5*GIB):
                     pending=len(pending), sha256={name: r.checksum(folder/name) for name in (r.DUMP, r.ARCHIVE)})
     atomic_json(folder / "manifest.json", manifest)
     r.verify(folder)
-    if "MELLTOK_SNAPSHOT_UID" in os.environ:
-        uid=int(os.environ["MELLTOK_SNAPSHOT_UID"])
-        gid=int(os.environ["MELLTOK_SNAPSHOT_GID"])
-        for name in (r.ARCHIVE,"manifest.json"):
-            os.chown(folder/name,uid,gid)
-            (folder/name).chmod(0o600)
+    for name in (r.ARCHIVE,"manifest.json"):
+        handoff_private_output(folder/name)
 
 def marker_directory(path, project):
     path = private_dir(path)
