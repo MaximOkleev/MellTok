@@ -8,6 +8,14 @@ import org.slf4j.LoggerFactory
 import org.springframework.web.bind.annotation.*
 import java.nio.file.Files
 
+// Keep small downloads at the original 120-second limit; large verified media
+// has a bounded allowance for a 512 KiB/s connection plus startup overhead.
+internal fun workerTransferSeconds(size: Long): Long {
+    require(size in 1..MAX_MEDIA)
+    val bytesPerSecond = 512L * 1024
+    return maxOf(120L, 30L + (size + bytesPerSecond - 1) / bytesPerSecond)
+}
+
 @Hidden
 @RestController
 @RequestMapping("/internal/worker/v1")
@@ -71,7 +79,7 @@ class WorkerController(
             response.setContentLengthLong(source.second)
             response.setHeader("X-Content-Type-Options", "nosniff")
             response.setHeader("X-Media-SHA256", ticket.sha256)
-            val deadline = System.nanoTime() + 120_000_000_000L
+            val deadline = System.nanoTime() + workerTransferSeconds(source.second) * 1_000_000_000L
             Files.newInputStream(path).use { input ->
                 val buffer = ByteArray(65536)
                 while (true) {

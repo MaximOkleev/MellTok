@@ -33,6 +33,14 @@ MAX_BYTES = 500 * 1024**2
 NETWORK = (OSError, http.client.HTTPException)
 
 
+def download_budget_seconds(size):
+    if type(size) is not int or not 0 < size <= MAX_BYTES:
+        raise WorkerError("Недопустимый размер видео")
+    # Match the server transfer budget, with a small client-side margin.
+    speed = 512 * 1024
+    return max(120, 30 + (size + speed - 1) // speed) + 15
+
+
 def endpoint(url, local=False):
     parsed = urlsplit(url)
     loopback = parsed.hostname in ("127.0.0.1", "::1")
@@ -125,6 +133,8 @@ class Client:
                 connection.close()
             if attempt < 4:
                 self.sleep(delay)
+        if operation == "download":
+            raise Offline("Не удалось скачать видео: обрыв связи или превышение времени. Задание останется в очереди")
         raise Offline("Связь с сервером недоступна. Задание останется в очереди")
 
     @staticmethod
@@ -134,7 +144,7 @@ class Client:
                 or response.getheader("Content-Type", "").split(";")[0] != "application/octet-stream"):
             raise WorkerError("Неверные заголовки видео")
         digest = hashlib.sha256()
-        deadline = time.monotonic() + 130
+        deadline = time.monotonic() + download_budget_seconds(size)
         with destination.open("wb") as stream:
             remaining = size
             while remaining:
