@@ -16,8 +16,11 @@ data class RegisterRequest(
     @field:Schema(description = "Пароль пользователя", minLength = 8, maxLength = 128, example = "strong-password")
     @field:NotBlank
     @field:Size(min = 8, max = 128)
-    val password: String
-)
+    val password: String,
+    @field:Size(max = 64) val invitation: String? = null
+) {
+    override fun toString() = "RegisterRequest(redacted)"
+}
 
 @Schema(description = "Данные для входа пользователя")
 data class LoginRequest(

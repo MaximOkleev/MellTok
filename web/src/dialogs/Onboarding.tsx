@@ -78,7 +78,7 @@ export function Onboarding({
 
     try {
       if (action === 'like') {
-        const updated = await toggleVideoLike(onboardingVideo.id, auth.sessionKey)
+        const updated = await toggleVideoLike(onboardingVideo.id, auth.sessionKey, true)
         setVideos((current) => current.map((video) => video.id === updated.id ? { ...video, ...updated } : video))
       } else if (action === 'dislike') {
         const response = await api(`/api/videos/${onboardingVideo.id}/not-interested`, { method: 'POST' }, auth.sessionKey)

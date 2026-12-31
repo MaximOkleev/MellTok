@@ -1,0 +1,13 @@
+[Unit]
+Description=MellTok read-only daily media and database consistency audit
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/opt/melltok
+UMask=0077
+NoNewPrivileges=true
+ExecStart=/usr/bin/python3 -B /opt/melltok/scripts/cloud_integrity.py audit --project melltok-cloud --env-file /etc/melltok/cloud.env --state-dir /var/lib/melltok-backup --daily
+TimeoutStartSec=2h

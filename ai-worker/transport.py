@@ -19,6 +19,10 @@ class Offline(WorkerError):
     pass
 
 
+class InvalidMedia(WorkerError):
+    pass
+
+
 class Lost(WorkerError):
     pass
 
@@ -99,6 +103,8 @@ class Client:
                         return PAUSED
                     return SKIPPED if response.getheader("X-Worker-Skipped") == "1" else None
                 if response.status == 409:
+                    if operation in ("download", "complete") and response.getheader("X-Worker-Error") == "MEDIA_INVALID":
+                        raise InvalidMedia("Сервер не подтвердил целостность видео")
                     raise Lost("Аренда или версия файла изменилась")
                 if response.status == 429:
                     delay = min(60, max(delay, int(response.getheader("Retry-After", "10"))))
@@ -139,4 +145,4 @@ class Client:
                 digest.update(chunk)
                 stream.write(chunk)
         if digest.hexdigest() != checksum:
-            raise WorkerError("Контрольная сумма видео не совпала")
+            raise InvalidMedia("Контрольная сумма видео не совпала")

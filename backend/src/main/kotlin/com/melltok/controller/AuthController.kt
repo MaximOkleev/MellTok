@@ -12,11 +12,15 @@ import org.springframework.web.bind.annotation.*
 @Tag(name = "Authentication")
 @RestController
 @RequestMapping("/api/auth")
-class AuthController(private val authService: AuthService, private val sessions: SessionCookies) {
+class AuthController(private val authService: AuthService, private val sessions: SessionCookies,
+                     private val accessPolicy: com.melltok.config.AccessPolicy) {
+    @GetMapping("/access-mode")
+    fun accessMode(): AccessModeDto = AccessModeDto(accessPolicy.closed, !accessPolicy.closed)
+
     @Operation(summary = "Зарегистрировать пользователя", operationId = "register")
     @PostMapping("/register")
     fun register(@Valid @RequestBody request: RegisterRequest, response: HttpServletResponse): AuthResponse =
-        authService.register(request.username, request.password).also { sessions.issue(response, it) }
+        authService.register(request.username, request.password, request.invitation).also { sessions.issue(response, it) }
 
     @Operation(summary = "Войти в аккаунт", operationId = "login")
     @PostMapping("/login")

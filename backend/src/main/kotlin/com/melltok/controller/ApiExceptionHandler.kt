@@ -10,6 +10,10 @@ import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
 import org.springframework.http.converter.HttpMessageNotReadableException
 import org.springframework.web.bind.MethodArgumentNotValidException
+import org.springframework.web.bind.ServletRequestBindingException
+import org.springframework.web.method.annotation.HandlerMethodValidationException
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException
+import org.springframework.web.multipart.support.MissingServletRequestPartException
 import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.RestControllerAdvice
 import org.springframework.web.multipart.MaxUploadSizeExceededException
@@ -67,10 +71,15 @@ class ApiExceptionHandler {
         IllegalArgumentException::class,
         MethodArgumentNotValidException::class,
         ConstraintViolationException::class,
+        ServletRequestBindingException::class,
+        MethodArgumentTypeMismatchException::class,
+        HandlerMethodValidationException::class,
+        MissingServletRequestPartException::class,
         MultipartException::class,
         HttpMessageNotReadableException::class
     )
     fun badRequest(e: Exception, request: HttpServletRequest): ResponseEntity<ApiErrorResponse> {
+        if (e is HandlerMethodValidationException && e.isForReturnValue) return unexpected(e, request)
         if (e is com.melltok.service.UploadRejected)
             return response(HttpStatus.BAD_REQUEST, e, request, code = e.reason)
         if (e is StorageCapacityException) return response(

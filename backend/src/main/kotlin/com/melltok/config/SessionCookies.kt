@@ -1,6 +1,9 @@
 package com.melltok.config
 
 import com.melltok.dto.AuthResponse
+import com.melltok.controller.ApiErrorResponse
+import tools.jackson.databind.ObjectMapper
+import org.springframework.http.HttpStatus
 import jakarta.servlet.FilterChain
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletRequestWrapper
@@ -18,6 +21,8 @@ private const val SESSION = "melltok_session"
 @Component
 class SessionCookies(
     @Value("\${app.cookie-secure:true}") private val secure: Boolean,
+    private val accessPolicy: AccessPolicy,
+    private val json: ObjectMapper,
     @Value("\${app.frontend-origin:http://localhost:5173}") frontendOrigin: String
 ) : OncePerRequestFilter() {
     private val origins = frontendOrigin.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
@@ -33,24 +38,34 @@ class SessionCookies(
         response.addHeader(HttpHeaders.SET_COOKIE, cookie.toString())
     }
 
+    private fun reject(request: HttpServletRequest, response: HttpServletResponse, status: HttpStatus) {
+        response.status = status.value()
+        response.contentType = "application/json"
+        response.outputStream.write(json.writeValueAsBytes(ApiErrorResponse(
+            code = status.name, message = status.reasonPhrase, status = status.value(),
+            path = request.requestURI, error = status.name
+        )))
+    }
+
     override fun doFilterInternal(request: HttpServletRequest, response: HttpServletResponse, chain: FilterChain) {
         val jwt = request.cookies?.firstOrNull { it.name == SESSION }?.value?.takeIf { it.isNotBlank() }
         val origin = request.getHeader(HttpHeaders.ORIGIN)
         val authRoute = request.requestURI.startsWith("/api/auth/")
         val explicit = request.getHeader(HttpHeaders.AUTHORIZATION)
-        if (authRoute || jwt != null || explicit != null || request.requestURI.startsWith("/api/admin/")) {
+        if (authRoute || jwt != null || explicit != null || request.requestURI.startsWith("/api/admin/") ||
+            (accessPolicy.closed && request.requestURI.startsWith("/api/"))) {
             response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store")
         }
         // A non-simple header requires CORS preflight. Also protect sign-in before a cookie exists.
         if (request.method !in setOf("GET", "HEAD", "OPTIONS") &&
             (jwt != null || origin != null || (authRoute && request.method == "POST")) &&
             (request.getHeader("X-MellTok-Request") != "1" || (origin != null && origin !in origins))) {
-            response.sendError(HttpServletResponse.SC_FORBIDDEN)
+            reject(request, response, HttpStatus.FORBIDDEN)
             return
         }
         // Only one identity may be presented, including on non-auth API routes.
         if (jwt != null && explicit != null && explicit != "Bearer $jwt") {
-            response.sendError(HttpServletResponse.SC_UNAUTHORIZED)
+            reject(request, response, HttpStatus.UNAUTHORIZED)
             return
         }
         if (jwt == null || explicit != null) {

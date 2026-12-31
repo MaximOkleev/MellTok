@@ -8,6 +8,7 @@ import { emptyFilters, readRoute, titles, videoPath } from './site/navigation'
 import { logoutUser, type AuthResponse as Auth } from './api/auth-api'
 import { type DialogMode, type LoginIntent, type SavedPage, type CollectionSelection, type PendingTime } from './app/types'
 import { readAuth, saveAuth } from './api/session'
+import { isClosedAccess } from './api/access-mode'
 import { readAutoNext, saveAutoNext } from './api/browser-storage'
 import { ShareDialog } from './dialogs/Dialog'
 import { canShare, smartTitle } from './site/video'
@@ -83,6 +84,9 @@ export function App() {
     auth, setAuth, sessionKeyRef, busy, setBusy, setMessage, setError, setDialog, searchTimerRef,
     leaveSection, logout, onSignedIn
   })
+  useEffect(() => {
+    if (isClosedAccess() && !auth) askLogin('section', location.pathname + location.search)
+  }, [auth?.sessionKey])
   const studio = useStudio({
     auth, sessionKeyRef, adminActive, videos, setVideos, selectedVideo, setSelectedId, setDialog,
     busy, setBusy, error, setError, setMessage, collectionVersion, resetPagination,
@@ -110,7 +114,7 @@ export function App() {
       try { localStorage.setItem('melltok_offline_lock', String(Date.now())) } catch { /* Storage blocked */ }
       setAuth(null)
       clearPersonalFeed()
-      void loadHome(null)
+      if (!isClosedAccess()) void loadHome(null)
       setError('Сессия истекла. Войдите снова.')
     }
 
@@ -138,7 +142,7 @@ export function App() {
 
   useEffect(() => {
     window.history.scrollRestoration = 'manual'
-    const restore = () => restoreRoute.current()
+    const restore = () => { if (!isClosedAccess() || sessionKeyRef.current) restoreRoute.current() }
     window.addEventListener('popstate',restore)
     restore()
     return () => window.removeEventListener('popstate',restore)
@@ -227,7 +231,7 @@ export function App() {
     playback.clearSamples()
     if (key) setMessage('Сеанс завершён.')
     setError('')
-    void loadHome(null)
+    if (!isClosedAccess()) void loadHome(null)
   }
 
   useEffect(()=>{
@@ -304,6 +308,14 @@ export function App() {
     const id=window.setTimeout(()=>{setMessage('');setError('')},6000)
     return ()=>window.clearTimeout(id)
   },[message,error])
+
+  if (isClosedAccess() && !auth) return <>
+    <div className="empty-feed"><img src="/mell-192.png" width="96" height="96" alt="MellTok"/>
+      <h2>MellTok — закрытая библиотека</h2><p>Войдите или зарегистрируйтесь по приглашению администратора.</p>
+    </div>
+    <AccountDialogs auth={null} busy={busy} message={message} error={error} setError={setError}
+      dialog="login" autoNext={autoNext} setAutoNext={setAutoNext} closeDialog={()=>{}} form={form}/>
+  </>
 
   return (
     <>

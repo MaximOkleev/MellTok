@@ -65,7 +65,10 @@ class VideoManagementService(
         val video = videos.lockAllByIdIn(listOf(videoId)).singleOrNull() ?: throw NotFoundException("Video not found")
         val status = parseStatus(statusName)
         if (status == VideoStatus.DELETED) throw ValidationException("Use the delete endpoint for permanent deletion")
-        if (status == VideoStatus.ACTIVE) video.requireUploadApproval()
+        if (status == VideoStatus.ACTIVE) {
+            video.requireUploadApproval()
+            files.requirePublicationIntegrity(video)
+        }
         video.status = status
         record(user.id, video, AccountAction.valueOf("VIDEO_" + status.name))
         video.updatedAt = Instant.now()
@@ -75,6 +78,7 @@ class VideoManagementService(
     fun adminVideos(status: String?, issue: String?, page: Int, size: Int, user: User): VideoPageDto {
         val safePage = page.coerceAtLeast(0)
         val safeSize = size.coerceIn(1, 100)
+        require(safePage.toLong() * safeSize <= Int.MAX_VALUE) { "Pagination offset exceeds the JPA limit" }
         val spec = adminSpecification(status, issue)
         val result = videos.findAll(spec, PageRequest.of(safePage, safeSize, Sort.by(Sort.Direction.DESC, "createdAt", "id")))
         return VideoPageDto(mapper.toDtos(result.content, user), safePage, safeSize, result.totalElements, result.hasNext())
@@ -106,7 +110,10 @@ class VideoManagementService(
                 video.tags = tags.take(8).joinToString(", ").ifBlank { null }
                 video.tagsSource = MetadataSource.MANUAL
             }
-            if (nextStatus == VideoStatus.ACTIVE) video.requireUploadApproval()
+            if (nextStatus == VideoStatus.ACTIVE) {
+                video.requireUploadApproval()
+                files.requirePublicationIntegrity(video)
+            }
             if (nextStatus != null) video.status = nextStatus
             if (actor != null) record(actor, video, nextStatus?.let { AccountAction.valueOf("VIDEO_" + it.name) }
                 ?: AccountAction.VIDEO_EDIT)
@@ -143,7 +150,14 @@ class VideoManagementService(
                 if (files.sha256(original) != actualHash) throw ConflictException("Registered media has changed")
             }
         }
-        videos.findByFileHash(actualHash)?.let { existing ->
+        videos.findByFileHash(actualHash)?.let { found ->
+            // Serialize receipt creation with permanent deletion of the canonical video.
+            val existing = if (entityManager != null) {
+                val locked = videos.lockAllByIdIn(listOf(requireNotNull(found.id))).singleOrNull()
+                    ?: throw ConflictException("Registered media was removed")
+                if (locked.fileHash != actualHash) throw ConflictException("Registered media has changed")
+                locked
+            } else found
             // A retry or a stale DB hash alone must never authorize cleanup.
             val incoming = listOfNotNull(request.storedFileName, request.previewFileName, request.thumbnailSheetFileName)
             val original = files.resolveOptional(existing.storedFileName)
@@ -151,6 +165,26 @@ class VideoManagementService(
                 throw ConflictException("Registered media is missing or has changed")
             val verified = original != null && !Files.isSameFile(path, original) &&
                 videos.countMediaReferences(incoming) == 0L && files.sha256(original) == actualHash
+            val messageId = request.telegramMessageId
+            val size = existing.sizeBytes
+            if (verified && entityManager != null && messageId != null) {
+                if (size == null || size <= 0 || Files.size(requireNotNull(original)) != size || Files.size(path) != size)
+                    throw ConflictException("Cannot verify duplicate receipt size")
+                val vid = requireNotNull(existing.id)
+                val receipts = entityManager.createQuery(
+                    "select r from TelegramMediaReceipt r where r.videoId = :video and r.messageId = :message",
+                    TelegramMediaReceipt::class.java
+                ).setParameter("video", vid).setParameter("message", messageId).resultList
+                val prior = receipts.singleOrNull()
+                if (prior == null) {
+                    entityManager.persist(TelegramMediaReceipt(videoId = vid, messageId = messageId,
+                        sourceChatId = request.sourceChatId, fileName = existing.storedFileName,
+                        fileHash = actualHash, sizeBytes = size))
+                } else if (prior.fileName != existing.storedFileName || prior.fileHash != actualHash ||
+                    prior.sizeBytes != size || prior.deletedAt != null || prior.sourceChatId != request.sourceChatId) {
+                    throw ConflictException("Telegram duplicate receipt conflicts with previous identity")
+                }
+            }
             return ImportVideoResponse(false, mapper.toDto(existing, null), existing.storedFileName.takeIf { verified })
         }
 
@@ -287,6 +321,7 @@ class VideoManagementService(
             throw ConflictException("Confirm that this video may be published")
         val path = files.resolveExisting(video.storedFileName)
         if (files.sha256(path) != video.fileHash) throw UploadRejected("SCAN_FAILED")
+        files.requirePublicationIntegrity(video)
         if (video.publicationRights != null) video.publicationRights = "AUTHORIZED"
         request.sourceAuthor?.trim()?.take(255)?.ifBlank { null }?.let { video.sourceAuthor = it }
         if (video.uploadReview == "PENDING") video.uploadReview = "UNCERTAIN"
@@ -299,9 +334,11 @@ class VideoManagementService(
 
     @Transactional
     fun deleteVideo(videoId: Long, actor: Long? = null) {
-        val video = videos.requireVideo(videoId)
+        val video = videos.lockAllByIdIn(listOf(videoId)).singleOrNull() ?: throw NotFoundException("Video not found")
         val id = requireNotNull(video.id)
-        val staged = files.stageDelete(listOf(video.storedFileName, video.previewFileName, video.thumbnailSheetFileName))
+        val names = listOfNotNull(video.storedFileName, video.previewFileName, video.thumbnailSheetFileName).distinct()
+            .filter { videos.countOtherMediaReferences(id, it) == 0L }
+        val staged = files.stageDelete(names)
         registerFileFinalization(staged)
         video.status = VideoStatus.DELETED
         if (actor != null) record(actor, video, AccountAction.VIDEO_DELETE)
@@ -320,7 +357,7 @@ class VideoManagementService(
     @Transactional
     fun deleteVideos(videoIds: List<Long>, actor: Long? = null): Int {
         var deleted = 0
-        videoIds.distinct().take(100).forEach { id ->
+        videoIds.distinct().take(100).sorted().forEach { id ->
             if (videos.existsById(id)) {
                 deleteVideo(id, actor)
                 deleted++
@@ -356,7 +393,12 @@ class VideoManagementService(
         }
         TransactionSynchronizationManager.registerSynchronization(object : TransactionSynchronization {
             override fun afterCompletion(status: Int) {
-                if (status == TransactionSynchronization.STATUS_COMMITTED) files.commit(staged) else files.restore(staged)
+                when (status) {
+                    TransactionSynchronization.STATUS_COMMITTED -> files.commit(staged)
+                    TransactionSynchronization.STATUS_ROLLED_BACK -> files.restore(staged)
+                    // An uncertain commit leaves the durable trash journal for reconciliation.
+                    else -> Unit
+                }
             }
         })
     }

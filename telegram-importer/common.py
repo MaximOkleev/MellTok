@@ -2,7 +2,7 @@ import json
 import logging
 import os
 import sqlite3
-import time
+import import_lease
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -144,7 +144,7 @@ def db():
             SELECT message_id, 'READY', file_name, 1 FROM imported_messages;
         """
     )
-    conn.commit()
+    import_lease.migrate(conn)
     return conn
 
 
@@ -212,24 +212,6 @@ def failed_message_ids(conn, limit: int = 100) -> list[int]:
         "SELECT message_id FROM import_jobs WHERE status = 'FAILED' ORDER BY updated_at LIMIT ?", (limit,)
     ).fetchall()
     return [int(row["message_id"]) for row in rows]
-
-
-def acquire_import_lock(conn, timeout_seconds: int = 7200) -> bool:
-    now = time.time()
-    conn.execute("BEGIN IMMEDIATE")
-    row = conn.execute("SELECT locked, locked_at FROM import_lock WHERE id = 1").fetchone()
-    active = row["locked"] and row["locked_at"] and now - float(row["locked_at"]) < timeout_seconds
-    if active:
-        conn.rollback()
-        return False
-    conn.execute("UPDATE import_lock SET locked = 1, locked_at = ? WHERE id = 1", (now,))
-    conn.commit()
-    return True
-
-
-def release_import_lock(conn):
-    conn.execute("UPDATE import_lock SET locked = 0, locked_at = NULL WHERE id = 1")
-    conn.commit()
 
 
 def safe_file_name(message_id: int, original_name: str | None) -> str:

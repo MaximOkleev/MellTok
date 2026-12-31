@@ -3,6 +3,9 @@ from datetime import datetime, timedelta, timezone
 import hashlib
 import io
 import json
+import subprocess
+import sys
+import select
 from pathlib import Path
 import tempfile
 import threading
@@ -130,7 +133,7 @@ class WorkerTests(unittest.TestCase):
             lease.check()
         api.send.assert_called_once_with("heartbeat", self.job["ticket"])
 
-    def test_skip_then_stop_and_clean_previous_crash(self):
+    def test_skip_then_stop_preserves_unowned_files(self):
         self.path.write_bytes(b"partial")
         api, model = Mock(), Mock()
         api.send.side_effect = [SKIPPED, self.job, None, self.job, {"status": "ALREADY_APPLIED"}]
@@ -140,7 +143,70 @@ class WorkerTests(unittest.TestCase):
         model.analyze.side_effect = run
         worker.drain(api, model, self.root, threading.Event())
         self.assertEqual(5, api.send.call_count)
-        self.assertFalse(self.path.exists())
+        self.assertEqual(b"partial", self.path.read_bytes())
+        self.assertEqual({self.path, self.root / "stop"}, set(self.root.iterdir()))
+
+    @patch("transport.connect")
+    def test_good_corrupt_good(self, connect):
+        def reply(data):
+            wire = io.BytesIO(json.dumps(data).encode())
+            wire.status = 200
+            return wire
+        replies = []
+        jobs = [assignment() for _ in range(3)]
+        for job, data in zip(jobs, [b"video", b"other", b"video"]):
+            replies.extend([reply(job), response(data, job), reply(job), reply({"status": "APPLIED"})])
+        replies.append(Mock(status=204, getheader=Mock(return_value=None)))
+        connect.return_value.getresponse.side_effect = replies
+        model = Mock()
+        model.analyze.return_value = ("complete", {"result": "READY"})
+        self.assertEqual(1, worker.drain(self.client, model, self.root, threading.Event()))
+        self.assertEqual([jobs[i]["ticket"] for i in [0, 2]], [c.args[1] for c in model.analyze.call_args_list])
+        self.assertEqual({"error": "MEDIA_INVALID", "ticket": jobs[1]["ticket"]},
+                         json.loads(connect.return_value.request.call_args_list[7].args[2]))
+        self.assertFalse(list(self.root.iterdir()))
+        model.health.assert_not_called()
+
+    @unittest.skipUnless(sys.platform == "linux" and Path("/proc/self/fd").is_dir(), "Linux /proc required")
+    def test_killed_linux_attempt_leaves_no_named_directory(self):
+        # Exercise the actual attempt entry point in a child, not a cleanup mock.
+        # The child deliberately dies while its anonymous media bytes are open.
+        code = """
+import sys, time
+from pathlib import Path
+import worker
+
+def process(client, model, job, path, *, anonymous=False, volume=None):
+    assert anonymous
+    path.write_bytes(b"synthetic")
+    print("ready", flush=True)
+    time.sleep(60)
+
+worker.process = process
+worker.attempt(None, None, {}, Path(sys.argv[1]))
+"""
+        child = subprocess.Popen([sys.executable, "-B", "-c", code, str(self.root)],
+                                 cwd=Path(worker.__file__).parent, stdout=subprocess.PIPE,
+                                 stderr=subprocess.PIPE, text=True)
+        try:
+            self.assertTrue(select.select([child.stdout], [], [], 10)[0], "Child never entered attempt")
+            self.assertEqual("ready", child.stdout.readline().strip())
+            child.kill()
+            child.communicate(timeout=10)
+            self.assertEqual([], list(self.root.iterdir()))
+        finally:
+            if child.poll() is None:
+                child.kill()
+            child.communicate(timeout=10)
+
+    def test_named_fallback_is_cleaned(self):
+        def process(client, model, job, path):
+            self.assertTrue(path.parent.name.startswith("attempt-"))
+            path.write_bytes(b"synthetic")
+            return "complete"
+        with patch.object(worker.sys, "platform", "win32"), patch.object(worker, "process", side_effect=process):
+            self.assertEqual("complete", worker.attempt(None, None, {}, self.root))
+        self.assertEqual([], list(self.root.iterdir()))
 
     def test_single_process(self):
         with execution_slot(self.root):

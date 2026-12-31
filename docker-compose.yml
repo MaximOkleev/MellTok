@@ -11,6 +11,7 @@ services:
     container_name: melltok-postgres
     restart: unless-stopped
     environment:
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C.UTF-8"
       POSTGRES_DB: ${POSTGRES_DB:-melltok}
       POSTGRES_USER: ${POSTGRES_USER:-melltok}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
@@ -47,10 +48,13 @@ services:
       SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-melltok}
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
       JWT_SECRET: ${JWT_SECRET:?Set a random JWT_SECRET of at least 32 characters}
+      JWT_TTL_SECONDS: "${JWT_TTL_SECONDS:-2592000}"
+      JWT_ADMIN_TTL_SECONDS: "${JWT_ADMIN_TTL_SECONDS:-86400}"
       IMPORT_TOKEN: ${IMPORT_TOKEN:?Set a random IMPORT_TOKEN of at least 24 characters}
       IMPORTER_URL: http://telegram-importer:8090
       SEARCH_VISION_URL: http://video-search:8091
       VIDEO_DIR: /videos
+      APP_CLOSED_ACCESS: "${APP_CLOSED_ACCESS:-false}"
       APP_COOKIE_SECURE: "${COOKIE_SECURE:-false}"
       FRONTEND_ORIGIN: "${FRONTEND_ORIGIN:-http://localhost:5173,http://127.0.0.1:5173}"
       ADMIN_USERNAME: ${ADMIN_USERNAME:-}

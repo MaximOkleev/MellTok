@@ -1,6 +1,12 @@
 package com.melltok.service
 
 import com.melltok.exception.NotFoundException
+import com.melltok.model.Video
+import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.StandardOpenOption
 import com.melltok.exception.ValidationException
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.stereotype.Service
@@ -19,12 +25,42 @@ class VideoFileService(
     @Value("\${app.video-dir:/videos}") videoDirectory: String,
     @Value("\${app.max-storage-bytes:0}") maxStorageBytes: Long,
     @Value("\${app.min-free-storage-bytes:0}") minFreeStorageBytes: Long = 0,
-    @Value("\${app.isolated-decode:false}") val isolatedDecode: Boolean = false
+    @Value("\${app.isolated-decode:false}") val isolatedDecode: Boolean = false,
+    @Value("\${app.verify-media-integrity:false}") private val verifyMediaIntegrity: Boolean = false
 ) {
     val baseDir: Path = Path.of(videoDirectory).toAbsolutePath().normalize().also { Files.createDirectories(it) }
     internal val capacity = StorageCapacity(baseDir, maxStorageBytes, minFreeStorageBytes)
     private val inspectionSlot = java.util.concurrent.Semaphore(1)
-    private val trashDir = baseDir.resolve(".trash").also { Files.createDirectories(it) }
+    private val trashDir = baseDir.resolve(".trash").also {
+        Files.createDirectories(it)
+        require(Files.isDirectory(it, NOFOLLOW_LINKS)) { "Invalid media trash directory" }
+    }
+    private val guard = CatalogMediaGuard(this)
+    private val journalMapper = jacksonObjectMapper()
+
+    fun openCatalog(video: Video): MediaRead = guard.open(video, verifyMediaIntegrity)
+
+    fun readCatalogImage(video: Video, name: String?): ByteArray {
+        if (verifyMediaIntegrity) guard.original(video)
+        return guard.snapshot(resolveExisting(name ?: throw NotFoundException("Image not found")), verifyMediaIntegrity)
+    }
+
+    fun resolveCatalog(video: Video): Path =
+        if (verifyMediaIntegrity) guard.original(video) else resolveExisting(video.storedFileName)
+
+    fun resolveCatalogImage(video: Video, name: String?): Path {
+        if (verifyMediaIntegrity) guard.original(video)
+        val path = resolveExisting(name ?: throw NotFoundException("Image not found"))
+        return if (verifyMediaIntegrity) guard.image(path) else path
+    }
+
+    fun requirePublicationIntegrity(video: Video) {
+        if (!verifyMediaIntegrity) return
+        guard.original(video)
+        listOfNotNull(video.previewFileName, video.thumbnailSheetFileName).forEach {
+            guard.image(resolveExisting(it))
+        }
+    }
 
     fun resolveExisting(fileName: String): Path {
         val path = safeResolve(fileName)
@@ -67,7 +103,7 @@ class VideoFileService(
             }
             val deadline = System.nanoTime() + 330_000_000_000L
             while (!Files.isRegularFile(verdict, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
-                if (System.nanoTime() >= deadline) throw UploadRejected("SCAN_FAILED")
+                if (System.nanoTime() >= deadline) throw UploadRejected("AV_UNAVAILABLE")
                 Thread.sleep(150)
             }
             if (Files.size(verdict) !in 1..256) throw UploadRejected("SCAN_FAILED")
@@ -152,10 +188,32 @@ class VideoFileService(
         val moves = mutableListOf<Pair<Path, Path>>()
         try {
             sources.forEach { source ->
-                if (!Files.exists(source)) return@forEach
-                val target = trashDir.resolve("${UUID.randomUUID()}_${source.fileName}").normalize()
-                Files.move(source, target, StandardCopyOption.REPLACE_EXISTING)
-                moves += source to target
+                if (!Files.exists(source, NOFOLLOW_LINKS)) return@forEach
+                if (!Files.isRegularFile(source, NOFOLLOW_LINKS)) throw ValidationException("Invalid media file")
+                val ident = UUID.randomUUID().toString()
+                val target = trashDir.resolve("${ident}_${source.fileName}").normalize()
+                val marker = trashDir.resolve("$ident.json")
+                val temporary = trashDir.resolve(".$ident.json.tmp")
+                try {
+                    val bytes = journalMapper.writeValueAsBytes(mapOf(
+                        "format" to "melltok-delete-1", "name" to source.fileName.toString(),
+                        "target" to target.fileName.toString(), "size" to Files.size(source), "sha256" to sha256(source)
+                    ))
+                    FileChannel.open(temporary, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE).use { channel ->
+                        val buffer = ByteBuffer.wrap(bytes)
+                        while (buffer.hasRemaining()) channel.write(buffer)
+                        channel.force(true)
+                    }
+                    Files.move(temporary, marker, StandardCopyOption.ATOMIC_MOVE)
+                    syncTrash()
+                    Files.move(source, target)
+                    moves += source to target
+                    syncTrash()
+                } catch (e: Exception) {
+                    if (!Files.exists(target, NOFOLLOW_LINKS)) Files.deleteIfExists(marker)
+                    Files.deleteIfExists(temporary)
+                    throw e
+                }
             }
         } catch (e: Exception) {
             try {
@@ -168,13 +226,29 @@ class VideoFileService(
         StagedFiles(moves)
     }
 
+    private fun markerFor(target: Path): Path = trashDir.resolve(target.fileName.toString().substringBefore('_') + ".json")
+
+    private fun syncTrash() {
+        // Directory fsync is best-effort on filesystems supporting it.
+        if (!System.getProperty("os.name").startsWith("Windows", true)) {
+            runCatching { FileChannel.open(trashDir, StandardOpenOption.READ).use { it.force(true) } }
+            runCatching { FileChannel.open(baseDir, StandardOpenOption.READ).use { it.force(true) } }
+        }
+    }
+
     fun restore(staged: StagedFiles) = capacity.locked { restoreLocked(staged) }
 
     private fun restoreLocked(staged: StagedFiles) {
         var failure: Exception? = null
         staged.moves.asReversed().forEach { (source, target) ->
             try {
-                if (Files.exists(target)) Files.move(target, source, StandardCopyOption.REPLACE_EXISTING)
+                if (Files.exists(target, NOFOLLOW_LINKS)) {
+                    // A concurrent replacement must never be destroyed by rollback.
+                    if (Files.exists(source, NOFOLLOW_LINKS)) throw java.nio.file.FileAlreadyExistsException(source.toString())
+                    Files.move(target, source)
+                    Files.deleteIfExists(markerFor(target))
+                    syncTrash()
+                }
             } catch (e: Exception) {
                 if (failure == null) failure = e else failure.addSuppressed(e)
             }
@@ -183,7 +257,11 @@ class VideoFileService(
     }
 
     fun commit(staged: StagedFiles) = capacity.locked {
-        staged.moves.forEach { (_, target) -> Files.deleteIfExists(target) }
+        staged.moves.forEach { (_, target) ->
+            Files.deleteIfExists(target)
+            Files.deleteIfExists(markerFor(target))
+        }
+        syncTrash()
     }
 
     @Scheduled(cron = "0 30 3 * * *")
@@ -191,9 +269,13 @@ class VideoFileService(
         var deleted = 0
         val cutoff = java.time.Instant.now().minusSeconds(24 * 60 * 60)
         Files.list(baseDir).use { stream ->
-            stream.filter { it.fileName.toString().endsWith(".part") || it.fileName.toString().endsWith(".tmp") }
-                .filter { Files.getLastModifiedTime(it).toInstant().isBefore(cutoff) }
-                .forEach { if (Files.deleteIfExists(it)) deleted++ }
+            stream.filter { it.fileName.toString().matches(Regex("""\.[a-f0-9]{32}\.part""")) }
+                .filter { Files.isRegularFile(it, NOFOLLOW_LINKS) }
+                .filter { Files.getLastModifiedTime(it, NOFOLLOW_LINKS).toInstant().isBefore(cutoff) }
+                .forEach { path ->
+                    val reserved = Files.newDirectoryStream(baseDir, "${path.fileName}.reserve-*").use { it.iterator().hasNext() }
+                    if (!reserved && Files.deleteIfExists(path)) deleted++
+                }
         }
         deleted + if (isolatedDecode) cleanupStaleScanInput(Path.of("/incoming"), cutoff) else 0
     }

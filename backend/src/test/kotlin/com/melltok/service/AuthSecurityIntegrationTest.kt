@@ -137,6 +137,60 @@ class AuthSecurityIntegrationTest @Autowired constructor(
     }
 
     @Test
+    fun `new sessions follow role lifetime and cookie matches server expiry`() {
+        val registration = auth.register("long-session", "old-password-123")
+        val userToken = "Bearer ${registration.token}"
+        assertLifetime(userToken, 2_592_000L)
+        val renewed = auth.changePassword(userToken, "old-password-123", "new-password-123")
+        assertLifetime("Bearer ${renewed.token}", 2_592_000L)
+        val (_, adminToken) = account("ttl-admin", true)
+        assertLifetime(adminToken, 86_400L)
+
+        auth.updateUserRole(adminToken, registration.id, "ADMIN")
+        assertThrows(UnauthorizedException::class.java) { auth.requireUser("Bearer ${renewed.token}") }
+        val login = mvc.post("/api/auth/login") {
+            header("X-MellTok-Request", "1")
+            contentType = MediaType.APPLICATION_JSON
+            content = """{"username":"long-session","password":"new-password-123"}"""
+        }.andExpect { status { isOk() } }.andReturn().response
+        val cookie = login.getHeader("Set-Cookie")!!
+        val jwt = cookie.substringAfter("melltok_session=").substringBefore(";")
+        val maxAge = Regex("Max-Age=(\\d+)").find(cookie)!!.groupValues[1].toLong()
+        assertTrue(maxAge in 86_397L..86_400L)
+        assertTrue(cookie.contains("HttpOnly"))
+        assertLifetime("Bearer $jwt", 86_400L)
+    }
+
+    private fun assertLifetime(token: String, seconds: Long) {
+        val current = auth.listSessions(token).single { it.current }
+        val row = sessions.findById(UUID.fromString(current.id)).orElseThrow()
+        assertEquals(seconds, row.expiresAt.epochSecond - row.createdAt.epochSecond)
+        assertEquals(row.expiresAt.epochSecond, auth.currentUser(token).expiresAt)
+        val jwtPayload = Base64.getUrlDecoder().decode(token.removePrefix("Bearer ").split(".")[1])
+        val claims = com.fasterxml.jackson.module.kotlin.jacksonObjectMapper().readTree(jwtPayload)
+        assertEquals(row.expiresAt.epochSecond, claims["exp"].asLong())
+    }
+
+    @Test
+    fun `expired last session leaves account and preferences available on next login`() {
+        val registered = auth.register("persistent-account", "old-password-123")
+        val token = "Bearer ${registered.token}"
+        auth.onboarding(token, listOf("Music", "Sport", "Games"))
+        val row = sessions.findById(UUID.fromString(auth.listSessions(token).single().id)).orElseThrow()
+        row.createdAt = Instant.now().minusSeconds(10)
+        row.expiresAt = Instant.now().minusSeconds(1)
+        sessions.saveAndFlush(row)
+        auth.expireSessions()
+        assertFalse(sessions.existsById(row.id!!))
+        assertTrue(users.existsById(registered.id))
+        assertTrue(preferences.findAllByUserIdOrderByScoreDesc(registered.id).isNotEmpty())
+        assertThrows(UnauthorizedException::class.java) { auth.requireUser(token) }
+        val login = auth.login("persistent-account", "old-password-123")
+        assertEquals(registered.id, login.id)
+        assertLifetime("Bearer ${login.token}", 2_592_000L)
+    }
+
+    @Test
     fun `server expiry wins over JWT expiry and cleanup removes only expired sessions`() {
         val one = "Bearer ${auth.register("expiry-owner", "old-password-123").token}"
         val two = "Bearer ${auth.login("expiry-owner", "old-password-123").token}"

@@ -17,7 +17,6 @@ import org.springframework.transaction.support.TransactionTemplate
 import org.springframework.web.multipart.MultipartFile
 import java.nio.channels.FileChannel
 import java.nio.file.*
-import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -111,8 +110,14 @@ class ManualUploadQueue(
         }
     }
 
-    private fun processNext() {
-        val record = db.queryForList("select * from manual_uploads where $active order by created_at,id limit 1")
+    internal fun processNext() {
+        val record = db.queryForList("""
+            select *, created_at <= now() - interval '24 hours' as expired
+            from manual_uploads where $active and (
+                error_code is null or updated_at <= now() - interval '30 seconds'
+                or created_at <= now() - interval '24 hours')
+            order by created_at,id limit 1
+        """)
             .firstOrNull() ?: return
         val id = record["id"] as UUID
         val owner = record["owner_id"] as Long
@@ -123,6 +128,7 @@ class ManualUploadQueue(
         val source = if (Files.exists(staged, LinkOption.NOFOLLOW_LINKS)) staged else target
         db.update("update manual_uploads set status='SCANNING',updated_at=now() where id=?", id)
         try {
+            if (record["expired"] == true) throw UploadRejected("SCAN_EXPIRED")
             if (users.findById(owner).orElse(null)?.role != UserRole.ADMIN) throw UploadRejected("FORBIDDEN")
             if (!Files.isRegularFile(source, LinkOption.NOFOLLOW_LINKS) || Files.size(source) != record["size_bytes"])
                 throw UploadRejected("SCAN_FAILED")
@@ -134,14 +140,15 @@ class ManualUploadQueue(
                 if (source == staged) Files.move(staged, target, StandardCopyOption.ATOMIC_MOVE)
                 val video = management.registerUpload(StoredUpload(name, target, inspection),
                     record["original_name"] as String, record["caption"] as String?, null, null, user)
-                db.update("update manual_uploads set status='QUARANTINED',video_id=?,updated_at=now() where id=?",
+                db.update("update manual_uploads set status='QUARANTINED',error_code=null,video_id=?,updated_at=now() where id=?",
                     video.id, id)
             }
         } catch (e: InterruptedException) {
             Thread.currentThread().interrupt()
         } catch (e: Exception) {
-            if (e is UploadRejected && e.reason == "SCAN_BUSY") {
-                db.update("update manual_uploads set status='QUEUED',updated_at=now() where id=?", id)
+            if (e is UploadRejected && e.reason in setOf("SCAN_BUSY", "AV_UNAVAILABLE")) {
+                db.update("update manual_uploads set status='QUEUED',error_code=?,updated_at=now() " +
+                    "where id=? and status='SCANNING'", e.reason, id)
                 return
             }
             val code = when (e) {
@@ -168,15 +175,8 @@ class ManualUploadQueue(
             val id = r["id"] as UUID
             cleanupFailed(id, "upload_$id." + r["extension"])
         }
-        val cutoff = Instant.now().minusSeconds(86400)
-        Files.newDirectoryStream(files.baseDir, ".manual-*.pending").use { paths ->
-            for (file in paths) {
-                val id = runCatching { UUID.fromString(file.fileName.toString().removePrefix(".manual-").removeSuffix(".pending")) }
-                    .getOrNull() ?: continue
-                if (Files.getLastModifiedTime(file, LinkOption.NOFOLLOW_LINKS).toInstant().isBefore(cutoff) &&
-                    db.query("select *,status as display_status from manual_uploads where id=?", row, id).isEmpty()) Files.deleteIfExists(file)
-            }
-        }
+        // A pending file without a row may be the only original after a crash.
+        // Leave it for the integrity report and explicit operator review.
         db.update("delete from manual_uploads where not ($active) and updated_at < now() - interval '7 days'")
     }
 

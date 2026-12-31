@@ -60,7 +60,11 @@ def verify(root, backend, importer):
               "-e", "AI_LOCAL_WORKER_ENABLED=false", "-e", "AI_REMOTE_LEASE_SECONDS=5",
               "-e", "AI_JOB_REAP_DELAY_MS=1000", "-e", "AI_JOB_REAP_INITIAL_DELAY_MS=1000",
               backend)
-        box = start(*net, *mount(root / "client", "/private", True),
+        # On Linux the bind-mounted fixture belongs to the CI runner. Run the
+        # worker as that same UID/GID, so even interrupted writes remain removable
+        # by the host. Docker Desktop on Windows does not expose POSIX UID/GID.
+        owner = ["--user", f"{os.getuid()}:{os.getgid()}"] if os.name == "posix" else []
+        box = start(*net, *owner, *mount(root / "client", "/private", True),
                     *sum([mount(root / d, "/project/" + d) for d in ("ai-worker", "telegram-importer", "docs")], []),
                     "-e", "LOCALAPPDATA=/private", "--entrypoint", "python", importer, "/private/model.py")
         wait(lambda: "UP" in docker("exec", db, "sh", "-c",
@@ -113,9 +117,14 @@ pause("false")
         worker("check")
         assert sql("select sum(attempts) from video_ai_jobs") == "0"
         calls = root / "client/calls"
-        command = "echo $$ >/private/pid; exec " + " ".join(cli) + " run --config /private/config.json"
+        command = "echo $$ >/private/pid; exec " + " ".join(cli) + " run --config /private/config.json >/private/attempt.log 2>&1"
         docker("exec", "-d", box, "sh", "-c", command)
-        wait(calls.exists)
+        try:
+            wait(calls.exists)
+        except TimeoutError:
+            print((root / "client/attempt.log").read_text(encoding="utf-8")[-900:])
+            print(sql("select status,attempts from video_ai_jobs"))
+            raise
         docker("exec", box, "sh", "-c", "kill -9 $(cat /private/pid)")
         wait(lambda: sql("select count(*) from video_ai_jobs where status='QUEUED'") == "1")
         docker("exec", "-d", box, "sh", "-c", command)

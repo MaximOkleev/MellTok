@@ -1,0 +1,12 @@
+[Unit]
+Description=MellTok daily backup window and bounded retry ticks (UTC)
+
+[Timer]
+OnCalendar=*-*-* 03:15,20,25,30,35,40,45,50,55:00 UTC
+OnCalendar=*-*-* 04:00,05,10:00 UTC
+AccuracySec=15s
+Persistent=true
+Unit=melltok-cloud-backup.service
+
+[Install]
+WantedBy=timers.target

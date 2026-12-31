@@ -1,0 +1,40 @@
+# Initial loopback-only 2 vCPU / 4 GiB cloud profile.
+# Merge after docker-compose.cloud.yml; optional profiles must stay off.
+# Do not expose this profile to the internet until closed access is implemented.
+x-budget-logs: &budget-logs
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+# This profile is a fixed budget. Local .env defaults must never disable either guard.
+x-budget-storage: &budget-storage
+  MAX_STORAGE_BYTES: "31746388992"
+  MIN_FREE_STORAGE_BYTES: "5368709120"
+
+services:
+  telegram-importer:
+    environment: *budget-storage
+  backend:
+    cpus: 0.90
+    mem_limit: 1024m
+    memswap_limit: 1024m
+    environment:
+      <<: *budget-storage
+      SEARCH_VISION_MODE: "metadata"
+    logging: *budget-logs
+  postgres:
+    cpus: 0.25
+    mem_limit: 384m
+    memswap_limit: 384m
+    logging: *budget-logs
+  web:
+    cpus: 0.10
+    mem_limit: 128m
+    memswap_limit: 128m
+    logging: *budget-logs
+  upload-check:
+    cpus: 0.75
+    mem_limit: 2048m
+    memswap_limit: 2048m
+    logging: *budget-logs

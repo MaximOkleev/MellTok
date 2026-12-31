@@ -1,3 +1,4 @@
+import { offlineAllowed } from '../api/access-mode'
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react'
 import { ArrowUpDown, ArrowUpRight, Bookmark, Check, ChevronRight, Clock3, Ellipsis, Eye, Flag, Heart, History, ListVideo,
   Download, Pencil, Play, Share2, ThumbsDown, Trash2 } from 'lucide-react'
@@ -173,7 +174,7 @@ export function Details({collect,watchLater,savingLater,video:v,mode,select,admi
         <AppleButton aria-label="В коллекцию" title="В коллекцию" onClick={collect}><ListVideo/></AppleButton>
         {canShare(v)&&<AppleButton aria-label="Поделиться" title="Поделиться" onClick={share}><Share2/><span>Поделиться</span></AppleButton>}
         <GlassMenu label="Другие действия" trigger={<Ellipsis/>}>
-            {canShare(v)&&<a href={'/offline.html?save='+v.id}><Download/>Сохранить без сети</a>}
+            {offlineAllowed() && canShare(v)&&<a href={'/offline.html?save='+v.id}><Download/>Сохранить без сети</a>}
             <button onClick={hide}><ThumbsDown/>Не интересно</button>
             <button onClick={report}><Flag/>Пожаловаться</button>
             {(mode==='continue'||mode==='history')&&<button onClick={remove}><History/>Убрать из истории</button>}

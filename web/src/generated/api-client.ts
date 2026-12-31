@@ -61,6 +61,8 @@ export interface VideoDto {
   "viewedByMe": boolean
   "favoriteByMe": boolean
   "progressSec"?: number | null
+  "historyGeneration": number
+  "progressEventAtMs"?: number | null
   "progressPercent"?: number | null
   "maxProgressSec"?: number | null
   "watchedSec"?: number | null
@@ -109,6 +111,8 @@ export interface VideoProgressRequest {
   "impressionSurface"?: string | null
   "impressionSession"?: string | null
   "offlineResume"?: boolean
+  "historyGeneration"?: number | null
+  "eventAtMs"?: number | null
 }
 
 export interface RecommendationPageDto {
@@ -125,6 +129,7 @@ export interface CollectionMoveInput {
 export interface RegisterRequest {
   "username": string
   "password": string
+  "invitation"?: string | null
 }
 
 export interface AuthResponse {
@@ -200,6 +205,28 @@ export interface AiAnalyzeVideosRequest {
 
 export interface ResolveReportRequest {
   "resolution"?: string | null
+}
+
+export interface CreateInvitationRequest {
+  "validHours"?: number
+  "maxUses"?: number
+}
+
+export interface CreatedInvitationDto {
+  "invitation": InvitationDto
+  "code": string
+}
+
+export interface InvitationDto {
+  "id": number
+  "createdBy": number
+  "createdAt": string
+  "expiresAt": string
+  "maxUses": number
+  "usedCount": number
+  "revokedAt"?: string | null
+  "revokedBy"?: number | null
+  "active": boolean
 }
 
 export interface TelegramImportRequest {
@@ -286,6 +313,11 @@ export interface CurrentUserDto {
   "username": string
   "role": "USER" | "ADMIN"
   "createdAt": string
+}
+
+export interface AccessModeDto {
+  "closedAccess": boolean
+  "offlineAllowed": boolean
 }
 
 export interface AdminStatItemDto {
@@ -560,6 +592,16 @@ export interface AdminAiQueueDto {
   "modelAvailable"?: boolean | null
 }
 
+export interface ApiErrorResponse {
+  "code": string
+  "message": string
+  "timestamp": string
+  "path"?: string
+  "details"?: Record<string, string>
+  "status"?: number
+  "error"?: string
+}
+
 export type RequestOptions = {
   sessionKey?: string
   signal?: AbortSignal
@@ -692,7 +734,7 @@ export class ApiClient {
     return this.request<Record<string, unknown>>("DELETE", buildUrl("/api/videos/{id}/not-interested", args), { ...options })
   }
 
-  async likeVideo(args: { path: { "id": number } } = {} as { path: { "id": number } }, options: RequestOptions = {}): Promise<VideoDto> {
+  async likeVideo(args: { path: { "id": number }; query?: { "active"?: boolean; "eventAtMs"?: number } } = {} as { path: { "id": number }; query?: { "active"?: boolean; "eventAtMs"?: number } }, options: RequestOptions = {}): Promise<VideoDto> {
     return this.request<VideoDto>("POST", buildUrl("/api/videos/{id}/like", args), { ...options })
   }
 
@@ -700,7 +742,7 @@ export class ApiClient {
     return this.request<void>("POST", buildUrl("/api/videos/{id}/impression", args), { ...options })
   }
 
-  async addVideoToFavorites(args: { path: { "id": number } } = {} as { path: { "id": number } }, options: RequestOptions = {}): Promise<VideoDto> {
+  async addVideoToFavorites(args: { path: { "id": number }; query?: { "active"?: boolean; "eventAtMs"?: number } } = {} as { path: { "id": number }; query?: { "active"?: boolean; "eventAtMs"?: number } }, options: RequestOptions = {}): Promise<VideoDto> {
     return this.request<VideoDto>("POST", buildUrl("/api/videos/{id}/favorite", args), { ...options })
   }
 
@@ -800,6 +842,18 @@ export class ApiClient {
     return this.request<Record<string, unknown>>("POST", buildUrl("/api/admin/reports/{id}/restore", args), { ...options, body: args.body })
   }
 
+  async list(args: Record<string, never> = {} as Record<string, never>, options: RequestOptions = {}): Promise<Array<InvitationDto>> {
+    return this.request<Array<InvitationDto>>("GET", buildUrl("/api/admin/invitations", {}), { ...options })
+  }
+
+  async create(args: { body: CreateInvitationRequest } = {} as { body: CreateInvitationRequest }, options: RequestOptions = {}): Promise<CreatedInvitationDto> {
+    return this.request<CreatedInvitationDto>("POST", buildUrl("/api/admin/invitations", {}), { ...options, body: args.body })
+  }
+
+  async revoke(args: { path: { "id": number } } = {} as { path: { "id": number } }, options: RequestOptions = {}): Promise<InvitationDto> {
+    return this.request<InvitationDto>("POST", buildUrl("/api/admin/invitations/{id}/revoke", args), { ...options })
+  }
+
   async runTelegramImport(args: { body: TelegramImportRequest } = {} as { body: TelegramImportRequest }, options: RequestOptions = {}): Promise<Record<string, unknown>> {
     return this.request<Record<string, unknown>>("POST", buildUrl("/api/admin/import/telegram", {}), { ...options, body: args.body })
   }
@@ -832,23 +886,23 @@ export class ApiClient {
     return this.request<VideoDto>("GET", buildUrl("/api/videos/{id}", args), { ...options })
   }
 
-  async getVideoThumbnailSheet(args: { path: { "id": number } } = {} as { path: { "id": number } }, options: RequestOptions = {}): Promise<string> {
-    return this.request<string>("GET", buildUrl("/api/videos/{id}/thumbnail-sheet", args), { ...options })
+  async getVideoThumbnailSheet(args: { path: { "id": number } } = {} as { path: { "id": number } }, options: RequestOptions = {}): Promise<unknown> {
+    return this.request<unknown>("GET", buildUrl("/api/videos/{id}/thumbnail-sheet", args), { ...options })
   }
 
-  async getVideoPreview(args: { path: { "id": number } } = {} as { path: { "id": number } }, options: RequestOptions = {}): Promise<string> {
-    return this.request<string>("GET", buildUrl("/api/videos/{id}/preview", args), { ...options })
+  async getVideoPreview(args: { path: { "id": number } } = {} as { path: { "id": number } }, options: RequestOptions = {}): Promise<unknown> {
+    return this.request<unknown>("GET", buildUrl("/api/videos/{id}/preview", args), { ...options })
   }
 
-  async getVideoFile(args: { path: { "id": number } } = {} as { path: { "id": number } }, options: RequestOptions = {}): Promise<string> {
-    return this.request<string>("GET", buildUrl("/api/videos/{id}/file", args), { ...options })
+  async getVideoFile(args: { path: { "id": number } } = {} as { path: { "id": number } }, options: RequestOptions = {}): Promise<unknown> {
+    return this.request<unknown>("GET", buildUrl("/api/videos/{id}/file", args), { ...options })
   }
 
   async getVideosByTag(args: { query?: { "tag": string; "limit"?: number } } = {} as { query?: { "tag": string; "limit"?: number } }, options: RequestOptions = {}): Promise<Array<VideoDto>> {
     return this.request<Array<VideoDto>>("GET", buildUrl("/api/videos/tag", args), { ...options })
   }
 
-  async searchVideos(args: { query?: { "q"?: string; "category"?: string; "tag"?: string; "sort"?: string; "strict"?: boolean; "metadataOnly"?: boolean; "page"?: number; "size"?: number } } = {} as { query?: { "q"?: string; "category"?: string; "tag"?: string; "sort"?: string; "strict"?: boolean; "metadataOnly"?: boolean; "page"?: number; "size"?: number } }, options: RequestOptions = {}): Promise<VideoPageDto> {
+  async searchVideos(args: { query?: { "q"?: string; "category"?: string; "tag"?: string; "sort"?: string; "strict"?: boolean; "metadataOnly"?: boolean; "searchId"?: string; "page"?: number; "size"?: number } } = {} as { query?: { "q"?: string; "category"?: string; "tag"?: string; "sort"?: string; "strict"?: boolean; "metadataOnly"?: boolean; "searchId"?: string; "page"?: number; "size"?: number } }, options: RequestOptions = {}): Promise<VideoPageDto> {
     return this.request<VideoPageDto>("GET", buildUrl("/api/videos/search", args), { ...options })
   }
 
@@ -912,6 +966,10 @@ export class ApiClient {
     return this.request<Record<string, boolean>>("GET", buildUrl("/api/auth/factor", {}), { ...options })
   }
 
+  async accessMode(args: Record<string, never> = {} as Record<string, never>, options: RequestOptions = {}): Promise<AccessModeDto> {
+    return this.request<AccessModeDto>("GET", buildUrl("/api/auth/access-mode", {}), { ...options })
+  }
+
   async getAdminVideos(args: { query?: { "status"?: string; "issue"?: string; "page"?: number; "size"?: number } } = {} as { query?: { "status"?: string; "issue"?: string; "page"?: number; "size"?: number } }, options: RequestOptions = {}): Promise<VideoPageDto> {
     return this.request<VideoPageDto>("GET", buildUrl("/api/admin/videos", args), { ...options })
   }
@@ -956,16 +1014,16 @@ export class ApiClient {
     return this.request<Array<AdminVideoReportDto>>("GET", buildUrl("/api/admin/reports", args), { ...options })
   }
 
-  async getAdminVideoThumbnailSheet(args: { path: { "id": number }; query?: { "grant"?: string } } = {} as { path: { "id": number }; query?: { "grant"?: string } }, options: RequestOptions = {}): Promise<string> {
-    return this.request<string>("GET", buildUrl("/api/admin/media/{id}/thumbnail-sheet", args), { ...options })
+  async getAdminVideoThumbnailSheet(args: { path: { "id": number }; query?: { "grant": string } } = {} as { path: { "id": number }; query?: { "grant": string } }, options: RequestOptions = {}): Promise<unknown> {
+    return this.request<unknown>("GET", buildUrl("/api/admin/media/{id}/thumbnail-sheet", args), { ...options })
   }
 
-  async getAdminVideoPreview(args: { path: { "id": number }; query?: { "grant"?: string } } = {} as { path: { "id": number }; query?: { "grant"?: string } }, options: RequestOptions = {}): Promise<string> {
-    return this.request<string>("GET", buildUrl("/api/admin/media/{id}/preview", args), { ...options })
+  async getAdminVideoPreview(args: { path: { "id": number }; query?: { "grant": string } } = {} as { path: { "id": number }; query?: { "grant": string } }, options: RequestOptions = {}): Promise<unknown> {
+    return this.request<unknown>("GET", buildUrl("/api/admin/media/{id}/preview", args), { ...options })
   }
 
-  async getAdminVideoFile(args: { path: { "id": number }; query?: { "grant"?: string } } = {} as { path: { "id": number }; query?: { "grant"?: string } }, options: RequestOptions = {}): Promise<string> {
-    return this.request<string>("GET", buildUrl("/api/admin/media/{id}/file", args), { ...options })
+  async getAdminVideoFile(args: { path: { "id": number }; query?: { "grant": string } } = {} as { path: { "id": number }; query?: { "grant": string } }, options: RequestOptions = {}): Promise<unknown> {
+    return this.request<unknown>("GET", buildUrl("/api/admin/media/{id}/file", args), { ...options })
   }
 
   async getTelegramImporterHealth(args: Record<string, never> = {} as Record<string, never>, options: RequestOptions = {}): Promise<Record<string, unknown>> {
@@ -976,7 +1034,7 @@ export class ApiClient {
     return this.request<AdminAiStatusDto>("GET", buildUrl("/api/admin/ai/status", {}), { ...options })
   }
 
-  async removeVideoFromHistory(args: { path: { "id": number } } = {} as { path: { "id": number } }, options: RequestOptions = {}): Promise<Record<string, unknown>> {
+  async removeVideoFromHistory(args: { path: { "id": number }; query?: { "historyGeneration"?: number } } = {} as { path: { "id": number }; query?: { "historyGeneration"?: number } }, options: RequestOptions = {}): Promise<Record<string, unknown>> {
     return this.request<Record<string, unknown>>("DELETE", buildUrl("/api/videos/{id}/history", args), { ...options })
   }
 

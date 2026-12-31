@@ -1,5 +1,6 @@
 """Shared with Kotlin StorageCapacity. Data always counts; leases count unwritten bytes."""
 import os
+import hashlib
 import re
 import shutil
 import stat
@@ -8,6 +9,10 @@ import uuid
 from contextlib import contextmanager
 
 MARKER = re.compile(r"(\.[a-f0-9]{32}\.part)\.reserve-([0-9]+)")
+
+
+class PublicationConflict(ValueError):
+    pass
 
 
 class StoragePaused(ValueError):
@@ -104,8 +109,29 @@ class Lease:
                 raise ValueError("download exceeds declared size")
             if not self.marker.exists():
                 raise RuntimeError("Storage reservation expired")
-            os.replace(self.path, target)
+            # A hard link creates the final name atomically, never replacing an
+            # existing file. Both names are on the same media volume.
+            try:
+                os.link(self.path, target)
+            except FileExistsError:
+                def digest(path):
+                    with path.open("rb") as stream:
+                        return hashlib.file_digest(stream, "sha256").digest()
+                if (not target.is_symlink() and target.is_file()
+                        and target.stat().st_size == actual
+                        and digest(target) == digest(self.path)):
+                    self.path.unlink()
+                    self.marker.unlink()
+                    return False
+                # Preserve both candidates for explicit operator reconciliation.
+                conflict = self.path.with_name(".conflict-" + uuid.uuid4().hex)
+                os.link(self.path, conflict)
+                self.path.unlink()
+                self.marker.unlink()
+                raise PublicationConflict(f"Publication conflict for {target.name}; retained {conflict.name}")
+            self.path.unlink()
             self.marker.unlink()
+            return True
 
 
 @contextmanager
@@ -129,7 +155,8 @@ def reserve(root, size, quota, floor):
 
 class DownloadSink:
     """Block oversized Telethon writes before data reaches the shared volume."""
-    def __init__(self, lease, stream):
+    def __init__(self, lease, stream, check_owner=None):
+        self.check_owner = check_owner
         self.lease = lease
         self.stream = stream
         self.touched = time.monotonic()
@@ -138,6 +165,8 @@ class DownloadSink:
         return os.fspath(self.lease.path)
 
     def write(self, data):
+        if self.check_owner:
+            self.check_owner()
         if self.stream.tell() + len(data) > self.lease.size:
             raise ValueError("download exceeds declared size")
         if time.monotonic() - self.touched >= 60:

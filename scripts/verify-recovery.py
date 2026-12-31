@@ -17,7 +17,7 @@ def fixture(root, source):
     digest, size = r.checksum(media), media.stat().st_size
     r.query(f"""
         CREATE TABLE flyway_schema_history(version text, success boolean, installed_rank int);
-        INSERT INTO flyway_schema_history VALUES ('fixture', true, 1);
+        INSERT INTO flyway_schema_history VALUES ('31', true, 1);
         CREATE TABLE user_sessions(id int);
         INSERT INTO user_sessions VALUES (1);
         CREATE TABLE videos(id int, stored_file_name text, file_hash text, size_bytes bigint,

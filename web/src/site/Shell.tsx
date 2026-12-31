@@ -1,3 +1,4 @@
+import { offlineAllowed } from '../api/access-mode'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ListVideo, Download, Bookmark, Car, ChevronDown, ChevronUp, CircleUserRound, Clapperboard, Clock3, CookingPot,
   FileText, Flame, Gamepad2, History, Home, Keyboard, LayoutGrid, LogOut, MapPin, Menu, MonitorPlay, Music2, Palette, PawPrint,
@@ -169,7 +170,7 @@ export function Shell({ auth,mode,filters,setFilters,shorts,canSwitch,navigate,t
             {expanded?<ChevronUp/>:<ChevronDown/>}<span>{expanded?'Свернуть':'Все темы'}</span></button>
         </nav>
         <div className="sidebar-end">
-          <button title="Без сети" onClick={()=>location.assign('/offline.html')}><MonitorPlay/><span>Без сети</span></button>
+          {offlineAllowed() && <button title="Без сети" onClick={()=>location.assign('/offline.html')}><MonitorPlay/><span>Без сети</span></button>}
           <button title="Установить MellTok" className="install-link" onClick={()=>{setDrawer(false);install()}}><Download/><span>Установить MellTok</span></button>
           <button title="Оформление" aria-label="Оформление" onClick={()=>{setDrawer(false);appearance()}}><Palette/><span>Оформление</span></button>
           <button title="Горячие клавиши" onClick={()=>{setDrawer(false);shortcuts()}}><Keyboard/><span>Горячие клавиши</span></button>

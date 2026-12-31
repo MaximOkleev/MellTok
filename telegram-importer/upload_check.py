@@ -6,6 +6,8 @@ from pathlib import Path
 import re
 import subprocess
 import time
+import sys
+import tempfile
 
 INBOX = Path("/incoming")
 RESULTS = Path("/verdicts")
@@ -19,14 +21,27 @@ def scan(path):
         if not all(any((DATABASE / (name + "." + suffix)).is_file() for suffix in ("cvd", "cld"))
                    for name in ("main", "daily")):
             return "AV_UNAVAILABLE"
-        result = subprocess.run([
-            "clamscan", "--no-summary", "--fail-if-cvd-older-than=7", "--alert-exceeds-max=yes",
-            "--max-filesize=500M", "--max-scansize=1000M", str(path)
-        ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=100,
-            user=65534, group=65534, extra_groups=[])
+        # The probe and the worker share the same 2 GiB limit in the Linux container.
+        import fcntl
+        with open("/tmp/melltok-clam.lock", "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            result = subprocess.run([
+                "clamscan", "--no-summary", "--fail-if-cvd-older-than=7", "--alert-exceeds-max=yes",
+                "--max-filesize=500M", "--max-scansize=1000M", str(path)
+            ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=100,
+                user=65534, group=65534, extra_groups=[])
         return {0: "CLEAN", 1: "AV_BLOCKED"}.get(result.returncode, "AV_UNAVAILABLE")
     except (OSError, subprocess.TimeoutExpired):
         return "AV_UNAVAILABLE"
+
+
+def ready():
+    with tempfile.NamedTemporaryFile() as probe:
+        probe.write(b"MellTok synthetic AV readiness probe")
+        probe.flush()
+        path = Path(probe.name)
+        path.chmod(0o644)
+        return scan(path) == "CLEAN"
 
 
 def media(command, timeout):
@@ -129,6 +144,8 @@ def poll():
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--health"]:
+        sys.exit(0 if ready() else 1)
     while True:
         poll()
         time.sleep(0.2)

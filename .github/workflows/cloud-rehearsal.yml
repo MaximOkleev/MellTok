@@ -1,0 +1,80 @@
+name: Disposable cloud rehearsal
+
+on:
+  workflow_call:
+    outputs:
+      passed:
+        description: Both disposable rehearsals completed, evidence verified and uploaded
+        value: ${{ jobs.rehearsal.outputs.passed }}
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: melltok-cloud-rehearsal-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  rehearsal:
+    name: Cloud recovery rehearsal
+    if: github.event.repository.private == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    outputs:
+      passed: ${{ steps.confirm.outputs.passed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Verify fail-closed runner and release gate
+        run: python -B -m unittest discover -s scripts -p 'test_cloud_rehearsal.py' -v
+      - name: Prepare disposable Python and images
+        run: |
+          python -m pip install 'requests==2.34.2'
+          gpg --version
+          docker pull postgres:16.16-alpine
+          docker build -t mt-d23-backend:test backend
+          docker build -t mt-d23-web:test web
+          docker build -t mt-d23-helper:test telegram-importer
+          docker build -t mt-d23-check:test -f telegram-importer/Dockerfile.check telegram-importer
+          mkdir -p "$RUNNER_TEMP/av"
+          docker run --rm --mount "type=bind,src=$RUNNER_TEMP/av,dst=/var/lib/clamav" --entrypoint sh mt-d23-check:test -ec 'chown clamav:clamav /var/lib/clamav; freshclam --stdout'
+      - name: Rehearse integrity failures and encrypted recovery sequentially
+        run: |
+          python -B scripts/cloud_rehearsal.py run --output "$RUNNER_TEMP/melltok-cloud-summary.json" \
+            --av-database "$RUNNER_TEMP/av" --backend-image mt-d23-backend:test \
+            --web-image mt-d23-web:test --scanner-image mt-d23-check:test --helper-image mt-d23-helper:test
+      - name: Record setup failure if rehearsal could not start
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          path = Path(os.environ["RUNNER_TEMP"]) / "melltok-cloud-summary.json"
+          if not path.is_file():
+              path.write_text('{"status":"failed","stage":"setup"}', encoding="utf8")
+          else:
+              try:
+                  status = json.loads(path.read_text(encoding="utf8")).get("status")
+              except (ValueError, OSError, AttributeError):
+                  status = "invalid"
+              if status not in ("success", "failed"):
+                  path.write_text('{"status":"failed","stage":"interrupted"}', encoding="utf8")
+          PY
+      - name: Upload anonymized rehearsal result only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: melltok-cloud-rehearsal-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/melltok-cloud-summary.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Confirm accepted cloud rehearsal
+        id: confirm
+        run: |
+          python -c 'import json,os,pathlib; p=pathlib.Path(os.environ["RUNNER_TEMP"])/"melltok-cloud-summary.json"; assert json.loads(p.read_text(encoding="utf8"))["status"]=="success"'
+          echo "passed=true" >> "$GITHUB_OUTPUT"
