@@ -79,7 +79,7 @@ class RehearsalTests(unittest.TestCase):
         data={"schema":"32",**{flag:True for flag in scenario[2]},
               **{count:2 for count in scenario[3]},**{duration:1.5 for duration in scenario[4]}}
         for field,value in (("schema","31"),("cleanupVerified",False),("nonemptyTargetRejected",False),
-                            ("damagedArchiveRejected",False),("bootedRestoredSite",False),("ready",1)):
+                            ("damagedArchiveRejected",False),("bootedRestoredSite",False),("avatarRoundtrip",False),("ready",1)):
             (folder/"result.json").write_text(json.dumps(dict(data,**{field:value})))
             with self.subTest(field=field),self.assertRaises(ValueError):
                 c.checked_result(self.root,scenario,set(),"32")

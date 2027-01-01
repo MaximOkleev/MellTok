@@ -7,6 +7,7 @@
 Пункт «Лицензии» открывает оформленную страницу `/licenses/notices.html` с полными раскрываемыми текстами и скачиванием неизменённого `/licenses/notices.txt`. Команда `npm run build` в каталоге `web` собирает оба документа из одного источника и сверяет его с реестром Vite в `dist/licenses/bundle.json`. Если состав поставки изменился, обновите [список пакетов](../web/scripts/notices.mjs) и проверьте готовый документ.
 
 * React, React DOM и Scheduler поставляются с текстами MIT из установленных пакетов.
+* QR Code Generator 2.0.4 (MIT): [текст лицензии автора](../web/public/licenses/qrcode-generator-MIT.txt) из [исходного репозитория](https://github.com/kazuhikoarase/qrcode-generator/blob/master/LICENSE), так как npm-архив не включает отдельный файл LICENSE.
 * Для Lucide сохранены ISC и [MIT для производных от Feather](https://lucide.dev/license).
 * Шесть подмножеств Manrope поставляются с OFL 1.1. Строка авторства взята из поля name ID 0 самих WOFF2. При замене шрифта проверьте это поле заново и сохраните уведомление из пакета Fontsource.
 * Версии Apple Buttons и Liquid Glass, их источники и сведения о вкладе AndroidLiquidGlass перечислены в [описании поставки](../web/vendor/README.md).

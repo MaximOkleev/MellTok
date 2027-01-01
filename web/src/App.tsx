@@ -24,6 +24,7 @@ import { useImpression } from './feed/useImpression'
 import { usePlayerKeys } from './playback/usePlayerKeys'
 import { useFeed } from './feed/useFeed'
 import { useAccountForm } from './app/useAccountForm'
+import { useAvatar } from './app/useAvatar'
 import { createNavigation } from './app/navigationController'
 import { WatchScreen } from './app/WatchScreen'
 
@@ -55,6 +56,7 @@ export function App() {
   const shortsModeRef = useRef(false)
 
   sessionKeyRef.current = auth?.sessionKey
+  const {avatar,updateAvatar} = useAvatar(auth)
 
   const { undoToast, setUndoToast, showUndo, runUndo } = useUndo({ setMessage, setError })
   const feed = useFeed({
@@ -313,14 +315,14 @@ export function App() {
     <div className="empty-feed"><img src="/mell-192.png" width="96" height="96" alt="MellTok"/>
       <h2>MellTok — закрытая библиотека</h2><p>Войдите или зарегистрируйтесь по приглашению администратора.</p>
     </div>
-    <AccountDialogs auth={null} busy={busy} message={message} error={error} setError={setError}
+    <AccountDialogs auth={null} avatar={null} updateAvatar={updateAvatar} busy={busy} message={message} error={error} setError={setError}
       dialog="login" autoNext={autoNext} setAutoNext={setAutoNext} closeDialog={()=>{}} form={form}/>
   </>
 
   return (
     <>
       {!studioOpen && <WatchScreen
-        auth={auth} feed={feed} playback={playback} actions={actions} studio={studio} navigation={navigation}
+        auth={auth} avatar={avatar} feed={feed} playback={playback} actions={actions} studio={studio} navigation={navigation}
         collection={collection} cinema={cinema} setCinema={setCinema} autoNext={autoNext} setAutoNext={setAutoNext}
         shortsMode={shortsMode} setShortsMode={setShortsMode} shortsFullscreen={shortsFullscreen}
         shortsPausedByUser={shortsPausedByUser} setShortsPausedByUser={setShortsPausedByUser}
@@ -334,7 +336,7 @@ export function App() {
           <button aria-label="Скрыть уведомление" onClick={()=>{setMessage('');setError('');setNetworkStatus(current=>({...current,message:''}))}}><X/></button>
         </div>}
       <AccountDialogs
-        auth={auth} busy={busy} message={message} error={error} setError={setError} dialog={dialog}
+        auth={auth} avatar={avatar} updateAvatar={updateAvatar} busy={busy} message={message} error={error} setError={setError} dialog={dialog}
         autoNext={autoNext} setAutoNext={setAutoNext} closeDialog={closeDialog} form={form}
       />
       {dialog==='install' && <InstallDialog close={closeDialog}/>}

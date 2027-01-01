@@ -13,7 +13,7 @@ import java.util.UUID
 
 class V23RepairTest {
     @Test
-    fun `V23 overlap fails V24 before repair and upgrades through V32 after repair`() {
+    fun `V23 overlap fails V24 before repair and upgrades through V33 after repair`() {
         assumeTrue(System.getenv("MELLTOK_DISPOSABLE_POSTGRES") == "true")
         val url = requireNotNull(System.getenv("SPRING_DATASOURCE_URL"))
         require(url.startsWith("jdbc:postgresql://127.0.0.1:"))
@@ -54,7 +54,7 @@ class V23RepairTest {
                             assertEquals(listOf("1, 2,3", "2,4", "3"), rows(
                                 "select original->>'video_ids' from melltok_v23_job_history order by job_id"))
                             flyway().load().migrate()
-                            assertEquals(listOf("32"), rows("select version from flyway_schema_history order by installed_rank desc limit 1"))
+                            assertEquals(listOf("33"), rows("select version from flyway_schema_history order by installed_rank desc limit 1"))
                             assertEquals(listOf("a1", "b2", "a3", "b4"), rows(
                                 "select job_id||video_id from video_ai_job_items where status='PENDING' order by video_id"))
                             assertEquals(listOf("QUEUED2","QUEUED1","FAILED0","READY3"),

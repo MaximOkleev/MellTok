@@ -43,6 +43,26 @@ class WebConfig(
             }).addPathPatterns("/api/**").excludePathPatterns("/api/auth/access-mode", "/api/auth/login",
                 "/api/auth/register", "/api/auth/logout")
         }
+        // Bound avatar requests before lazy multipart parsing, including in open mode.
+        val avatars = java.util.concurrent.Semaphore(2)
+        registry.addInterceptor(object : HandlerInterceptor {
+            override fun preHandle(request: HttpServletRequest, response: HttpServletResponse, handler: Any): Boolean {
+                if (request.method != "POST") return true
+                auth.requireUser(request.getHeader(HttpHeaders.AUTHORIZATION))
+                if (request.contentLengthLong > 3L * 1024 * 1024)
+                    throw com.melltok.exception.AccountInputException("AVATAR_INVALID", "Avatar exceeds size limit")
+                if (!avatars.tryAcquire()) throw com.melltok.exception.TooManyRequestsException("Upload limit")
+                request.setAttribute("avatar.transfer", true)
+                return true
+            }
+            override fun afterCompletion(request: HttpServletRequest, response: HttpServletResponse,
+                                         handler: Any, ex: Exception?) {
+                if (request.getAttribute("avatar.transfer") == true) {
+                    request.removeAttribute("avatar.transfer")
+                    avatars.release()
+                }
+            }
+        }).addPathPatterns("/api/auth/avatar")
         // Lazy multipart resolution lets us check the role before reading file parts.
         // The controller checks again after the upload, since roles can change meanwhile.
         val transfers = java.util.concurrent.Semaphore(5)

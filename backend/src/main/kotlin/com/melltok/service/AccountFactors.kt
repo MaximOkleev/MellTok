@@ -58,6 +58,13 @@ class AccountFactors(@Value("\${app.mfa-key:}") private val key: String) {
         user.mfaStep = used
     }
 
+    fun disable(user: User) {
+        pending.remove(user.id)
+        user.mfaSecret = null
+        user.mfaRecovery = null
+        user.mfaStep = null
+    }
+
     // AuthService holds the account row lock until the login transaction commits.
     fun verify(user: User, code: String): Boolean {
         if (code.length == 24) {

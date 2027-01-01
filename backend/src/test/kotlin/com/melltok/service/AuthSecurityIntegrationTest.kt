@@ -123,6 +123,52 @@ class AuthSecurityIntegrationTest @Autowired constructor(
     }
 
     @Test
+    fun `ordinary user can enable replace and disable factor with proof`() {
+        val (id, current) = account("factor-user")
+        val password = "old-password-123"
+        val setup = auth.setupFactor(current, com.melltok.dto.FactorRequest(password))
+        val code = dev.samstevens.totp.code.DefaultCodeGenerator().generate(setup.secret, Instant.now().epochSecond / 30)
+        auth.confirmFactor(current, code)
+        assertThrows(UnauthorizedException::class.java) { auth.login("factor-user", password) }
+        val recoveryLogin = "Bearer ${auth.login("factor-user", password, setup.codes[0]).token}"
+        assertThrows(ValidationException::class.java) {
+            auth.disableFactor(current, com.melltok.dto.FactorRequest("incorrect", setup.codes[1]))
+        }
+        assertThrows(ValidationException::class.java) {
+            auth.disableFactor(current, com.melltok.dto.FactorRequest(password, "000000"))
+        }
+        auth.disableFactor(current, com.melltok.dto.FactorRequest(password, setup.codes[1]))
+        assertThrows(UnauthorizedException::class.java) { auth.requireUser(recoveryLogin) }
+        assertEquals(id, auth.login("factor-user", password).id)
+        assertNull(users.findById(id).orElseThrow().mfaSecret)
+        assertNull(users.findById(id).orElseThrow().mfaRecovery)
+    }
+
+    @Test
+    fun `avatar privacy canonical format and deletion`() {
+        val (id, token) = account("avatar-owner")
+        val (_, other) = account("avatar-other")
+        val original = java.awt.image.BufferedImage(320,180,java.awt.image.BufferedImage.TYPE_INT_ARGB)
+        val out = java.io.ByteArrayOutputStream()
+        javax.imageio.ImageIO.write(original,"png",out)
+        val saved = auth.updateAvatar(token,out.toByteArray()).avatar!!
+        assertTrue(saved.startsWith("data:image/jpeg;base64,"))
+        val decoded = javax.imageio.ImageIO.read(java.io.ByteArrayInputStream(
+            java.util.Base64.getDecoder().decode(saved.substringAfter(","))))
+        assertEquals(256, decoded.width)
+        assertEquals(256, decoded.height)
+        assertEquals(saved, auth.avatar(token).avatar)
+        assertNull(auth.avatar(other).avatar)
+        assertThrows(ValidationException::class.java) { auth.updateAvatar(token,"not-image".toByteArray()) }
+        assertEquals(saved, auth.avatar(token).avatar)
+        auth.removeAvatar(token)
+        assertNull(auth.avatar(token).avatar)
+        auth.updateAvatar(token,out.toByteArray())
+        auth.deleteOwnAccount(token)
+        assertFalse(users.existsById(id))
+    }
+
+    @Test
     fun `closing other sessions keeps current login and unrelated accounts`() {
         val (_, current) = account("active-owner")
         val (_, separate) = account("separate")

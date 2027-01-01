@@ -1,5 +1,7 @@
 """Y7 end-to-end backup on two disposable cloud Compose projects."""
 import argparse
+import struct
+import zlib
 from contextlib import contextmanager, closing
 import hashlib
 import json
@@ -24,6 +26,15 @@ def call(client, origin, method, path, **kwargs):
     response=client.request(method,origin+"/api/"+path,timeout=60,**kwargs)
     response.raise_for_status()
     return response
+
+def fixture_avatar():
+    # A tiny, synthetically generated RGB PNG, no external content.
+    def chunk(tag, data):
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag+data))
+    return (b"\x89PNG\r\n\x1a\n" +
+            chunk(b"IHDR",struct.pack(">IIBBBBB",2,2,8,2,0,0,0)) +
+            chunk(b"IDAT",zlib.compress((b"\0"+bytes([180,40,60])*2)*2)) +
+            chunk(b"IEND",b""))
 
 def keypair(root, gpg):
     private=b.private_dir(root/"private-key",create=True)
@@ -188,6 +199,9 @@ def main():
                 client.headers["X-MellTok-Request"]="1"
                 member={"username":"backup-test-member","password":"fixture-password-123"}
                 call(client,source.origin,"POST","auth/register",json=member)
+                avatar=call(client,source.origin,"POST","auth/avatar",
+                            files={"file":("synthetic.png",fixture_avatar(),"image/png")}).json()["avatar"]
+                require(avatar.startswith("data:image/jpeg;base64,"),"Avatar was not normalized")
                 vid=int(project.query("select id from videos where telegram_message_id=101"))
                 call(client,source.origin,"POST",f"videos/{vid}/like")
                 call(client,source.origin,"POST",f"videos/{vid}/favorite")
@@ -262,6 +276,7 @@ print(len(data),hashlib.sha256(data).hexdigest())
             verify.headers["X-MellTok-Request"]="1"
             call(verify,target.origin,"POST","auth/login",json=member)
             require(call(verify,target.origin,"GET","auth/me").json()["username"]==member["username"],"Account unavailable")
+            require(call(verify,target.origin,"GET","auth/avatar").json()["avatar"]==avatar,"Avatar missing after restore")
             require(call(verify,target.origin,"GET",f"videos/{vid}/file",headers={"Range":"bytes=0-63"}).status_code==206,
                     "Restored media Range failed")
             require(call(verify,target.origin,"GET",f"videos/{vid}/preview").status_code==200,"Preview missing")
@@ -285,7 +300,7 @@ print(len(data),hashlib.sha256(data).hexdigest())
         stats=dict(schema=restored_manifest["schema"],videos=restored_manifest["videos"],
                    ready=restored_manifest["jobs"],pending=restored_manifest["pending"],
                    encryptedBytes=archive.stat().st_size,restoreSeconds=round(time.monotonic()-restore_start,2),
-                   totalSeconds=round(time.monotonic()-start,2),sourceRemoved=True,bootedRestoredSite=True,monitorChecks=True,deletionReceiptRoundtrip=True,
+                   totalSeconds=round(time.monotonic()-start,2),sourceRemoved=True,bootedRestoredSite=True,monitorChecks=True,deletionReceiptRoundtrip=True,avatarRoundtrip=True,
                    nonemptyTargetRejected=True,damagedArchiveRejected=True,cleanupVerified=True)
         (out/"result.json").write_text(json.dumps(stats,indent=2),encoding="utf8")
         print("PASS",json.dumps(stats),flush=True)

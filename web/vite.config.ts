@@ -29,8 +29,12 @@ export default defineConfig({
       const read = (file: string) => readFileSync(resolve(dir, file), 'utf8').replace(/\r\n/g, '\n')
       const shipped = read(fileName)
       for (const pkg of JSON.parse(read('licenses/bundle.json'))) {
-        if (!pkg.text?.trim() || !shipped.includes(pkg.name + ' ' + pkg.version) ||
-            !shipped.includes(pkg.text.replace(/\r\n/g, '\n').trim())) {
+        // qrcode-generator 2.0.4's npm tarball omits LICENSE. The upstream MIT
+        // text is carried explicitly; all other dependencies still require package notices.
+        const text = pkg.text || (pkg.name === 'qrcode-generator' && pkg.version === '2.0.4' &&
+          pkg.identifier === 'MIT' ? read('licenses/qrcode-generator-MIT.txt') : '')
+        if (!text.trim() || !shipped.includes(pkg.name + ' ' + pkg.version) ||
+            !shipped.includes(text.replace(/\r\n/g, '\n').trim())) {
           throw new Error('Missing third-party notice for ' + pkg.name)
         }
       }
