@@ -7,6 +7,10 @@ import com.melltok.dto.AuthResponse
 import com.melltok.dto.CurrentUserDto
 import com.melltok.dto.SessionDto
 import com.melltok.exception.ConflictException
+import com.melltok.exception.UsernameTakenException
+import com.melltok.exception.AccountInputException
+import org.springframework.dao.DataIntegrityViolationException
+import java.sql.SQLException
 import com.melltok.exception.ForbiddenException
 import com.melltok.exception.NotFoundException
 import com.melltok.exception.UnauthorizedException
@@ -62,7 +66,7 @@ class AuthService(
 
     private fun validatePasswordBytes(password: String) {
         if (password.toByteArray(StandardCharsets.UTF_8).size > 72) {
-            throw ValidationException("Password must not exceed 72 UTF-8 bytes")
+            throw AccountInputException("PASSWORD_TOO_LONG", "Password must not exceed 72 UTF-8 bytes")
         }
     }
 
@@ -94,15 +98,24 @@ class AuthService(
         validatePasswordBytes(password)
         val cleanUsername = username.trim()
         if (accessPolicy.closed) invitations.consume(invitation)
-        if (userRepository.existsByUsername(cleanUsername)) throw ConflictException("Username already exists")
+        if (userRepository.existsByUsername(cleanUsername)) throw UsernameTakenException()
 
-        val user = userRepository.save(
-            User(
-                username = cleanUsername,
-                passwordHash = checkNotNull(passwordEncoder.encode(password)),
-                role = UserRole.USER
+        val user = try {
+            userRepository.saveAndFlush(
+                User(
+                    username = cleanUsername,
+                    passwordHash = checkNotNull(passwordEncoder.encode(password)),
+                    role = UserRole.USER
+                )
             )
-        )
+        } catch (e: DataIntegrityViolationException) {
+            // The registration transaction must roll back, including invitation consumption.
+            // A simultaneous registration can win the users.username unique constraint.
+            val unique = generateSequence<Throwable>(e) { it.cause }
+                .filterIsInstance<SQLException>().any { it.sqlState == "23505" }
+            if (unique) throw UsernameTakenException()
+            throw e
+        }
         return makeAuthResponse(user)
     }
 
@@ -128,7 +141,7 @@ class AuthService(
         return makeAuthResponse(user)
     }
 
-    fun factorStatus(authHeader: String?) = factors.status(requireAdmin(authHeader))
+    fun factorStatus(authHeader: String?) = factors.status(requireUser(authHeader))
 
     private fun audit(actor: Long, target: Long, action: AccountAction) {
         entityManager.persist(AccountAudit(actorId = actor, targetId = target, action = action))
@@ -145,7 +158,6 @@ class AuthService(
     fun setupFactor(authHeader: String?, request: com.melltok.dto.FactorRequest): com.melltok.dto.FactorSetup {
         val current = activeSession(authHeader, lock = true)
         val user = current.user
-        if (user.role != UserRole.ADMIN) throw ForbiddenException("Admin role required")
         validatePasswordBytes(request.password)
         if (!passwordEncoder.matches(request.password, user.passwordHash) ||
             (user.mfaSecret != null && !factors.verify(user, request.factor)))
@@ -156,10 +168,22 @@ class AuthService(
     @Transactional
     fun confirmFactor(authHeader: String?, code: String) {
         val current = activeSession(authHeader, lock = true)
-        if (current.user.role != UserRole.ADMIN) throw ForbiddenException("Admin role required")
         factors.confirm(current.user, current.id, code)
         audit(current.user.id, current.user.id, AccountAction.FACTOR_CONFIRMED)
         sessions.revokeOthers(current.user.id, current.id)
+    }
+
+    @Transactional
+    fun disableFactor(authHeader: String?, request: com.melltok.dto.FactorRequest) {
+        val current = activeSession(authHeader, lock = true)
+        val user = current.user
+        validatePasswordBytes(request.password)
+        if (user.mfaSecret == null || !passwordEncoder.matches(request.password, user.passwordHash) ||
+            !factors.verify(user, request.factor))
+            throw ValidationException("Invalid confirmation")
+        factors.disable(user)
+        audit(user.id, user.id, AccountAction.FACTOR_DISABLED)
+        sessions.revokeOthers(user.id, current.id)
     }
 
     private fun claims(authHeader: String?): SessionClaims {
@@ -199,6 +223,26 @@ class AuthService(
     }
 
     fun requireAdmin(authHeader: String?): User = requireAdminSession(authHeader).user
+
+    private fun avatarDto(user: User) = com.melltok.dto.AvatarDto(
+        user.avatarJpeg?.let { "data:image/jpeg;base64," + Base64.getEncoder().encodeToString(it) })
+
+    @Transactional(readOnly = true)
+    fun avatar(authHeader: String?) = avatarDto(requireUser(authHeader))
+
+    @Transactional
+    fun updateAvatar(authHeader: String?, input: ByteArray): com.melltok.dto.AvatarDto {
+        val user = activeSession(authHeader, lock = true).user
+        user.avatarJpeg = AvatarImages.normalize(input)
+        return avatarDto(user)
+    }
+
+    @Transactional
+    fun removeAvatar(authHeader: String?): com.melltok.dto.AvatarDto {
+        val user = activeSession(authHeader, lock = true).user
+        user.avatarJpeg = null
+        return avatarDto(user)
+    }
 
     @Transactional(readOnly = true)
     fun listSessions(authHeader: String?): List<SessionDto> {
@@ -273,8 +317,8 @@ class AuthService(
         } else {
             constantTimeEquals(user.passwordHash, legacyHash(oldPassword))
         }
-        if (!oldMatches) throw ValidationException("Old password is incorrect")
-        if (oldPassword == newPassword) throw ValidationException("New password must differ from the old password")
+        if (!oldMatches) throw AccountInputException("OLD_PASSWORD_INVALID", "Old password is incorrect")
+        if (oldPassword == newPassword) throw AccountInputException("PASSWORD_UNCHANGED", "New password must differ from the old password")
 
         user.passwordHash = checkNotNull(passwordEncoder.encode(newPassword))
         user.tokenVersion += 1

@@ -49,6 +49,15 @@ class CutoverTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"Missing inventory table"):
             gate.compare(source,target)
 
+    def test_v33_includes_user_avatar_in_whole_user_digest(self):
+        tables = {name: "1|"+"b"*64 for name in gate.tables_for("33")}
+        source = dict(self.src,schema="33",tables=tables)
+        target = dict(self.dst,schema="33",tables=dict(tables))
+        gate.compare(source,target)
+        target["tables"]["users"] = "1|"+"c"*64
+        with self.assertRaisesRegex(ValueError,"Different table: users"):
+            gate.compare(source,target)
+
     def test_invalid_destination(self):
         for key, value in (("schema", "29"), ("archive", "c"*64), ("target", "old"), ("sessions", 1)):
             with self.subTest(key=key), self.assertRaises(ValueError):

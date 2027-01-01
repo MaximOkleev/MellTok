@@ -46,6 +46,7 @@ class RateLimitInterceptor(
         path.startsWith("/internal/worker/") -> "worker" to 120
         path.startsWith("/api/admin/invitations") -> "invitations" to 40
         path.startsWith("/api/auth/factor/") -> "factor" to 10
+        path == "/api/auth/avatar" -> "avatar" to 20
         path == "/api/auth/login" || path == "/api/auth/register" -> "auth" to 20
         path == "/api/auth/change-password" -> "change-password" to 10
         path.endsWith("/report") -> "report" to 10

@@ -41,6 +41,9 @@ data class LoginRequest(
 class FactorRequest(@field:Size(max = 128) val password: String = "",
                     @field:Size(max = 64) val factor: String = "")
 class FactorSetup(val secret: String, val codes: List<String>)
+data class AvatarDto(val avatar: String?) {
+    override fun toString() = "AvatarDto(redacted)"
+}
 
 @Schema(description = "Ответ успешной авторизации")
 data class AuthResponse(

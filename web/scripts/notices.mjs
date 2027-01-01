@@ -8,12 +8,14 @@ export function licenseEntries() {
   const entries = []
   const packages = [
     ['react', 'React'], ['react-dom', 'React DOM'], ['scheduler', 'Scheduler'],
-    ['lucide-react', 'Lucide'], ['@fontsource-variable/manrope', 'Manrope']
+    ['lucide-react', 'Lucide'], ['@fontsource-variable/manrope', 'Manrope'],
+    ['qrcode-generator', 'QR Code Generator']
   ]
   for (const [name, title] of packages) {
     const dir = 'node_modules/' + name
     const { version, license } = JSON.parse(read(dir + '/package.json'))
-    let text = read(dir + '/LICENSE')
+    let text = name === 'qrcode-generator' && version === '2.0.4'
+      ? read('public/licenses/qrcode-generator-MIT.txt') : read(dir + '/LICENSE')
     if (name === '@fontsource-variable/manrope') {
       text = 'Copyright 2019 The Manrope Project Authors (https://github.com/sharanda/manrope)\n' + text
     }

@@ -14,7 +14,11 @@
 			>Referrer-Policy no-referrer
 			Cross-Origin-Resource-Policy same-origin
 		}
-		@ordinary not path /api/admin/videos/upload /api/admin/videos/upload-queue
+		@ordinary not path /api/admin/videos/upload /api/admin/videos/upload-queue /api/auth/avatar
+		@avatar path /api/auth/avatar
+		request_body @avatar {
+			max_size 3MiB
+		}
 		request_body @ordinary {
 			max_size 1MiB
 		}

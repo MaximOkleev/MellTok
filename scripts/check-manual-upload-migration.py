@@ -1,4 +1,4 @@
-"""Rehearse V23->V32 and exercise the real admin upload screen on synthetic media."""
+"""Rehearse V23->V33 and exercise the real admin upload screen on synthetic media."""
 import hashlib
 import os
 from pathlib import Path
@@ -34,12 +34,12 @@ def main():
             lab.env.update(CLOUD_BACKEND_IMAGE="mtq-backend:verified")
             lab.compose("up", "--no-build", "--pull", "never", "-d", "--wait", "--wait-timeout", "210", "backend")
             lab.ids["backend"] = lab.compose("ps", "-q", "backend").decode().strip()
-            assert lab.sql(b"select version from flyway_schema_history where success order by installed_rank desc limit 1") == b"32"
+            assert lab.sql(b"select version from flyway_schema_history where success order by installed_rank desc limit 1") == b"33"
             assert lab.sql(b"select count(*) from videos where stored_file_name='synthetic-legacy.mp4'") == b"1"
             restored = docker("exec", lab.ids["backend"], "sha256sum", "/videos/synthetic-legacy.mp4").decode().split()[0]
             assert restored == h
             (out / "openapi.json").write_bytes(docker("exec", lab.ids["backend"], "wget", "-qO-", "http://127.0.0.1:8080/api-docs"))
-            print("V23->V31, legacy row and bytes preserved", flush=True)
+            print("V23->V33, legacy row and bytes preserved", flush=True)
             # Nginx resolves its upstream when it starts; recreate it against the new backend.
             lab.compose("restart", "web")
             paths = []
@@ -53,7 +53,7 @@ def main():
                                              cwd=ROOT, env=env, timeout=220)
             print(result.decode(), flush=True)
             assert lab.sql(b"select count(*) from videos where status='QUARANTINED'") == b"2"
-            lab.save("result", {"migrationFrom": 23, "migrationTo": 29, "legacyPreserved": True,
+            lab.save("result", {"migrationFrom": 23, "migrationTo": 33, "legacyPreserved": True,
                                 "browser": result.decode().strip()})
         finally:
             lab.close()

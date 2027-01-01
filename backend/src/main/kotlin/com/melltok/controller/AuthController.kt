@@ -36,9 +36,37 @@ class AuthController(private val authService: AuthService, private val sessions:
     fun confirmFactor(@RequestHeader("Authorization", required = false) authorization: String?,
                       @Valid @RequestBody request: FactorRequest) = authService.confirmFactor(authorization, request.factor)
 
+    @Operation(summary = "Отключить второй фактор с подтверждением", operationId = "disableFactor")
+    @PostMapping("/factor/disable")
+    @ResponseStatus(org.springframework.http.HttpStatus.NO_CONTENT)
+    fun disableFactor(@RequestHeader("Authorization", required = false) authorization: String?,
+                      @Valid @RequestBody request: FactorRequest) = authService.disableFactor(authorization, request)
+
     @GetMapping("/factor")
     fun factorStatus(@RequestHeader("Authorization", required = false) authorization: String?) =
         authService.factorStatus(authorization)
+
+    @Operation(summary = "Получить свою аватарку", operationId = "getAvatar")
+    @GetMapping("/avatar")
+    fun getAvatar(@RequestHeader("Authorization", required = false) authorization: String?): AvatarDto =
+        authService.avatar(authorization)
+
+    @Operation(summary = "Загрузить свою аватарку", operationId = "uploadAvatar")
+    @PostMapping("/avatar", consumes = [org.springframework.http.MediaType.MULTIPART_FORM_DATA_VALUE])
+    fun uploadAvatar(@RequestHeader("Authorization", required = false) authorization: String?,
+                     @RequestPart("file") file: org.springframework.web.multipart.MultipartFile): AvatarDto {
+        authService.requireUser(authorization)
+        if (file.size !in 1L..com.melltok.service.AvatarImages.maxUploadBytes.toLong())
+            throw com.melltok.exception.AccountInputException("AVATAR_INVALID", "Avatar exceeds size limit")
+        return file.inputStream.use {
+            authService.updateAvatar(authorization, it.readNBytes(com.melltok.service.AvatarImages.maxUploadBytes + 1))
+        }
+    }
+
+    @Operation(summary = "Удалить свою аватарку", operationId = "removeAvatar")
+    @DeleteMapping("/avatar")
+    fun removeAvatar(@RequestHeader("Authorization", required = false) authorization: String?): AvatarDto =
+        authService.removeAvatar(authorization)
 
     @Operation(summary = "Получить текущего пользователя", operationId = "getCurrentUser")
     @GetMapping("/me")

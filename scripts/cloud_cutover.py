@@ -38,7 +38,7 @@ def capture(project, schema):
 
 
 def tables_for(schema):
-    require(str(schema).isdigit() and int(schema) in (30, 31, 32), "Unsupported cutover schema")
+    require(str(schema).isdigit() and int(schema) in (30, 31, 32, 33), "Unsupported cutover schema")
     return (TABLES + (("video_user_revisions", "recommendation_pages") if int(schema) >= 31 else ())
             + (("telegram_media_receipts",) if int(schema) >= 32 else ()))
 

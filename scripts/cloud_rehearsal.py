@@ -16,7 +16,7 @@ SCENARIOS = (
      ("manualCrash","deleteRollback","deleteCommitted","corruptDenied","receiptRepaired","idempotent","cleanupVerified"),
      (),("seconds",)),
     ("verify-cloud-backup","cloud-backup-",
-     ("sourceRemoved","bootedRestoredSite","monitorChecks","deletionReceiptRoundtrip",
+     ("sourceRemoved","bootedRestoredSite","monitorChecks","deletionReceiptRoundtrip","avatarRoundtrip",
       "nonemptyTargetRejected","damagedArchiveRejected","cleanupVerified"),
      ("videos","ready","pending","encryptedBytes"),("restoreSeconds","totalSeconds")),
 )

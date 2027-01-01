@@ -8,7 +8,8 @@ test('site notices preserve author, font, icon and vendored attributions', () =>
   for (const fragment of [
     'Все права сохранены', 'The Manrope Project Authors', 'SIL OPEN FONT LICENSE Version 1.1',
     'Lucide Contributors', '2013-present Cole Bemis', 'Meta Platforms', 'millkivey',
-    'Copyright 2025 Kyant', 'END OF TERMS AND CONDITIONS'
+    'Copyright 2025 Kyant', 'END OF TERMS AND CONDITIONS', 'qrcode-generator 2.0.4',
+    'Copyright (c) 2009 Kazuhiko Arase'
   ]) assert.ok(text.includes(fragment), fragment)
 })
 

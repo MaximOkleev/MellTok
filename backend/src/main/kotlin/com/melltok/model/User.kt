@@ -44,5 +44,10 @@ class User(
 
     @get:com.fasterxml.jackson.annotation.JsonIgnore
     @Column(name = "mfa_step")
-    var mfaStep: Long? = null
+    var mfaStep: Long? = null,
+
+    @get:com.fasterxml.jackson.annotation.JsonIgnore
+    @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.VARBINARY)
+    @Column(name = "avatar_jpeg", length = 131072)
+    var avatarJpeg: ByteArray? = null
 )

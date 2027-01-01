@@ -19,6 +19,7 @@ const topicIcons = {
 const topics = quickCategories.map(name => [name, topicIcons[name]] as const)
 type ShellProps = {
   auth: {username:string; role:string} | null
+  avatar: string | null
   mode: FeedMode
   filters: Filters
   setFilters: (next: Filters) => void
@@ -35,7 +36,7 @@ type ShellProps = {
   children: ReactNode
 }
 
-export function Shell({ auth,mode,filters,setFilters,shorts,canSwitch,navigate,toggleShorts,login,logout,shortcuts,appearance,about,install,children }:ShellProps) {
+export function Shell({ auth,avatar,mode,filters,setFilters,shorts,canSwitch,navigate,toggleShorts,login,logout,shortcuts,appearance,about,install,children }:ShellProps) {
   const [drawer,setDrawer] = useState(false)
   const [expanded,setExpanded] = useState(false)
   const [filtersOpen,setFiltersOpen] = useState(false)
@@ -143,7 +144,7 @@ export function Shell({ auth,mode,filters,setFilters,shorts,canSwitch,navigate,t
           <button aria-pressed={shorts} disabled={!shorts && !canSwitch} onClick={()=>!shorts && toggleShorts()} title="Shorts" aria-label="Shorts"><Clapperboard/><span>Shorts</span></button>
         </div>
         {!auth ? <AppleButton className="hot login-trigger" onClick={login}><CircleUserRound/>Войти</AppleButton> :
-          <GlassMenu profile label="Меню профиля" trigger={<><b>{auth.username.slice(0,1).toUpperCase()}</b><span>{auth.username}</span><ChevronDown/></>}>
+          <GlassMenu profile label="Меню профиля" trigger={<><b>{avatar ? <img className="account-avatar" src={avatar} alt=""/> : Array.from(auth.username)[0]?.toUpperCase()}</b><span>{auth.username}</span><ChevronDown/></>}>
             <strong>{auth.username}</strong>
             <button onClick={()=>go('/interests')}><SlidersHorizontal/>Мои интересы</button>
             <button onClick={()=>go('/settings')}><Settings/>Настройки</button>

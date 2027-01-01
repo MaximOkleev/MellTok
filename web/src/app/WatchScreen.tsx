@@ -20,6 +20,7 @@ type Navigation = ReturnType<typeof createNavigation>
 
 type Props = {
   auth: Auth | null
+  avatar: string | null
   feed: Feed
   playback: Playback
   actions: VideoActions
@@ -47,7 +48,7 @@ type Props = {
 }
 
 export function WatchScreen({
-  auth, feed, playback, actions, studio, navigation, collection,
+  auth, avatar, feed, playback, actions, studio, navigation, collection,
   cinema, setCinema, autoNext, setAutoNext, shortsMode, setShortsMode,
   shortsFullscreen, shortsPausedByUser, setShortsPausedByUser, videoRef, busy,
   playerDisabled, savingLater, watchLater, share, logout, askLogin, setDialog
@@ -84,7 +85,7 @@ export function WatchScreen({
   return (
     <>
       <AmbientLight poster={selectedVideo?.previewUrl ? mediaUrl(selectedVideo.previewUrl) : undefined}/>
-      <Shell auth={auth} mode={feedMode} filters={filters} setFilters={editSearch}
+      <Shell auth={auth} avatar={avatar} mode={feedMode} filters={filters} setFilters={editSearch}
         shorts={shortsMode} canSwitch={!!selectedVideo} toggleShorts={switchMode} navigate={navigate}
         install={()=>setDialog('install')} login={()=>askLogin()} logout={logout} shortcuts={()=>setDialog('shortcuts')} appearance={()=>setDialog('appearance')} about={()=>setDialog('about')}>
         <main className={'watch-area'+(cinema&&!shortsMode?' theater':'')+(shortsMode?' is-shorts':'')}>

@@ -80,6 +80,8 @@ class ApiExceptionHandler {
     )
     fun badRequest(e: Exception, request: HttpServletRequest): ResponseEntity<ApiErrorResponse> {
         if (e is HandlerMethodValidationException && e.isForReturnValue) return unexpected(e, request)
+        if (e is AccountInputException)
+            return response(HttpStatus.BAD_REQUEST, e, request, code = e.reason)
         if (e is com.melltok.service.UploadRejected)
             return response(HttpStatus.BAD_REQUEST, e, request, code = e.reason)
         if (e is StorageCapacityException) return response(
@@ -132,6 +134,8 @@ class ApiExceptionHandler {
     )
 
     private fun errorCode(status: HttpStatus, e: Exception): String = when (e) {
+        is UsernameTakenException -> "USERNAME_TAKEN"
+        is InvitationInvalidException -> "INVITATION_INVALID"
         is UnauthorizedException -> "UNAUTHORIZED"
         is ForbiddenException -> "FORBIDDEN"
         is NotFoundException -> if (e.message?.contains("video", ignoreCase = true) == true) "VIDEO_NOT_FOUND" else "NOT_FOUND"

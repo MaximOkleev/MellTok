@@ -164,6 +164,10 @@ export interface ChangePasswordRequest {
   "newPassword": string
 }
 
+export interface AvatarDto {
+  "avatar"?: string | null
+}
+
 export interface ApproveUploadRequest {
   "reviewed"?: boolean
   "acceptWarnings"?: boolean
@@ -334,7 +338,7 @@ export interface AccountAudit {
   "id": number
   "actorId": number
   "targetId": number
-  "action": "ROLE_ADMIN" | "ROLE_USER" | "DELETE_ACCOUNT" | "FACTOR_CONFIRMED" | "REVOKE_OTHERS" | "VIDEO_UPLOAD" | "VIDEO_ACTIVE" | "VIDEO_HIDDEN" | "VIDEO_QUARANTINED" | "VIDEO_DELETE" | "VIDEO_EDIT"
+  "action": "ROLE_ADMIN" | "ROLE_USER" | "DELETE_ACCOUNT" | "FACTOR_CONFIRMED" | "FACTOR_DISABLED" | "REVOKE_OTHERS" | "VIDEO_UPLOAD" | "VIDEO_ACTIVE" | "VIDEO_HIDDEN" | "VIDEO_QUARANTINED" | "VIDEO_DELETE" | "VIDEO_EDIT"
   "occurredAt": string
 }
 
@@ -786,12 +790,28 @@ export class ApiClient {
     return this.request<FactorSetup>("POST", buildUrl("/api/auth/factor/setup", {}), { ...options, body: args.body })
   }
 
+  async disableFactor(args: { body: FactorRequest } = {} as { body: FactorRequest }, options: RequestOptions = {}): Promise<void> {
+    return this.request<void>("POST", buildUrl("/api/auth/factor/disable", {}), { ...options, body: args.body })
+  }
+
   async confirmFactor(args: { body: FactorRequest } = {} as { body: FactorRequest }, options: RequestOptions = {}): Promise<void> {
     return this.request<void>("POST", buildUrl("/api/auth/factor/confirm", {}), { ...options, body: args.body })
   }
 
   async changePassword(args: { body: ChangePasswordRequest } = {} as { body: ChangePasswordRequest }, options: RequestOptions = {}): Promise<AuthResponse> {
     return this.request<AuthResponse>("POST", buildUrl("/api/auth/change-password", {}), { ...options, body: args.body })
+  }
+
+  async getAvatar(args: Record<string, never> = {} as Record<string, never>, options: RequestOptions = {}): Promise<AvatarDto> {
+    return this.request<AvatarDto>("GET", buildUrl("/api/auth/avatar", {}), { ...options })
+  }
+
+  async uploadAvatar(args: Record<string, never> = {} as Record<string, never>, options: RequestOptions = {}): Promise<AvatarDto> {
+    return this.request<AvatarDto>("POST", buildUrl("/api/auth/avatar", {}), { ...options })
+  }
+
+  async removeAvatar(args: Record<string, never> = {} as Record<string, never>, options: RequestOptions = {}): Promise<AvatarDto> {
+    return this.request<AvatarDto>("DELETE", buildUrl("/api/auth/avatar", {}), { ...options })
   }
 
   async approveManualUpload(args: { path: { "id": number }; body: ApproveUploadRequest } = {} as { path: { "id": number }; body: ApproveUploadRequest }, options: RequestOptions = {}): Promise<VideoDto> {

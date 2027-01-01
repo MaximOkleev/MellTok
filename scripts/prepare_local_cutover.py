@@ -26,8 +26,8 @@ def main():
     original = args.snapshot.absolute()
     b.exact_snapshot(original)
     meta = json.loads((original/"manifest.json").read_text(encoding="utf8"))
-    b.require(set(meta) == {"format", "schema", "videos", "jobs", "utc", "sha256"} and meta["schema"] in ("30", "31", "32"),
-              "Expected an unmodified local V30, V31 or V32 snapshot")
+    b.require(set(meta) == {"format", "schema", "videos", "jobs", "utc", "sha256"} and meta["schema"] in ("30", "31", "32", "33"),
+              "Expected an unmodified local V30, V31, V32 or V33 snapshot")
     side = args.archive.with_suffix(".gpg.json")
     b.require(args.archive.suffix == ".gpg" and not side.exists() and not side.is_symlink()
               and not args.archive.exists() and not args.archive.is_symlink()

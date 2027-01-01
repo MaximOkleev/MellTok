@@ -24,6 +24,10 @@ class OpenApiContractTest @Autowired constructor(private val mvc: MockMvc) {
             jsonPath("$.paths['/api/admin/videos/ai-analyze/retry-failed'].post.responses['202']") { exists() }
             jsonPath("$.paths['/api/admin/videos/{id}/upload-approval'].post.operationId") { value("approveManualUpload") }
             jsonPath("$.components.schemas.VideoPageDto.properties.searchCoverage") { exists() }
+            jsonPath("$.paths['/api/auth/avatar'].post.operationId") { value("uploadAvatar") }
+            jsonPath("$.paths['/api/auth/avatar'].get.operationId") { value("getAvatar") }
+            jsonPath("$.paths['/api/auth/avatar'].delete.operationId") { value("removeAvatar") }
+            jsonPath("$.paths['/api/auth/factor/disable'].post.operationId") { value("disableFactor") }
         }.andReturn()
         assertFalse(result.response.contentAsString.contains("/internal/worker"))
         Files.createDirectories(Path.of("build"))

@@ -3,7 +3,7 @@ package com.melltok.service
 import com.melltok.dto.CreatedInvitationDto
 import com.melltok.dto.CreateInvitationRequest
 import com.melltok.dto.InvitationDto
-import com.melltok.exception.ForbiddenException
+import com.melltok.exception.InvitationInvalidException
 import com.melltok.exception.NotFoundException
 import com.melltok.model.Invitation
 import com.melltok.repository.InvitationRepository
@@ -58,9 +58,9 @@ class InvitationService(private val invites: InvitationRepository) {
     @Transactional(propagation = Propagation.MANDATORY)
     fun consume(code: String?) {
         val normalized = code?.trim()?.takeIf(codeFormat::matches)
-            ?: throw ForbiddenException("A valid invitation is required")
-        val invite = invites.lockByHash(hash(normalized)) ?: throw ForbiddenException("A valid invitation is required")
-        if (!invite.active(Instant.now())) throw ForbiddenException("A valid invitation is required")
+            ?: throw InvitationInvalidException()
+        val invite = invites.lockByHash(hash(normalized)) ?: throw InvitationInvalidException()
+        if (!invite.active(Instant.now())) throw InvitationInvalidException()
         invite.usedCount++
     }
 }

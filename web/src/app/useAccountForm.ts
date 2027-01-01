@@ -5,6 +5,8 @@ import {
 } from '../api/auth-api'
 import { type Setter, type DialogMode, type LoginIntent } from './types'
 import { saveAuth } from '../api/session'
+import { isClosedAccess } from '../api/access-mode'
+import { accountError, validateRegistration, validatePasswordChange, type FieldErrors } from './account-validation'
 
 type Options = {
   auth: Auth | null
@@ -30,6 +32,13 @@ export function useAccountForm({
   const [password, setPassword] = useState('')
   const [oldPassword, setOldPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
+  const [confirmation, setConfirmation] = useState('')
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
+
+  useEffect(() => {
+    setFieldErrors({})
+    setConfirmation('')
+  }, [mode, auth?.sessionKey])
 
   const loginIntent = useRef<LoginIntent>('profile')
   const loginPath = useRef('/')
@@ -42,22 +51,33 @@ export function useAccountForm({
 
   async function submitAuth(event: React.FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault()
+    const invitation = String(new FormData(event.currentTarget).get('invitation') || '').trim()
+    setFieldErrors({})
+    if (mode === 'register') {
+      const validation = validateRegistration(username, password, confirmation, invitation, isClosedAccess())
+      if (Object.keys(validation).length) {
+        setFieldErrors(validation)
+        setError('Проверьте отмеченные поля.')
+        return
+      }
+    }
     setBusy(true)
     setError('')
     setMessage('')
 
     try {
       const nextAuth = mode === 'register'
-          ? await registerUser(username, password, String(new FormData(event.currentTarget).get('invitation') || '').trim() || undefined)
+          ? await registerUser(username, password, invitation || undefined)
           : await loginUser(username, password, String(new FormData(event.currentTarget).get('factor') || '').trim() || undefined)
       await onSignedIn(nextAuth, loginIntent.current, loginPath.current, mode === 'register')
       setPassword('')
+      setConfirmation('')
 
       setMessage(mode === 'register' ? 'Регистрация выполнена.' : 'Вход выполнен.')
     } catch (err) {
-      setError(mode === 'login' && isApiError(err) && err.status === 401
-          ? 'Проверьте логин, пароль и код второго фактора, если он подключён.'
-          : getUserErrorMessage(err, 'Ошибка авторизации'))
+      const failure = accountError(err, mode)
+      setFieldErrors(failure.fields)
+      setError(failure.message)
     } finally {
       setBusy(false)
     }
@@ -90,6 +110,12 @@ export function useAccountForm({
       return
     }
 
+    const validation = validatePasswordChange(oldPassword, newPassword, confirmation)
+    setFieldErrors(validation)
+    if (Object.keys(validation).length) {
+      setError('Проверьте отмеченные поля.')
+      return
+    }
     setBusy(true)
     setError('')
     setMessage('')
@@ -102,9 +128,12 @@ export function useAccountForm({
       saveAuth(nextAuth)
       setOldPassword('')
       setNewPassword('')
+      setConfirmation('')
       setMessage('Пароль изменён. Все прежние сеансы завершены. На этом устройстве начат новый сеанс.')
     } catch (err) {
-      setError(getUserErrorMessage(err, 'Не удалось изменить пароль'))
+      const failure = accountError(err, 'password')
+      setFieldErrors(failure.fields)
+      setError(failure.message)
     } finally {
       setBusy(false)
     }
@@ -127,6 +156,8 @@ export function useAccountForm({
     setPassword('')
     setOldPassword('')
     setNewPassword('')
+    setConfirmation('')
+    setFieldErrors({})
     if(location.pathname==='/settings') leaveSection()
   }
 
@@ -134,7 +165,8 @@ export function useAccountForm({
     askLogin, closeDialog,
     form: {
       mode, setMode, username, setUsername, password, setPassword, oldPassword, setOldPassword,
-      newPassword, setNewPassword, submitAuth, deleteMyAccount, changePassword
+      newPassword, setNewPassword, confirmation, setConfirmation, fieldErrors, setFieldErrors,
+      submitAuth, deleteMyAccount, changePassword
     }
   }
 }
